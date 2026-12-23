@@ -38,9 +38,14 @@ All output below is relative to `out/macos-efs/`.
 | `ido-probe` | 1 MiB `probe.efs` with `/probe`, independent of installed binaries |
 | `rootfs` | 4 MiB `irix.efs` and a separate copy of `init` for the debugger |
 | `net-rootfs` | 4 MiB `net.efs` for the USB Ethernet tests |
+| `multi-rootfs` | 8 MiB `multi.efs` with DHCP, separate TV and UART logins and the kernel ELF |
+| `multi-cart-kit` | Matching ROM and EFS in `multi-cart/` with `SHA256SUMS` |
+| `check-multi` | Compare the installed login files, tools and kernel against the build inputs |
 | `all` (default) or `cart-kit` | `n64cart/irix.z64`, `n64cart/irix.efs` and `n64cart/SHA256SUMS` |
 
-The kit uses the minimal root and the local IDO ROM. Only the two files named `irix.z64` and `irix.efs` belong on the cartridge. The build never writes a device. The test root gives direct single-user shell access and mounts read-only. Keep the images private.
+The [multiuser kit](../ip64/console.md) stores its generated passwords in the private host file `accounts/passwords`. Keep that file on the workstation.
+
+The default kit uses the minimal root and the local IDO ROM. Only the two files named `irix.z64` and `irix.efs` belong on the cartridge. The build never writes a device. The test root gives direct single-user shell access and mounts read-only. Keep the images private.
 
 The native [IRIX targets](../README.md#minimal-userspace) still run `/sbin/mkfs_efs` on the Indy. Both paths use the same prototypes and geometry. Native images, archives and cartridge files have separate paths.
 

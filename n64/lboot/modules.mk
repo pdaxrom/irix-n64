@@ -64,19 +64,20 @@ SYSTEM ?= n64/ido/ip20.system
 finish_master = grep -q 'wd93edtinit, .*0xbfb00000' "$$work/boot/master.c"
 else
 SYSTEM ?= n64/ip64/system
-MASTER_OVERLAY := n64/ip64/romdisk n64/ip64/cartuart
+MASTER_OVERLAY := n64/ip64/romdisk n64/ip64/cartuart n64/ip64/joy
 EDT_PATCH := n64/ip64/empty-edt.patch
 define finish_master
 git apply --whitespace=nowarn --directory="$$work/boot" $(EDT_PATCH); \
 	grep -q '^int nedt = 0;' "$$work/boot/master.c"; \
-	grep -q 'iprdstrategy' "$$work/boot/master.c"; grep -q 'ipcuinfo' "$$work/boot/master.c"
+	grep -q 'iprdstrategy' "$$work/boot/master.c"; grep -q 'ipcuinfo' "$$work/boot/master.c"; \
+	grep -q 'ipjbioctl' "$$work/boot/master.c"
 endef
 endif
 MTUNE ?= orig/irix/kern/mtune
 STUNE ?= $(MTUNE)/stune
 MASTER_D ?= orig/irix/kern/master.d
 # Prevent implicit .c -> executable rules for extensionless configuration files.
-n64/ip64/romdisk n64/ip64/cartuart $(wildcard $(MASTER_D)/*) $(wildcard $(MTUNE)/*): ;
+n64/ip64/romdisk n64/ip64/cartuart n64/ip64/joy $(wildcard $(MASTER_D)/*) $(wildcard $(MTUNE)/*): ;
 
 # Apple Make can see consecutive configurations in the same second.
 # Compare the inputs with the last successful run before checking timestamps.

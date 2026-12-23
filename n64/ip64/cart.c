@@ -8,6 +8,8 @@ extern void n64_uart_control(unsigned value);
 extern void n64_uart_write(unsigned byte);
 #endif
 unsigned n64_caps, n64_irq_mask;
+/* Never resume mirroring between getty sessions. */
+int ip64_video_private;
 /* Leave code and data addresses fixed when isolating the two CART sources. */
 #if IP64_CART_POLL
 unsigned n64_cart_mask = ~(CAP_IRQ | CAP_USB);
@@ -38,7 +40,7 @@ unsigned
 n64_write(const char *s, unsigned len)
 {
     unsigned i;
-    ip64_video_write((const unsigned char *)s, len);
+    if (!ip64_video_private) ip64_video_write((const unsigned char *)s, len);
     if (n64_caps && !(n64_caps & CAP_UART))
         return 0;
     for (i = 0; i < len; ++i) {
@@ -57,7 +59,7 @@ n64_cart_arm(void)
     if ((n64_caps & (CAP_UART | CAP_IRQ)) == (CAP_UART | CAP_IRQ)) {
         ctl |= RX_IRQ;
         n64_uart_control(ctl);
-        n64_irq_mask = 0x0801; /* IP3 + IE, applied by spl0 */
+        n64_irq_mask |= 0x0801; /* IP3 + IE, applied by spl0 */
     }
 }
 
@@ -143,6 +145,6 @@ n64_try_write(const unsigned char *data, unsigned len)
     if (!(n64_caps & CAP_UART)) return 0;
     while (n < len && (READ(UART_CTRL) & TX_FREE))
         n64_uart_write(data[n++]);
-    ip64_video_write(data, n);
+    if (!ip64_video_private) ip64_video_write(data, n);
     return n;
 }

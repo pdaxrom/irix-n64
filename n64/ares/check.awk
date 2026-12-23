@@ -1,10 +1,31 @@
 # Reject the first ls fault even if sh recovers and runs the next command.
 { sub(/\r$/, "") }
+multi && /^IP64 SRAM kernname=\/unix$/ { env = 1 }
+multi && /^IP64 SRAM videotiming=(320x240|640x480)$/ { timing = 1 }
+multi && /^IP64 SRAM videodepth=(16|32)$/ { depth = 1 }
+multi && /^WARNING: .*Kernname/ { bad = 1 }
+multi && FILENAME ~ /\.log$/ && /tvonly|IRIX TV login/ { bad = 1 }
+multi && /^uartonly$/ { uartSession = 1 }
+multi && FILENAME ~ /\.log$/ && /^intr = \^C;/ { uartIntr++ }
+multi && /^UART-SIGNAL-130$/ { uartSignal = 1 }
+multi && /24 rows; 80 columns/ { uartSize = 1 }
+multi && /^crw.* root +root .* \/hw\/ttyd1$/ { uartOwner = 1 }
+multi && /^crw.* user +users .* \/hw\/tport$/ { videoOwner = 1 }
+multi && /^UX:login: ERROR: Login incorrect$/ { rejected = 1 }
+multi && /^TV phase=6 .*UART prompts=7/ { videoSession = 1 }
+multi && /^tvonly$/ { videoEcho = 1 }
+multi && /^port0: id=0x0500 .* joypad$/ { pad = 1 }
+multi && /^port1: id=0x0200 .* mouse$/ { mouse = 1 }
+multi && /^port2: id=0x0000 .* none$/ { absent = 1 }
+multi && /^port3: id=0x0002 .* keyboard$/ { kbd = 1 }
+multi && /^joypad0: buttons=0x8000 stick=0,0 / { pressed = 1 }
+multi && /^mouse1: buttons=0x4000 delta=-7,9 / { moved = 1 }
+multi && /^kbd3: led=0x05 / { leds = 1 }
 /^COW checked=[1-9][0-9]* wrong=0$/ { cow = 1 }
 /^IP64 P0-10 / { pi = 1 }
 /^IP64 P0-11 / { pi = 1; fb = 1 }
 /^IP64 PI DOM1 / { pwd = $4; code = $5; before = $6 }
-/^VI 320x240 RGBA16 foreground=/ { frame = 1 }
+/^VI (320x240|640x480) RGBA(16|32) foreground=/ { frame = 1 }
 /^IP64 TTY open / { tty = $4 }
 /^P0 UART=/ { uart = $2 }
 /^IP64 UART=/ { uart = $2; usb = $3; normal = 1 }
@@ -59,6 +80,16 @@ first && /^# / { first = 0 }
 /^IP64 PID 1 ra=405630 sp=7fff2fd0 gp=10013290 t9=0 a0=1 v0=4$/ { start = 1 }
 /^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
 END {
+    if (multi) {
+        if (bad || shell || !env || !timing || !depth || !root || !frame || !cow || !lease || accounting_error ||
+            !uartOwner || !videoOwner || !rejected || !uartSession || !uartSize || !videoSession || !videoEcho ||
+            uartIntr != 2 || !uartSignal ||
+            !pad || !mouse || !absent || !kbd || !pressed || !moved || !leds) exit 1
+        print "PASS SRAM kernname, DHCP, simultaneous getty/login on UART and TV, logout and rejected password"
+        print "PASS Ctrl+C interrupts cat on UART and TV and remains the default after a new login"
+        print "PASS SI gamepad, mouse, empty port, Randnet typing, editing, raw keyboard permissions and LEDs"
+        exit 0
+    }
     if (io == "persistent" || io == "stuck") {
         if (io == "stuck" && (samples != 4 || invalid != 1 || reports != 2)) exit 1
         if (io == "persistent" && (timeouts != 2 || reports != 3)) exit 1

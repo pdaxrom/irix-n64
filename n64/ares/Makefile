@@ -37,6 +37,7 @@ $(B)/core.cpp: $(B)/ares/ares.cpp.in
 	cp $< $@
 $(B)/core.o: $(B)/core.cpp
 $(B)/n64.o: $(A)/n64/n64.cpp $(B)/n64/accuracy.hpp $(B)/n64/system/system.cpp
+$(B)/main.o: CPPFLAGS += -idirafter $(N64_INST)/mips64-elf/include
 $(B)/main.o: n64/ares/main.cpp $(B)/n64/accuracy.hpp
 $(B)/nall.o: $(N)/nall.cpp
 $(B)/dip.o: $(A)/component/arcade/dip-switches.cpp
@@ -104,9 +105,9 @@ test: $(B)/ip64 $(FLASH) $(ROM).z64 $(ROM).elf $(B)/$(ARES_IMAGE).sum $(B)/$(ARE
 	for mode in $(ARES_MODES); do \
 	    log=$(B)/$(ARES_IMAGE)-$$mode-$(PI_CYCLES)$(SUFFIX)$(if $(BOOT_IO),-$(BOOT_IO)); \
 	    echo "Booting $(ROM).z64 mode=$$mode PI=$(PI_CYCLES) log=$$log.log"; \
-	    IP64_BOOT_IO=$(BOOT_IO) IP64_NET=$(ARES_NET) IP64_ROUTE=$(ARES_ROUTE) IP64_DHCP=$(ARES_DHCP) IP64_REBIND=$(ARES_REBIND) IP64_CART_USB=$(CART_USB) IP64_FRAME=$$log.png \
+	    IP64_VIDEO=$(ARES_VIDEO) IP64_DEPTH=$(ARES_DEPTH) IP64_MULTI=$(ARES_MULTI) IP64_BOOT_IO=$(BOOT_IO) IP64_NET=$(ARES_NET) IP64_ROUTE=$(ARES_ROUTE) IP64_DHCP=$(ARES_DHCP) IP64_REBIND=$(ARES_REBIND) IP64_CART_USB=$(CART_USB) IP64_FRAME=$$log.png \
 	        $(B)/ip64 "$(PIF)" $(ROM).z64 $(FLASH) $$mode $(PI_CYCLES) $$pcs \
 	        >$$log.log 2>$$log.trace || { tail -15 $$log.log; tail -10 $$log.trace; exit 1; }; \
-	    awk -v mode=$$mode -v io=$(BOOT_IO) -v net=$(ARES_NET) -v routed=$(ARES_ROUTE) -v dhcp=$(ARES_DHCP) -v cartUSB=$(CART_USB) \
+	    awk -v multi="$(ARES_MULTI)" -v mode=$$mode -v io=$(BOOT_IO) -v net=$(ARES_NET) -v routed=$(ARES_ROUTE) -v dhcp=$(ARES_DHCP) -v cartUSB=$(CART_USB) \
 	        -v sum=$$(cat $(B)/$(ARES_IMAGE).sum) -f n64/ares/check.awk $$log.log $$log.trace; \
 	done

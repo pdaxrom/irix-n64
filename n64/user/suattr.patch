@@ -1,0 +1,30 @@
+--- a/suattr.c
++++ b/suattr.c
+@@ -211,6 +211,11 @@
+ 	if ((cap_enabled = sysconf(_SC_CAP)) < 0)
+ 		cap_enabled = 0;
+ 	mac_enabled = (sysconf(_SC_MAC) > 0);
++#ifdef IP64
++	/* No mandatory label support in the o32 nonshared runtime. */
++	if (mac_enabled)
++		exit(1);
++#endif
+ 
+ 	errno = 0;
+ 	opterr = 0;
+@@ -283,6 +288,7 @@
+ 		}
+ 	}
+ 
++#ifndef IP64
+ 	/*
+ 	 * verify I am  cleared for specified MAC label
+ 	 */
+@@ -350,6 +356,7 @@
+ 		cap_surrender (ocap);
+ 		(void) mac_free (newlabel);
+ 	}
++#endif
+ 
+ 	/*
+ 	 * If this is a capabilities environment set the new capability

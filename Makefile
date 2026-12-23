@@ -27,7 +27,10 @@ NATIVE_HELPERS = compile host-tools patch-tree plan setup
 IP20_HELPERS = build env link relink targets
 NATIVE_MASTER = $(OUT)/native/master.ip64.c
 REBSD ?= $(HOME)/Work/N64/retrobsd
-USB_SRC = $(REBSD)/sys/mips/n64/n64cart_usbnet.c
+N64_SRC = $(REBSD)/sys/mips/n64
+USB_SRC = $(N64_SRC)/n64cart_usbnet.c
+INPUT_SRC = $(addprefix $(N64_SRC)/,si.c si.h joybus.c joybus.h)
+INPUT_STAGE = $(OUT)/input/.stage
 FONT = $(N64_INST)/mips64-elf/include/font.h
 BOARD = n64/Makefile.indy n64/entry.s n64/early.c n64/ip64
 TAR = COPYFILE_DISABLE=1 tar --format ustar
@@ -77,7 +80,13 @@ $(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n6
 	git apply --directory=$(@D) --whitespace=error n64/user/proclaim.patch
 	touch $@
 
-.PHONY: route proclaim user-runtime
+.PHONY: route proclaim user-runtime user-caps terminals
+user-caps: user-runtime
+	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o
+
+route terminals: user-caps
+terminals: $(INPUT_STAGE)
+	$(MAKE) -f n64/user/Makefile terminals REBSD="$(REBSD)"
 user-runtime: ido-setup
 	$(MAKE) -f n64/user/Makefile runtime
 
@@ -93,7 +102,14 @@ $(OUT)/usbecm.c: $(USB_SRC) n64/ip64/usbecm.patch | $(OUT)
 	git apply --directory=$(OUT) -p4 --whitespace=nowarn n64/ip64/usbecm.patch
 	mv $(OUT)/n64cart_usbnet.c $@
 	grep -q '^usbn_hw_init(' $@
-	grep -q 'n64_irq_mask = 0x0801' $@
+	grep -q 'n64_irq_mask |= 0x0801' $@
+
+$(INPUT_STAGE): $(INPUT_SRC) n64/ip64/joybus.patch | $(OUT)
+	mkdir -p $(@D)/machine
+	cp $(filter %.c,$^) $(@D)/
+	cp $(filter %.h,$^) $(@D)/machine/
+	git apply --directory=$(@D) --whitespace=error n64/ip64/joybus.patch
+	touch $@
 
 # Keep the native working directory layout on IRIX. Only the named
 # helpers and shared sources go into the root of the transfer archive.
@@ -112,8 +128,8 @@ native-upload: native-check-indy native-package
 native-ip20: native-check-indy
 	$(SSH) "$(INDY)" 'cd $(TREE) && bash build'
 
-native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(FONT)
-	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
+native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(INPUT_STAGE) $(FONT)
+	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(OUT)/input $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
 	    $(SSH) "$(INDY)" 'cd $(TREE) && tar xmf - && bash n64/ip64/build $(CART_POLL) $(CART_USB) $(VAR_KB)'
 
 native-fetch: native-check-indy | $(OUT)
@@ -174,7 +190,7 @@ native-master: native-check-indy | $(OUT)/native
 
 # Share preparation when several local goals are requested together. Resolve
 # the staged source prerequisites in a submake after the tree exists.
-ido-master: ido-setup ido-stage lboot out/usbecm.c $(FONT)
+ido-master: ido-setup ido-stage lboot out/usbecm.c $(INPUT_STAGE) $(FONT)
 	$(MAKE) -f $(IDO_MK) master $(IDO_MODE)
 
 ido-kernel: ido-master
@@ -261,15 +277,19 @@ KIT_ROM = $(OUT)/irix.z64
 KIT_ROOT = $(OUT)/irix.efs
 
 # Stage only the two ROMFS files. Never write a device or ship a QEMU fixture.
-.PHONY: native-cart-kit ido-cart-kit
+.PHONY: native-cart-kit ido-cart-kit multi-cart-kit
+multi-cart-kit: CART_DIR = $(EFS_DIR)/multi-cart
+multi-cart-kit: KIT_ROM = $(OUT)/$(IDO_IMAGE).z64
+multi-cart-kit: KIT_ROOT = $(EFS_DIR)/multi.efs
+multi-cart-kit: ido multi-rootfs
 ido-cart-kit: CART_DIR = $(EFS_DIR)/n64cart
 ido-cart-kit: KIT_ROM = $(OUT)/$(IDO_IMAGE).z64
 ido-cart-kit: KIT_ROOT = $(EFS_DIR)/irix.efs
 ido-cart-kit: ido $(EFS_DIR)/user.bin
 native-cart-kit: native-rom native-audit native-rootfs $(OUT)/user.bin
-native-cart-kit ido-cart-kit:
+native-cart-kit ido-cart-kit multi-cart-kit:
 	@test "$$(od -An -tx1 -N4 $(KIT_ROM) | tr -d '[:space:]')" = 80371240
-	@test "$$(wc -c < $(KIT_ROOT))" -eq 4194304
+	@test "$$(wc -c < $(KIT_ROOT))" -eq $(if $(filter multi-cart-kit,$@),8388608,4194304)
 	install -d -m 700 $(CART_DIR)
 	install -m 600 $(KIT_ROM) $(CART_DIR)/irix.z64
 	install -m 600 $(KIT_ROOT) $(CART_DIR)/irix.efs
@@ -279,7 +299,9 @@ native-cart-kit ido-cart-kit:
 # Rehearse the Indy patch order on private copies of only the touched files.
 IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
-check-patches: $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/net-root/root.proto $(PROCLAIM_SRC)/.stage
+check-patches: $(INPUT_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
+	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
+	git apply --check --whitespace=error --directory=orig/eoe/cmd/suattr n64/user/suattr.patch
 	mkdir -p $(CHECK)
 	git apply --numstat $(IRIX_PATCHES) > $(CHECK)/files
 	@set -e; while read added deleted file; do \
@@ -309,6 +331,8 @@ $(OUT)/usb-host.c: $(OUT)/usbecm.c n64/tests/usb.patch
 test-cart: $(OUT)/usb-host.c $(OUT)/test-root $(FONT) | $(OUT)
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 -idirafter "$(dir $(FONT))" n64/tests/video.c -o $(OUT)/test-video
 	$(OUT)/test-video
+	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/bootenv.c -o $(OUT)/test-bootenv
+	$(OUT)/test-bootenv
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/cart.c -o $(OUT)/test-cart
 	$(OUT)/test-cart
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/flash.c -o $(OUT)/test-flash
@@ -320,7 +344,7 @@ test-cart: $(OUT)/usb-host.c $(OUT)/test-root $(FONT) | $(OUT)
 ido-audit native-audit:
 	$(PREFIX)nm -a $(KERNEL_DIR)/unix.n64 > $(KERNEL_DIR)/symbols
 	$(PREFIX)objdump -dz --disassemble=resume $(KERNEL_DIR)/unix.n64 | awk -f n64/tests/resume.awk
-	@set -e; for sym in n64_start initmasterpda meminit sthread0_init main VEC_int intr ip64_checkpoint kvpalloc clock timein fastick_maint p0init p0 sd_init newproc proc1 systrap exece elfexec getpid ipcuopen ipcu_rsrv ipcu_wsrv ipcuinfo stty_ldinfo sched hwgraph_init vfs_mountroot vfs_mounthwgfs iprdstrategy ip64_root_probe usbn_hw_init usbnattach ether_attach ether_input n64_cart_irq n64_uart_control startrtclock_r4000 efs_bmap; do \
+	@set -e; for sym in n64_start initmasterpda meminit sthread0_init main VEC_int intr ip64_checkpoint kvpalloc clock timein fastick_maint p0init p0 sd_init newproc proc1 systrap exece elfexec getpid ipcuopen ipcu_rsrv ipcu_wsrv ipcuinfo ipjbioctl ipjbread n64_si_exec ip64_read_bootenv stty_ldinfo sched hwgraph_init vfs_mountroot vfs_mounthwgfs iprdstrategy ip64_root_probe usbn_hw_init usbnattach ether_attach ether_input n64_cart_irq n64_uart_control startrtclock_r4000 efs_bmap; do \
 	    grep -q " $$sym\$$" $(KERNEL_DIR)/symbols || { echo "Missing $$sym"; exit 1; }; done
 	@! grep -E ' (wd93_init|wd93intr|scsi_init|dksc(open|strategy)|arcs_load|arcs_setuproot|startrtclock_8254|ecc_exception|VdmaInit|vme_init|handle_vce|_r4600sc_enable_scache|duopen|zduart|lance_init|mcparity)$$' $(KERNEL_DIR)/symbols
 	@! grep -E ' (n64_p0_entry|n64_first_panic|ip64_(p0_enabled|bad_vfn|stack_rotor|init_trace|vm_step|hw_step|rx_stage))$$' $(KERNEL_DIR)/symbols
@@ -397,6 +421,15 @@ local_ares_args = ARES_IMAGE=$(or $(ARES_IMAGE),$(IDO_IMAGE)) \
     $(if $(EFS),-W "$(EFS)",EFS=$(EFS_DIR)/$(1).efs) \
     FLASH=$(or $(FLASH),$(if $(EFS),out/ip64-ares/cart-custom$(2).bin,$(EFS_DIR)/cart$(2).bin))
 ido-ares-test ido-ares-io: ARES_ARGS = $(call local_ares_args,irix)
+.PHONY: ares-multi
+ares-multi: $(EFS_DIR)/multi-test.efs ido ares-tools
+	@test "$(CART_USB)" = 1 || { echo 'ares-multi requires CART_USB=1'; exit 1; }
+	@set -e; for video in $(or $(ARES_VIDEO),320x240 640x480); do for depth in $(or $(ARES_DEPTH),16 32); do \
+	    $(MAKE) -f n64/ares/Makefile test ARES_MODES=U ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
+	        ARES_VIDEO=$$video ARES_DEPTH=$$depth SUFFIX=-multi-$$video-$$depth ARES_IMAGE=$(IDO_IMAGE) \
+	        EFS=$(EFS_DIR)/multi-test.efs FLASH=$(EFS_DIR)/cart-multi.bin; \
+	done; done
+
 ido-ares-net: ARES_ARGS = $(call local_ares_args,net,-net)
 local_ares_inputs = $(if $(ARES_IMAGE),,ido) $(if $(EFS),,ido-$(1)) ares-tools
 ido-ares-test: $(call local_ares_inputs,rootfs)

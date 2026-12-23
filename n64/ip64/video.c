@@ -1,23 +1,24 @@
-/* IP64 framebuffer console. Use the same 240p timings as ReBSD on N64.
- * The VI must produce horizontal syncs even when the UART is idle.
- * RDRAM refresh depends on them. No VI interrupt or RDP is needed. */
+/* ReBSD VI timings. Keep horizontal sync active even before reading
+ * SRAM as the console's RDRAM refresh depends on it. */
 #include "IP64.h"
 #include "video.h"
 #include "cart.h"
+#include "bootenv.h"
 #include <font.h>
 
 #ifndef VIDEO_TEST
 #define VI ((volatile unsigned *)0xa4400000u)
-#define PIXELS ((volatile unsigned *)(0xa0000000u | IP64_FB_BASE))
+#define PIXELS ((volatile unsigned *)(0xa0000000u | ip64_fb_base))
+#define MI_MASK (*(volatile unsigned *)0xa430000cu)
 #define TV_TYPE (*(volatile unsigned char *)0xa4000009u)
 #endif
 
-#define COLS 36
-#define ROWS 26
-#define STRIDE (IP64_FB_WIDTH / 2)
+unsigned ip64_fb_base, ip64_fb_width, ip64_fb_height, ip64_fb_depth;
+static unsigned tv, cols, rows, stride, margin;
 #define BG 0x0847u
 #define FG 0xffffu
 #define CURSOR 0x47efu
+static const unsigned rgba[] = {0x080818ffu, 0xffffffffu, 0x42ffbdffu};
 static const unsigned pairs[] = {
     (BG << 16) | BG, (BG << 16) | FG, (FG << 16) | BG, (FG << 16) | FG
 };
@@ -27,29 +28,87 @@ static const unsigned timings[][7] = {
     {0x03e52239, 525, 0x000c15, 0x0c150c15, 0x006c02ec, 0x00230203, 0x000e0204},
     {0x04651e39, 525, 0x040c11, 0x0c190c1a, 0x006c02ec, 0x00230203, 0x000e0204}
 };
-static unsigned char cells[ROWS * COLS];
+static unsigned char cells[IP64_VIDEO_ROWS(480) * IP64_VIDEO_COLS(640)];
 static unsigned x, y;
 static volatile int active, busy;
 
-void
-ip64_video_init(void)
+static void
+program(unsigned hires, unsigned depth)
 {
-    unsigned i, tv = TV_TYPE;
-    if (tv > 2) tv = 1;
+    unsigned i, pitch;
+    ip64_fb_width = hires ? 640 : 320;
+    ip64_fb_height = hires ? 480 : 240;
+    ip64_fb_depth = depth;
+    pitch = IP64_VIDEO_PITCH(ip64_fb_width);
+    /* Address in 32-bit words for both formats. */
+    stride = pitch * depth / 32;
+    margin = IP64_VIDEO_MARGIN(ip64_fb_width) * depth / 32;
+    ip64_fb_base = (IP64_RDRAM_BYTES - stride * 4 * ip64_fb_height) & ~4095u;
+    cols = IP64_VIDEO_COLS(ip64_fb_width);
+    rows = IP64_VIDEO_ROWS(ip64_fb_height);
     VI[0] = 0;
-    VI[1] = IP64_FB_BASE;
-    VI[2] = IP64_FB_WIDTH;
-    VI[3] = 0x3ff;
+    VI[1] = ip64_fb_base;
+    VI[2] = pitch;
+    VI[3] = hires ? 2 : 0x3ff;
     VI[4] = 0;
     for (i = 0; i < 7; ++i) VI[5+i] = timings[tv][i];
-    VI[12] = 0x200;
-    VI[13] = 0x400;
-    VI[0] = 0x3202;
+    if (hires) VI[6] = timings[tv][1] & ~1u;
+    /* Resample the padded line into the standard 640 VI clocks. */
+    VI[12] = pitch * 1024 / 640;
+    VI[13] = hires ? 0x800 : 0x400;
+    VI[0] = (hires ? 0x3240 : 0x3200) | (depth == 32 ? 3 : 2);
     n64_pi_sync();
-    for (i = 0; i < IP64_FB_BYTES / 4; ++i) PIXELS[i] = pairs[0];
-    for (i = 0; i < sizeof(cells); ++i) cells[i] = ' ';
-    x = y = 0;
+}
+
+void
+ip64_video_start(void)
+{
+    tv = TV_TYPE;
+    if (tv > 2) tv = 1;
+    program(0, 16);
+}
+
+static int
+matches(const char *arg, const char *value)
+{
+    while (*value)
+        if (*arg++ != *value++) return 0;
+    return !*arg;
+}
+
+void
+ip64_video_init(const char *timing, const char *depth)
+{
+    unsigned hires = matches(timing, IP64_VIDEO_HIGH);
+    unsigned bits = matches(depth, "32") ? 32 : 16;
+    if (hires || bits != 16) program(hires, bits);
+    if (hires) {
+        n64_irq_mask |= 0x0401; /* RCP line, enabled at spl0 */
+        MI_MASK = 0x80;        /* enable only VI, leave SI polled */
+    }
+    ip64_video_clear();
     active = 1;
+}
+
+/* The two fields start a scanline apart. VI_CURRENT also acknowledges
+ * the MI source. Do not touch any PI registers on this path. */
+void
+ip64_video_field(void)
+{
+    unsigned field = VI[4] & 1;
+    VI[1] = ip64_fb_base + (field ? 0 : stride * 4);
+    if (tv == 2) VI[11] = field ? 0x000e0204 : 0x000b0202;
+    VI[4] = 0;
+    n64_pi_sync();
+}
+
+void
+ip64_video_clear(void)
+{
+    unsigned i, bg = ip64_fb_depth == 32 ? rgba[0] : pairs[0];
+    for (i = 0; i < stride * ip64_fb_height; ++i) PIXELS[i] = bg;
+    for (i = 0; i < rows * cols; ++i) cells[i] = ' ';
+    x = y = 0;
 }
 
 /* KSEG1 stores avoid cache aliases with scanout. Keep a small character
@@ -59,9 +118,18 @@ draw(unsigned pos, int cursor)
 {
     unsigned i, b;
     const unsigned char *font = __font_data + cells[pos] * 8;
-    volatile unsigned *p = PIXELS + (16 + pos / COLS * 8) * STRIDE +
-                           8 + pos % COLS * 4;
-    for (i = 0; i < 8; ++i, p += STRIDE) {
+    volatile unsigned *p = PIXELS + (16 + pos / cols * 8) * stride + margin +
+                           pos % cols * (ip64_fb_depth / 4);
+    if (ip64_fb_depth == 32) {
+        unsigned j;
+        for (i = 0; i < 8; ++i, p += stride) {
+            b = font[i];
+            for (j = 0; j < 8; ++j)
+                p[j] = rgba[cursor && i == 7 ? 2 : (b >> (7-j)) & 1];
+        }
+        return;
+    }
+    for (i = 0; i < 8; ++i, p += stride) {
         b = font[i];
         if (cursor && i == 7) {
             p[0] = p[1] = p[2] = p[3] = (CURSOR << 16) | CURSOR;
@@ -79,10 +147,10 @@ newline(void)
 {
     unsigned i, c;
     x = 0;
-    if (++y < ROWS) return;
+    if (++y < rows) return;
     --y;
-    for (i = 0; i < sizeof(cells); ++i) {
-        c = i + COLS < sizeof(cells) ? cells[i + COLS] : ' ';
+    for (i = 0; i < rows * cols; ++i) {
+        c = i + cols < rows * cols ? cells[i + cols] : ' ';
         if (cells[i] != c) {
             cells[i] = c;
             draw(i, 0);
@@ -104,7 +172,7 @@ ip64_video_write(const unsigned char *s, unsigned len)
     }
     busy = 1;
     n64_pi_unlock(sr);
-    if (x < COLS) draw(y * COLS + x, 0);
+    if (x < cols) draw(y * cols + x, 0);
     while (len--) {
         c = *s++;
         if (c == '\r') x = 0;
@@ -112,13 +180,13 @@ ip64_video_write(const unsigned char *s, unsigned len)
         else if (c == '\b') { if (x) --x; }
         else if (c == '\t') {
             x = (x + 8) & ~7u;
-            if (x >= COLS) newline();
+            if (x >= cols) newline();
         } else if (c >= ' ' && c != 127) {
-            if (x == COLS) newline();
-            cells[y * COLS + x] = c;
-            draw(y * COLS + x++, 0);
+            if (x == cols) newline();
+            cells[y * cols + x] = c;
+            draw(y * cols + x++, 0);
         }
     }
-    if (x < COLS) draw(y * COLS + x, 1);
+    if (x < cols) draw(y * cols + x, 1);
     busy = 0;
 }

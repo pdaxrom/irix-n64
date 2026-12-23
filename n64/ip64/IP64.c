@@ -20,6 +20,7 @@ extern unsigned n64_ram_pages;
 extern unsigned get_r4k_counter(void);
 extern unsigned timer_freq, timer_unit, timer_high_unit, timer_maxsec;
 #include "cart.h"
+#include "video.h"
 
 int cpu_isvalid(int n) { return n == 0; }
 int cpuboard(void) { return CPU_IP64; }
@@ -172,6 +173,8 @@ int intr(struct eframe_s *ep, uint code, uint sr, uint cause)
             check_kp = 1;
         }
     }
+    if (pending & CAUSE_IP3)
+        ip64_video_field();
     if (pending & CAUSE_IP4) {
         if (!n64_cart_irq())
             panic("IP64 unclaimed cartridge interrupt");
@@ -181,7 +184,7 @@ int intr(struct eframe_s *ep, uint code, uint sr, uint cause)
         timein();
         ++ip64_soft_irqs;
     }
-    if (pending & ~(CAUSE_IP8 | CAUSE_IP4 | CAUSE_SW1))
+    if (pending & ~(CAUSE_IP8 | CAUSE_IP4 | CAUSE_IP3 | CAUSE_SW1))
         panic("IP64 unexpected interrupt %x", pending);
     return check_kp;
 }

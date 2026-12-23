@@ -52,7 +52,7 @@
 -
 -    status = mips_read_c0_register(C0_STATUS, 0);
 -    mips_write_c0_register(C0_STATUS, 0, status | ST_IM3);
-+    n64_irq_mask = 0x0801;
++    n64_irq_mask |= 0x0801;
  }
  
  static void

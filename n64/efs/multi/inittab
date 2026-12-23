@@ -1,0 +1,4 @@
+is:2:initdefault:
+nt::sysinit:/usr/etc/proclaim -e usbn0 </dev/null >/dev/console 2>&1
+tp:23:respawn:/sbin/suattr -C CAP_FOWNER,CAP_DEVICE_MGT,CAP_DAC_WRITE+ip -c "exec /sbin/getty tport co_9600"
+t1:23:respawn:/sbin/suattr -C CAP_FOWNER,CAP_DEVICE_MGT,CAP_DAC_WRITE+ip -c "exec /sbin/getty ttyd1 console"

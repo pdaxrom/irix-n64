@@ -1,0 +1,75 @@
+/* Read exactly the N64 byte order at the save SRAM PI address. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "bootenv.h"
+static struct ip64_bootenv sram;
+static unsigned reads;
+static unsigned read_word(unsigned);
+#define IP64_ENV_READ(i) read_word(i)
+#include "../ip64/bootenv.c"
+
+static unsigned read_word(unsigned i)
+{
+    assert(i < sizeof(sram) / 4);
+    ++reads;
+    return be32((unsigned char *)&sram + 4*i);
+}
+static void put32(unsigned char *p, unsigned value)
+{
+    p[0] = value >> 24;
+    p[1] = value >> 16;
+    p[2] = value >> 8;
+    p[3] = value;
+}
+static char *load(const char *data, unsigned len)
+{
+    assert(len <= sizeof(sram.payload));
+    memcpy(sram.magic, IP64_ENV_MAGIC, 8);
+    memcpy(sram.payload, data, len);
+    put32(sram.length_be, len);
+    put32(sram.crc32_be, ip64_env_crc32(sram.payload, len));
+    return ip64_read_bootenv();
+}
+#define LOAD(s) load(s, sizeof(s))
+
+int main(void)
+{
+    char data[111];
+    assert(!ip64_read_bootenv() && reads == 2);
+    reads = 0;
+    assert(!strcmp(LOAD("kernname=/unix\0"), "kernname=/unix"));
+    assert(reads == 128 && ip64_environ[0] && !ip64_environ[1]);
+    assert(be32(sram.length_be) == 16 && be32(sram.crc32_be) == 0x2544d122u);
+    sram.payload[12] ^= 1;
+    assert(!ip64_read_bootenv() && !ip64_environ[0]);
+    assert(!strcmp(LOAD("other=1\0Kernname=/unix.ip64\0"), "kernname=/unix.ip64"));
+    assert(!strcmp(LOAD("videotiming=640x480\0kernname=/unix\0"), "kernname=/unix"));
+    assert(!strcmp(ip64_environ[1], "videotiming=640x480") && !ip64_environ[2]);
+    assert(!strcmp(LOAD("videotiming=320x240\0"), "videotiming=320x240"));
+    assert(!ip64_environ[1]);
+    assert(!LOAD("videotiming=320x240\0videotiming=640x480\0"));
+    assert(!strcmp(LOAD("kernname=/unix\0videotiming=640x480\0videodepth=32\0"), "kernname=/unix"));
+    assert(be32(sram.length_be) == 50 && be32(sram.crc32_be) == 0xbbe283fcu);
+    assert(!strcmp(ip64_environ[2], "videodepth=32") && !ip64_environ[3]);
+    assert(!strcmp(LOAD("videodepth=16\0"), "videodepth=16") && !ip64_environ[1]);
+    assert(!strcmp(LOAD("videodepth=32\0videotiming=320x240\0"), "videotiming=320x240"));
+    assert(!strcmp(ip64_environ[1], "videodepth=32") && !ip64_environ[2]);
+    assert(!LOAD("videodepth=32\0videodepth=16\0"));
+    put32(sram.length_be, 0xffffffffu);
+    assert(!ip64_read_bootenv());
+    assert(!LOAD("kernname=/unix"));
+    assert(!LOAD("kernname=/unix\0Kernname=/unix\0"));
+    assert(!LOAD("kernname=/unix\0\0other=1\0"));
+    assert(!LOAD("kernname=/unix\0bad\0"));
+    assert(!LOAD("kernname=/unix\n\0"));
+    assert(!LOAD("kernname=irix.z64\0"));
+    assert(!LOAD("root=/dev/root\0"));
+    memset(data, 'x', sizeof(data));
+    memcpy(data, "kernname=/unix", 14);
+    data[108] = data[109] = data[110] = 0;
+    assert(load(data, 110));
+    data[108] = 'x';
+    assert(!load(data, sizeof(data)));
+    puts("PASS IP64 SRAM record, CRC, bounds, option allowlist and fallback");
+}

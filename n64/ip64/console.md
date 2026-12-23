@@ -1,0 +1,109 @@
+# IP64 local consoles
+
+## Build and boot
+
+Use the [network root inputs](../efs/README.md#prepare-the-input-files-once)
+and a ReBSD tree with `sys/mips/n64/{si,joybus}.{c,h}` and
+`src/cmd/n64input/n64input.c`. The default checkout is
+`$HOME/Work/N64/retrobsd`. Override it with `REBSD=/path/to/retrobsd`.
+
+```sh
+make -j6 multi-cart-kit check-multi
+cd out/macos-efs/multi-cart
+shasum -a 256 -c SHA256SUMS
+```
+
+Install the two files `irix.z64` and `irix.efs` in the cartridge ROMFS
+root. The 8 MiB read-only EFS contains the matching unstripped `/unix`,
+so keep the pair together. EFS stays on flash. The kernel allocates
+pages for [writable /var](../README.md#writable-var) as needed.
+
+The image boots to IRIX run level 2 and starts Proclaim for `usbn0`.
+[Inittab](../efs/multi/inittab) starts two independent sessions through
+the SGI `suattr`, `getty` and `/usr/lib/iaf/scheme` login program.
+The two lines have separate STREAMS queues, termio settings and controlling
+terminals. Each getty restarts on logout.
+
+| Line | Input | Initial size |
+| --- | --- | --- |
+| `/dev/ttyd1` | N64cart UART, 115200 8N1, local echo and flow control off | 80 × 24 |
+| `/dev/tport` | First Randnet-compatible keyboard on a controller port | See below |
+
+The UART remains the system console. Boot output also appears on TV until
+the first open of `tport`. Opening a new TV session clears its screen.
+The single-user images from `make` and `make net-rootfs` keep the UART
+shell and the TV mirror.
+
+The login shell reads [`/etc/profile`](../efs/multi/profile) on both
+consoles. It runs `/sbin/stty intr '^C'` on the current terminal,
+following the SGI `root.profile` and `stdprofile` convention. The setting
+applies again after logout when getty reopens the line. On usb2n64 use
+**left Ctrl+C**. Backspace still sends Ctrl+H. To use DEL for one
+session, run `stty intr '^?'`.
+
+The first multiuser build creates random passwords for `root` and
+`user` (UID 100) in the private host file
+`out/macos-efs/accounts/passwords`. Keep that file separate from the kit.
+The image contains the corresponding IRIX shadow entries. Builds reuse
+this pair until the accounts directory is removed. A fresh build after
+cleaning `out/` creates new credentials. Emulator tests use separate
+accounts. Use this historical login stack only on a trusted local console.
+
+The [user build](../user/Makefile) compiles SGI getty, login and suattr
+against the nonshared o32 runtime. It uses the original gettydefs,
+capability defaults and login defaults. The [login](../user/login.patch)
+and [suattr](../user/suattr.patch) adaptations require a kernel with MAC
+disabled. The minimal kernel uses SAT stubs, so login can report a
+failed audit write. The shell is `/sbin/sh`.
+
+## Video modes
+
+Set [boot environment](bootenv.md) variables in the N64cart save SRAM.
+The default works with empty SRAM. Changing either setting takes effect
+at the next boot with the same ROM.
+
+| `videotiming` | TV cells | VI pitch in pixels | `videodepth=16` | `videodepth=32` |
+| --- | --- | ---: | ---: | ---: |
+| `320x240` | 40 × 26 | 340 | 160 KiB | 320 KiB |
+| `640x480` | 80 × 56 | 680 | 640 KiB | 1,276 KiB |
+
+Memory figures include page alignment. The 8 × 8 libdragon font fills
+the logical width. Each scanline has another 10 or 20 pixels at each end
+to protect the edge characters from TV cropping. VI resamples the entire
+line into 640 output clocks. The top and bottom margins each use 16 lines.
+The interlaced mode switches origin by one scanline on alternate fields.
+The renderer writes to one uncached buffer and keeps a character copy
+for scrolling. This is a text console without SGI graphics ioctls.
+
+## Controller ports
+
+The [Joybus driver](joy.c) uses the [ReBSD SI and Joybus code](joybus.patch)
+and exposes the same state structures through read and ioctl. Ports are
+numbered 0 to 3. The TV line scans the keyboard at up to 50 Hz and searches
+for a replacement twice per second when disconnected. Raw keyboard access
+is restricted to root. On the console port, a raw query shares the latest
+keyboard sample and an LED change goes out on the next poll.
+
+```sh
+n64input list
+n64input joypad 0
+n64input mouse 1
+n64input kbd 3
+n64input kbd-led 3 5
+```
+
+The example uses the gamepad on the first port, the mouse on the second
+and the keyboard on the fourth. The device names are `/dev/joypad0`,
+`/dev/mouse1` and `/dev/kbd3`. The N64cart USB connection remains
+available for CDC ECM networking.
+
+## Hardware check
+
+On an 8 MiB NTSC N64, N64cart Manager 2.0 (`ea098ef`, firmware 1.13)
+loaded `kernname=/unix`, `videotiming=640x480` and `videodepth=16`
+from the SRAM record. IP64 reported `fb=00760000` and mounted the
+8 MiB EFS root and the writable 128 KiB `/var`. Two concurrent root
+logins reported 80 × 56 on the TV line and 80 × 24 on UART. The gamepad
+and Randnet keyboard appeared on ports 0 and 1. UART logout returned to
+getty. Proclaim acquired a lease from Mac Internet Sharing and all three
+ICMP requests in each direction received replies.

@@ -43,4 +43,5 @@ smake -f "$src/Makefile.indy" CART_POLL="${1:-0}" CART_USB="${2:-1}" VAR_KB="${3
 }
 grep '^int nedt = 0;' "$boot/master.c" >/dev/null
 grep 'iprdstrategy' "$boot/master.c" >/dev/null
+grep 'ipjbioctl' "$boot/master.c" >/dev/null
 elfdump -o unix.n64

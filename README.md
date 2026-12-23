@@ -17,7 +17,7 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make`, `make macos` or `make cart-kit` | Kernel in `out/ido-62/out/unix.n64`, verified `irix.z64` and `irix.efs` in `out/macos-efs/n64cart/` |
 | `make stage` or `make upload` | Copy and patch the IP64 sources locally in `out/ido-62/` |
 | `make master` or `make ido-master` | Generate the [lboot configuration](n64/lboot/README.md) in `out/ido-62/sysgen/` |
-| `make compare-lboot` | Verify the generated tables and ordered modules against the recorded IRIX checksums |
+| `make compare-lboot` | Verify the generated tables and ordered modules against the [IP64 configuration checksums](n64/lboot/README.md#optional-comparison-with-irix) |
 | `make board` | Link the IP64 kernel in `out/ido-62/out/unix.n64` |
 | `make fetch` | Export the full kernel ELF as `out/irix-ido62.unix` |
 | `make ip20` or `make check-ip20` | Build the [IP20 size baseline](n64/native/README.md) in `out/ip20-62/out/`. The check also verifies the configuration |
@@ -28,10 +28,13 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make rootfs` | Minimal EFS image in `out/macos-efs/irix.efs` |
 | `make route`, `make proclaim` | Static o32 networking tools in `out/ip64-user/` |
 | `make net-rootfs` | Network EFS image with automatic DHCP in `out/macos-efs/net.efs` (set `DHCP=0` for static configuration) |
+| `make multi-rootfs`, `make check-multi` | Build or verify the 8 MiB network EFS with SGI getty, login and matching `/unix` |
+| `make multi-cart-kit` | [Separate TV and UART logins](n64/ip64/console.md) in `out/macos-efs/multi-cart/` |
 | `make test` | Host checks and QEMU tests using the local kernel and EFS images |
 | `make test-efs` | Boot the EFS probe in QEMU without installed IRIX files |
 | `make test-user` | Test PID 1 and the UART shell in QEMU with the minimal EFS root |
 | `make ares-test` | Build and boot the local ROM in [ares](n64/ares/README.md#running-the-test) |
+| `make ares-multi` | Test simultaneous logins, Joybus input and all four [video modes](n64/ip64/console.md#video-modes) |
 | `make ares-net` | Test USB Ethernet with the network EFS in ares |
 | `make ares-io` | Run six cartridge I/O fault tests with the minimal EFS in ares |
 | `make native INDY=user@indy` | [Native IRIX build](n64/README.md#native-irix-build) with MIPSpro and smake, kernel in `out/unix.n64` and verified pair in `out/n64cart/` |
@@ -44,6 +47,7 @@ The short targets use macOS even when `INDY` is set. For the [native IRIX build]
 ## Boot and test
 
 * [Prepare the N64cart and boot from ROM Manager](n64/README.md#first-boot-on-hardware) with an Expansion Pak and a serial terminal.
+* [Select the display resolution and depth](n64/ip64/bootenv.md) through N64cart save SRAM.
 * [Bring up USB Ethernet on the console](n64/efs/README.md#usb-networking) or [run the isolated DHCP, route, DNS and ping test in ares](n64/ares/README.md#usb-network-test).
 * [Read the feasibility assessment](N64-feasibility.md) for constraints on an unmodified root filesystem.
 * [Reproduce the optional IP20 size baseline](n64/native/README.md) independently.

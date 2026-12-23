@@ -1,0 +1,119 @@
+/* IRIX character devices for the ReBSD Joybus state and ioctl ABI. */
+#include <sys/types.h>
+#include <sys/param.h>
+#include <sys/cred.h>
+#include <sys/errno.h>
+#include <sys/file.h>
+#include <sys/hwgraph.h>
+#include <sys/systm.h>
+#include <sys/uio.h>
+#include <machine/joybus.h>
+
+#define PORTS N64_JOYBUS_PORT_COUNT
+enum { PAD, MOUSE, KBD, TYPES };
+static dev_t devices[TYPES * PORTS];
+static const char *names[TYPES] = { "joypad", "mouse", "kbd" };
+int ipjbdevflag = 0;
+
+void
+ipjb_register(void)
+{
+    int i;
+    char name[16];
+    vertex_hdl_t v;
+    for (i = 0; i < TYPES * PORTS; ++i) {
+        sprintf(name, "%s%d", names[i / PORTS], i % PORTS);
+        if (hwgraph_char_device_add(hwgraph_root, name, "ipjb", &v) != GRAPH_SUCCESS)
+            panic("IP64 cannot register %s", name);
+        /* A raw keyboard sample can include a login password. */
+        hwgraph_chmod(v, i / PORTS == KBD ? 0600 : 0444);
+        devices[i] = vhdl_to_dev(v);
+    }
+}
+
+static int
+index_of(dev_t dev)
+{
+    int i;
+    for (i = 0; i < TYPES * PORTS; ++i)
+        if (dev == devices[i]) return i;
+    return -1;
+}
+
+int
+ipjbopen(dev_t *dev, int flags, int otype, cred_t *cr)
+{
+    return index_of(*dev) < 0 ? ENXIO : 0;
+}
+
+int ipjbclose(dev_t dev, int flags, int otype, cred_t *cr) { return 0; }
+
+union sample {
+    struct n64joybus_port info;
+    struct n64joypad_state pad;
+    struct n64mouse_state mouse;
+    struct n64keyboard_state kbd;
+};
+
+static int
+sample(int i, int cmd, union sample *data, unsigned *size, size_t capacity)
+{
+    unsigned port = i % PORTS;
+    if (cmd == N64JOYBUSIOC_IDENTIFY) {
+        *size = sizeof(data->info);
+        if (capacity < *size) return EINVAL;
+        return n64joybus_identify_port(port, &data->info);
+    }
+    switch (i / PORTS) {
+    case PAD:
+        if (cmd != N64JOYPADIOC_GETSTATE) break;
+        *size = sizeof(data->pad);
+        if (capacity < *size) return EINVAL;
+        return n64joypad_get_state(port, &data->pad);
+    case MOUSE:
+        if (cmd != N64MOUSEIOC_GETSTATE) break;
+        *size = sizeof(data->mouse);
+        if (capacity < *size) return EINVAL;
+        return n64mouse_get_state(port, &data->mouse);
+    case KBD:
+        if (cmd != N64KBDIOC_GETSTATE) break;
+        *size = sizeof(data->kbd);
+        if (capacity < *size) return EINVAL;
+        return n64keyboard_snapshot(port, &data->kbd);
+    }
+    return ENOTTY;
+}
+
+int
+ipjbread(dev_t dev, uio_t *uio, cred_t *cr)
+{
+    static const int commands[] = {
+        N64JOYPADIOC_GETSTATE, N64MOUSEIOC_GETSTATE, N64KBDIOC_GETSTATE
+    };
+    union sample data;
+    unsigned size;
+    int error, i = index_of(dev);
+    if (i < 0) return ENXIO;
+    if (!uio->uio_resid) return 0;
+    error = sample(i, commands[i / PORTS], &data, &size, uio->uio_resid);
+    if (error) return error;
+    return uiomove(&data, size, UIO_READ, uio);
+}
+
+int
+ipjbioctl(dev_t dev, int cmd, void *arg, int flags, cred_t *cr, int *rval)
+{
+    union sample data;
+    unsigned size, led;
+    int error, i = index_of(dev);
+    if (i < 0) return ENXIO;
+    if (cmd == N64KBDIOC_SETLED && i / PORTS == KBD) {
+        if (!(flags & FWRITE)) return EBADF;
+        if (copyin(arg, &led, sizeof(led))) return EFAULT;
+        n64keyboard_set_led(i % PORTS, led);
+        return n64keyboard_snapshot(i % PORTS, &data.kbd);
+    }
+    error = sample(i, cmd, &data, &size, sizeof(data));
+    if (error) return error;
+    return copyout(&data, arg, size) ? EFAULT : 0;
+}

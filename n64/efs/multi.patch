@@ -1,0 +1,66 @@
+--- a/root.proto
++++ b/root.proto
+@@ -1,9 +1,24 @@
+ none
+-8192 256
++16384 256
+ d--755 0 0
++    unix ---400 0 0 unix
+     hw d--755 0 0
+     $
+     dev d--755 0 0
++        ttyd1 l--777 0 0 ../hw/ttyd1
++        tport l--777 0 0 ../hw/tport
++        joypad0 l--777 0 0 ../hw/joypad0
++        joypad1 l--777 0 0 ../hw/joypad1
++        joypad2 l--777 0 0 ../hw/joypad2
++        joypad3 l--777 0 0 ../hw/joypad3
++        mouse0 l--777 0 0 ../hw/mouse0
++        mouse1 l--777 0 0 ../hw/mouse1
++        mouse2 l--777 0 0 ../hw/mouse2
++        mouse3 l--777 0 0 ../hw/mouse3
++        kbd0 l--777 0 0 ../hw/kbd0
++        kbd1 l--777 0 0 ../hw/kbd1
++        kbd2 l--777 0 0 ../hw/kbd2
++        kbd3 l--777 0 0 ../hw/kbd3
+         console l--777 0 0 ../hw/console
+         syscon l--777 0 0 console
+         systty l--777 0 0 console
+@@ -12,6 +27,16 @@
+         zero l--777 0 0 ../hw/zero
+     $
+     etc d--755 0 0
++        capability ---644 0 0 capability
++        getty l--777 0 0 ../sbin/getty
++        gettydefs ---644 0 0 gettydefs
++        passwd ---644 0 0 passwd
++        shadow ---400 0 0 shadow
++        group ---644 0 0 group
++        profile ---644 0 0 profile
++        default d--755 0 0
++            login ---644 0 0 login.dfl
++        $
+         protocols ---644 0 0 /etc/protocols
+         resolv.conf l--777 0 0 ../var/resolv.conf
+         resolv.static ---644 0 0 resolv.static
+@@ -23,6 +48,9 @@
+     $
+     lib d--755 0 0
+         libc.so.1 ---755 0 0 /lib/libc.so.1
++        iaf d--755 0 0
++            scheme ---755 0 3 login
++        $
+         rld ---755 0 0 /lib/rld
+     $
+     usr d--755 0 0
+@@ -36,6 +64,10 @@
+         bin l--777 0 0 ../sbin
+     $
+     sbin d--755 0 0
++        getty ---755 0 0 getty
++        login l--777 0 0 ../lib/iaf/scheme
++        suattr ---555 0 3 suattr
++        n64input ---755 0 0 n64input
+         init ---755 0 0 init
+         sh ---755 0 0 /sbin/sh
+         sulogin ---755 0 0 /sbin/sulogin

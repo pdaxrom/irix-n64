@@ -112,22 +112,27 @@ ram_limit(void)
     return 0;
 }
 
+/* The VI must refresh RDRAM before the first save-area PI read. */
+void
+ip64_prepare(char *begin, char *end)
+{
+    volatile unsigned char *p = (volatile unsigned char *)begin;
+    extern char *ip64_read_bootenv(void);
+    while (p < (volatile unsigned char *)end)
+        *p++ = 0;
+    if (ram_limit() == REQUIRED_RAM) ip64_video_start();
+    n64_cart_init();
+    if (n64_caps) ip64_read_bootenv();
+}
+
 unsigned
 n64_early(char *begin, char *end)
 {
-    volatile unsigned char *p = (volatile unsigned char *)begin;
+    extern char arg_videotiming[], arg_videodepth[], *ip64_environ[];
     volatile unsigned *pda;
-    unsigned i, capacity, lo, handler = (unsigned)n64_exception;
+    unsigned i, capacity = ram_limit(), lo, handler = (unsigned)n64_exception;
     struct n64_map *map = &n64_memory;
-
-    while (p < (volatile unsigned char *)end)
-        *p++ = 0;
-
-    /* The cartridge menu can leave every VI timing register at zero.
-     * Start scanout before UART and filesystem initialization. */
-    capacity = ram_limit();
-    if (capacity == REQUIRED_RAM) ip64_video_init();
-    n64_cart_init();
+    if (capacity == REQUIRED_RAM) ip64_video_init(arg_videotiming, arg_videodepth);
     uart_puts("IRIX 6.5.7m o32 IP64 (N64): mlsetup\r\n");
     if (n64_caps & CAP_TXBUF)
         uart_puts("N64cart UART firmware TX buffer\r\n");
@@ -157,7 +162,12 @@ n64_early(char *begin, char *end)
         uart_puts("8 MiB Expansion Pak required, stopped\r\n");
         return 0;
     }
-    map->ram_end = IP64_FB_BASE;
+    for (i = 0; ip64_environ[i]; ++i) {
+        uart_puts("IP64 SRAM "); uart_puts(ip64_environ[i]); uart_puts("\r\n");
+    }
+    uart_puts(ip64_fb_width == 640 ? "IP64 VI 640x480i" : "IP64 VI 320x240p");
+    uart_puts(ip64_fb_depth == 32 ? " RGBA32\r\n" : " RGBA16\r\n");
+    map->ram_end = ip64_fb_base;
     map->kernel_end = ((unsigned)end - K0 + PAGE - 1) & ~(PAGE - 1);
     /* Match the D-cache color of 0xffffa000 to avoid a synonym. */
     map->pda = (map->kernel_end + PAGE) & ~(2 * PAGE - 1);

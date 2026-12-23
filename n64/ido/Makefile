@@ -107,7 +107,10 @@ COMMON += $(addprefix $(K)/,ml/IP20.c ml/IP20asm.s ml/LOCORE/R4Kvce.s ml/LOCORE/
 else
 BOARD := n64/entry.s n64/ip64/romfs.c n64/ip64/flash.c out/usbecm.c n64/ip64/usbn.c \
     n64/early.c n64/ip64/IP64.c n64/ip64/cache.s n64/ip64/cart.c n64/common/sync_o32.s n64/ip64/video.c
-DRIVERS := n64/ip64/cartuart.c n64/ip64/romdisk.c
+BOARD += n64/ip64/bootenv.c out/input/si.c out/input/joybus.c
+DRIVERS := n64/ip64/cartuart.c n64/ip64/romdisk.c n64/ip64/joy.c
+$(addprefix $(D)/obj/,si.o joybus.o joy.o cartuart.o): EXTRA = -Iout/input
+$(addprefix $(D)/obj/,si.o joybus.o joy.o cartuart.o): out/input/.stage
 BOARD += n64/ip64/vardisk.c $(K)/io/ram.c
 endif
 FILES := $(BOARD) $(subst $(K)/master.c,$(MASTER),$(COMMON)) $(DRIVERS)

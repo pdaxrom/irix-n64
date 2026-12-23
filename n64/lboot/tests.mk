@@ -9,6 +9,10 @@ test-sysgen: $(MASTER)
 	$(call run_lboot,$(SYSTEM),"$$work/stune") > "$$work/log"; \
 	grep -Eq '^int[[:space:]]+ngroups_max = [[:space:]]*0x19;' "$$work/boot/master.c"; \
 	grep -q 'iprdstrategy' "$$work/boot/master.c"; grep -q 'ipcuinfo' "$$work/boot/master.c"; \
+	grep -q 'ipjbread' "$$work/boot/master.c"; grep -q 'ipjbioctl' "$$work/boot/master.c"; \
+	mv "$$work/boot/joy.o" "$$work/"; \
+	if $(call run_lboot,$(SYSTEM),$(STUNE)) > "$$work/missing" 2>&1; then exit 1; fi; \
+	grep -q 'INCLUDED subsystem joy' "$$work/missing"; mv "$$work/joy.o" "$$work/boot/"; \
 	grep -q ' dnstubs.a ' "$$work/log"; mv "$$work/boot/dnstubs.a" "$$work/"; \
 	$(call run_lboot,$(SYSTEM),$(STUNE)) > "$$work/log"; \
 	if grep -q ' dnstubs.a ' "$$work/log"; then echo 'USE retained missing dnstubs.a'; exit 1; fi; \

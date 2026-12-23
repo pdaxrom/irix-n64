@@ -73,6 +73,10 @@ int main(void)
     status |= TX_FREE;
     assert(n64_try_write((const unsigned char *)"X", 1) == 1);
     assert(mirrored == 2);
+    ip64_video_private = 1;
+    assert(n64_write("X", 1) == 1);
+    assert(n64_try_write((const unsigned char *)"X", 1) == 1);
+    assert(mirrored == 2);
     pending_rx = 66;
     n64_cart_arm();
     assert(n64_irq_mask == 0x801 && ctrl_writes == 2);

@@ -21,7 +21,7 @@ Skip the fetch with an existing checkout at the pinned revision. Set `ARES` to i
 * `ARES_MODES="P I U"` boots three times. P advertises a polling UART, I adds RX interrupts and U adds the N64cart USB controller on the shared CART line. The normal kernel receives no input before the first shell prompt. Archived P0 builds with a selector also accept R, C and T.
 * `make ares-test CART_POLL=1` selects P and M for the polling-only kernel. M advertises the same hardware as U. The test requires polling, no RX IRQ enable and no USB enumeration while running the same shell commands.
 * `make ares-test CART_USB=0` exercises the IRQ-only kernel against P, I and U. U continues to advertise both USB and IRQ. The test requires UART interrupts, `USB=off`, zero writes to the USB registers or DPRAM and zero enumeration events.
-* The frontend checks PI pulse width `0x12` on the normal build. Archived P0-11 images also compare the two uncached checksums with the ELF `.text`. The test checks VI scanout, the RI automatic refresh bit and the framebuffer border. The PNG beside each successful log comes directly from the guest's 320 × 240 pixel array. The reference core does not simulate DRAM charge loss when VI is off.
+* The frontend checks PI pulse width `0x12` on the normal build. Archived P0-11 images also compare the two uncached checksums with the ELF `.text`. The test checks VI scanout, the RI automatic refresh bit and the framebuffer border. The PNG beside each successful log comes directly from the guest's logical framebuffer area. The reference core does not simulate DRAM charge loss when VI is off.
 * `PI_CYCLES=250` uses upstream PI read timing. The override changes the cost of reads in the cartridge register window only. At 188 cycles the P0-7 TTY checkpoint matches the physical log at tick 0xfc. This is an empirical setting. Other checkpoints differ.
 * Inspect `out/ip64-ares/<image>-<mode>-<cycles>.log` for UART output and `.trace` for CPU and cache state. [check.awk](check.awk) requires the first plain `ls` to list the root, followed by the utility tests. The normal build also lists `/`, `/dev` and `/bin` and checks integer division. A recovered segmentation fault still fails the run.
 
@@ -35,7 +35,33 @@ The UART model schedules characters at 115200 8N1, with a 32-byte RX FIFO, a 4 K
 
 Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latch, the RP2040 register aliases, the byte swap option, DPRAM and a shared interrupt with the UART. The host resets the bus, reads the device descriptor, assigns address 5 and fetches the configuration header, the 79-byte configuration in two packets and the UTF-16 MAC string. It selects configuration 1, sets the directed and broadcast packet filter and reads the link and speed notifications on EP3. The test checks 24 events, including the delayed address change, endpoint controls and completion interrupts. The timing is synthetic. No traffic leaves the emulator.
 
-### USB network test
+### Multiuser console test
+
+```sh
+make -j6 ares-multi
+make ares-multi ARES_VIDEO=640x480 ARES_DEPTH=32
+```
+
+The full test boots the same ROM in four combinations of `320x240` or
+`640x480` and 16 or 32 bits per pixel. The [frontend](multi.hpp) supplies
+`kernname=/unix`, `videotiming` and `videodepth` in the
+[SRAM record](../ip64/bootenv.md). It checks VI pitch, depth, scaling,
+border pixels and both origins during interlaced output.
+
+The [multiuser EFS](../ip64/console.md) test has its own generated accounts.
+A user logs in on TV through an emulated Randnet keyboard on port four.
+The test reads the rendered glyphs in RDRAM, checks the window size and
+edits a command with Backspace. A simultaneous UART root session queries
+the gamepad, mouse, empty port and keyboard, changes the LEDs, checks both
+terminal owners, logs out and tries an incorrect password. On each line
+the test waits for a foreground `cat` to copy input, sends Ctrl+C and
+checks that the shell returns. The keyboard sends the two Randnet key
+codes in a single report. The UART test also checks exit status 130 and
+changes the interrupt character to DEL before logout. Both lines must
+report `intr = ^C` again on the next login. The test also checks that
+the unprivileged session cannot open the raw keyboard.
+
+## USB network test
 
 With the [network inputs](../efs/README.md#prepare-the-input-files-once) available, run `make ares-net`. It builds the USB-enabled IDO kernel and a separate network image at `out/macos-efs/net.efs`. The emulator uses `out/macos-efs/cart-net.bin` for this test. Run `make net-rootfs` to build only the filesystem.
 

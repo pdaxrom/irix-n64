@@ -17,28 +17,42 @@ static void fail(const char* message) {
   std::exit(2);
 }
 
+static u32 readPixel(unsigned addr, unsigned bytes) {
+  if (bytes == 2) return n::rdram.ram.read<n::Half>(addr, n::RBusDevice::ARES_DEBUGGER);
+  return n::rdram.ram.read<n::Word>(addr, n::RBusDevice::ARES_DEBUGGER);
+}
+
 // Read exactly what the VI is scanning from RDRAM. Debugger reads leave
 // both guest caches alone. This also checks that the VM kept the border.
-static void capture(const char* path) {
+static void capture(const char* path, bool hires, unsigned bytes, bool legacy) {
   auto& vi = n::vi.io;
-  if (!n::vi.active() || vi.colorDepth != 2 || vi.dramAddress != 0x7da000 ||
-      vi.width != 320 || vi.xscale != 512 || vi.yscale != 1024 ||
-      vi.quarterLineDuration != 0xc15 || vi.halfLinesPerField != 525 ||
+  unsigned width = hires ? 640 : 320, height = hires ? 480 : 240;
+  unsigned pitch = legacy ? 320 : (hires ? 680 : 340);
+  unsigned base = (0x800000 - pitch * height * bytes) & ~4095u;
+  if (!n::vi.active() || vi.colorDepth != (bytes == 2 ? 2 : 3) || vi.serrate != hires ||
+      (vi.dramAddress != base && !(hires && vi.dramAddress == base + pitch * bytes)) ||
+      vi.width != pitch || vi.xscale != pitch * 1024 / 640 || vi.yscale != (hires ? 2048 : 1024) ||
+      vi.quarterLineDuration != 0xc15 || vi.halfLinesPerField != (hires ? 524 : 525) ||
       vi.hend - vi.hstart != 640 || vi.vend - vi.vstart != 480 ||
       !(u32(n::ri.io.refresh) & (1 << 17))) fail("Missing VI timing or RDRAM refresh");
-  std::vector<u32> rgb(320 * 240);
+  std::vector<u32> rgb(width * height);
   unsigned lit = 0;
-  for (unsigned i = 0; i < rgb.size(); ++i) {
-    u32 p = n::rdram.ram.read<n::Half>(u32(vi.dramAddress) + i * 2, n::RBusDevice::ARES_DEBUGGER);
-    if ((i / 320 < 16 || i / 320 >= 224 || i % 320 < 16 || i % 320 >= 304) && p != 0x0847)
-      fail("Framebuffer border overwritten");
-    if (p == 0xffff) ++lit;
-    auto channel = [](u32 c) { return (c & 31) * 255 / 31; };
-    rgb[i] = channel(p >> 11) << 16 | channel(p >> 6) << 8 | channel(p >> 1);
+  auto channel = [](u32 c) { return (c & 31) * 255 / 31; };
+  unsigned border = legacy ? 16 : (pitch - width)/2;
+  for (unsigned y = 0; y < height; ++y) {
+    for (unsigned x = 0; x < pitch; ++x) {
+      u32 p = readPixel(base + (y*pitch + x)*bytes, bytes);
+      if ((y < 16 || y >= height - 16 || x < border || x >= pitch - border) &&
+          p != (bytes == 2 ? 0x0847u : 0x080818ffu)) fail("Framebuffer border overwritten");
+      if (p == (bytes == 2 ? 0xffffu : 0xffffffffu)) ++lit;
+      if (x < (pitch-width)/2 || x >= (pitch+width)/2) continue;
+      rgb[y*width + x - (pitch-width)/2] = bytes == 4 ? p >> 8 :
+          channel(p >> 11) << 16 | channel(p >> 6) << 8 | channel(p >> 1);
+    }
   }
-  if (lit < 1024 || !nall::Encode::PNG::RGB8(path, rgb.data(), 320 * 4, 320, 240))
+  if (lit < 1024 || !nall::Encode::PNG::RGB8(path, rgb.data(), width * 4, width, height))
     fail("Missing framebuffer text or PNG output");
-  std::fprintf(stderr, "VI 320x240 RGBA16 foreground=%u\n", lit);
+  std::fprintf(stderr, "VI %ux%u RGBA%u foreground=%u\n", width, height, bytes * 8, lit);
 }
 
 struct Host : ares::Platform {
@@ -51,6 +65,7 @@ struct Host : ares::Platform {
 };
 
 #include "usb.hpp"
+#include "multi.hpp"
 
 // N64cart fw/n64_pi.c transfers 32-bit registers as high then low halves.
 // The SSI engine accepts only identification and read commands.
@@ -78,6 +93,8 @@ struct Cart : n::PIDevice {
   bool replay = false;
   unsigned replayed = 0;
   CartUSB usb;
+  Consoles consoles;
+  bool multi = false;
   unsigned usbWrites = 0;
 
   void load(const char* path) {
@@ -149,10 +166,32 @@ struct Cart : n::PIDevice {
           line.starts_with("IP64 PID 1 ra=") || line.starts_with("FAULT ") ||
           line.starts_with("IP64 sample failed")) panic = true;
       if (line == "ARES-DONE" || line == "# ARES-DONE") done = true;
+      // One copy from the tty echo, one from the foreground cat.
+      if (multi && line == "uartcat" && ++consoles.catLines == 2) receive("\003");
       line.clear();
       std::fflush(stdout);
     } else {
       line += c;
+      if (multi) {
+        if (line.find(consoles.root) != std::string::npos || line.find(consoles.user) != std::string::npos)
+          fail("Password echoed on UART");
+        if (line.ends_with(" console login: ") && ++consoles.logins <= 3) receive("root\r");
+        if (line == "Password:")
+          receive(consoles.logins <= 2 ? (consoles.root + "\r").c_str() : "invalid\r");
+        if (consoles.logins == 3 && line == "login: ") consoles.uartDone = true;
+        if (line == "# ") {
+          switch (++prompts) {
+          case 1: receive("echo uartonly > /dev/tty; stty -a < /dev/tty\r"); break;
+          case 2: receive("n64input list\r"); break;
+          case 3: receive("n64input joypad 0; n64input mouse 1\r"); break;
+          case 4: receive("n64input kbd-led 3 5; n64input kbd 3\r"); break;
+          case 5: receive("cat\ruartcat\r"); break;
+          case 6: receive("echo UART-SIGNAL-$?; ls -l /hw/tport /hw/ttyd1; stty intr '^?'; exit\r"); break;
+          case 7: receive("stty -a; exit\r"); break;
+          }
+        }
+        return;
+      }
       if (line == "# ") {
         switch (++prompts) {
         case 1: receive("ls\r"); break;
@@ -306,6 +345,11 @@ struct Cart : n::PIDevice {
   }
 
   bool piAddress(u32 address, n::PIDeviceTiming) override {
+    if (address >= IP64_ENV_PI && address < IP64_ENV_PI + IP64_ENV_BYTES) {
+      reg = address;
+      half = 0;
+      return true;
+    }
     if (address >= 0x1fd01000 && address < 0x1fd01038) reg = address & 0x3c;
     else if ((mode == 'U' || mode == 'M') && usb.window(address)) reg = address;
     else return false;
@@ -315,6 +359,11 @@ struct Cart : n::PIDevice {
     return true;
   }
   maybe<u16> piReadHalf(n::PIDeviceTiming) override {
+    if (reg >= IP64_ENV_PI && reg < IP64_ENV_PI + IP64_ENV_BYTES) {
+      auto offset = reg - IP64_ENV_PI + 2 * half++;
+      if (offset + 2 > IP64_ENV_BYTES) fail("SRAM read out of range");
+      return multi ? u16(consoles.sram[offset] << 8 | consoles.sram[offset+1]) : u16(0);
+    }
     if (!half++) { word = read(); return u16(word >> 16); }
     return u16(word);
   }
@@ -474,12 +523,16 @@ int main(int argc, char** argv) {
   n::cartridgeSlot.port->allocate();
   n::cartridgeSlot.port->connect();
   n::pi.attach(cart, 0);
+  if (auto path = std::getenv("IP64_MULTI"); path && *path) {
+    cart.multi = true;
+    cart.consoles.attach(path);
+  }
   node->power();
   // With no Vulkan backend the frontend owns the extra bits of RDRAM.
   std::vector<u8> hidden(n::rdram.ram.size / 2);
   n::rdram.hidden.data = hidden.data();
   // Waiting for T2 without terminal traffic adds idle-loop instructions.
-  auto budget = cart.rebind ? 1000000000ull : 600000000ull;
+  auto budget = cart.multi ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
   for (unsigned long long i = 0; i < budget; ++i) {
     // The Indy's static init calls .init from 0x405628. Exercise the
     // first partial SPI read for the resulting instruction TLB miss.
@@ -501,18 +554,31 @@ int main(int argc, char** argv) {
     if (trace.copy && cart.prompts) trace.stackCopy(n::cpu.ipu.pc);
     if (n::cpu.instruction()) n::cpu.synchronize();
     cart.tick(n::cpu.profile.cpuCycles);
+    if (cart.multi && !(i & 0xfffff)) {
+      cart.consoles.scan(); // Inspect scanout with no guest hooks.
+      if (cart.consoles.tvDone && cart.consoles.uartDone &&
+          cart.usb.stage == cart.usb.serviced && !cart.usb.pending()) cart.done = true;
+    }
     if ((i & 0x1ffffff) == 0 || cart.panic || cart.done) {
       std::fprintf(stderr, "insn=%llu pc=%08x count=%08x spi=%u bytes=%u\n", i,
                    unsigned(n::cpu.ipu.pc), unsigned(n::cpu.scc.count), cart.transfers, cart.bytes);
       if (cart.panic || cart.done) break;
     }
   }
+  if (cart.multi) {
+    auto& test = cart.consoles;
+    std::fprintf(stderr, "TV phase=%u scans=%u, UART prompts=%u\n%s",
+                 test.phase, test.kbd->scans, cart.prompts, test.screen.c_str());
+    if (test.hires && test.fields != 3) fail("Missing interlaced VI field");
+    if (!test.tvDone || !test.uartDone || cart.prompts != 7 || test.kbd->leds != 5 || test.logins != 3)
+      fail("Missing console session");
+  }
   std::fprintf(stderr, "PI read=%u TX peak=%u IRQ requests=%u\n", n::cartReadCycles, cart.peak, cart.irqs);
   std::fprintf(stderr, "VI active=%u h=%03x v=%03x origin=%08x RI=%08x\n",
                unsigned(n::vi.active()), unsigned(n::vi.io.quarterLineDuration),
                unsigned(n::vi.io.halfLinesPerField), unsigned(n::vi.io.dramAddress),
                unsigned(n::ri.io.refresh));
-  if (auto path = std::getenv("IP64_FRAME"); path && cart.done && n::vi.active()) capture(path);
+  if (auto path = std::getenv("IP64_FRAME"); path && (cart.done || cart.multi) && n::vi.active()) capture(path, cart.consoles.hires, cart.consoles.bytes, cart.legacy);
   if (!cart.legacy && n::pi.bsd1.pulseWidth != 0x12) fail("Unexpected DOM1 pulse width");
   if (trace.copy && !cart.legacy)
     std::fprintf(stderr, "COW checked=%u wrong=%u\n", trace.stackCopies, trace.wrongColor);

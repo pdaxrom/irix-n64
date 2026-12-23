@@ -13,7 +13,7 @@ TLBOBJS=csu.o spl.o tlb.o process.o utlbmiss.o fullfault.o backtouser.o kmiss.o 
 CART_POLL=0
 CART_USB=1
 VAR_KB=128
-BOARD=romfs.o flash.o usbecm.o usbn.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o
+BOARD=bootenv.o si.o joybus.o romfs.o flash.o usbecm.o usbn.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o
 VAROBJS=vardisk.o ram.o
 VECTORS=-u utlbmiss -u first_address -u VEC_tlbmiss -u VEC_tlbmod -u VEC_addrerr -u VEC_ibe -u VEC_dbe -u VEC_trap -u VEC_cpfault -u VEC_int -u VEC_unexp -u VEC_nofault -u VEC_breakpoint -u VEC_fpe -u _physmem_start
 CPU=-u icode -u resume -u _hook_exceptions -u getrand -u dumptlb -u invaltlb -u atomicAddInt -u __ll_div -u __ll_mul -u __ll_bit_extract -u __ll_bit_insert -u ust_init -u in_cksum_sub -u hwperf_init -u bcopy -u bitlock_set -u tlbdropin -u otherprda -u tlbwired -u baerror -u cause_desc -u startrtclock
@@ -71,7 +71,7 @@ sync_o32.o: $(BASE)/../sync_o32.s
 cart.o: $(CFG)/cart.c $(CFG)/cart.h $(CFG)/video.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -DIP64_CART_POLL=$(CART_POLL) -DIP64_CART_USB=$(CART_USB) -c $(CFG)/cart.c -o $@
 
-video.o: $(CFG)/video.c $(CFG)/video.h $(BASE)/../font.h $(RULES)
+video.o: $(CFG)/video.c $(CFG)/video.h $(CFG)/bootenv.h $(BASE)/../font.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -I$(BASE)/.. -c $(CFG)/video.c -o $@
 
 early.o: $(SRC)/early.c $(CFG)/cart.h $(CFG)/video.h $(RULES)
@@ -79,6 +79,9 @@ early.o: $(SRC)/early.c $(CFG)/cart.h $(CFG)/video.h $(RULES)
 
 IP64.o: $(CFG)/IP64.c $(CFG)/IP64.h $(CFG)/video.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/IP64.c -o $@
+
+kopt.o: overlay/os/kopt.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c overlay/os/kopt.c -o $@
 
 startup.o: overlay/os/startup.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c overlay/os/startup.c -o $@
@@ -118,8 +121,8 @@ exit.o: overlay/os/exit.c $(RULES)
 region.o: overlay/os/as/region.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -I../os/as -c overlay/os/as/region.c -o $@
 
-os.a: startup.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o
-	ar cr $@ startup.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o
+os.a: startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o
+	ar cr $@ startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o
 
 FORCE:
 
@@ -142,10 +145,10 @@ system.ip64: $(CFG)/system
 	sed 's|@KERN@|$(KERN)|g;s|@CFG@|$(CFG)|g' $(CFG)/system > $@
 
 # These lboot master files are inputs. Suppress smake's .c executable rule.
-$(CFG)/cartuart $(CFG)/romdisk:
+$(CFG)/cartuart $(CFG)/romdisk $(CFG)/joy:
 	test -s $@
 
-unix.n64: cartuart.o $(CFG)/cartuart $(CFG)/romdisk romdisk.o kernel.o os.a stream.a efs.a system.ip64 $(CFG)/link $(CFG)/cc-master $(CFG)/empty-edt.patch
+unix.n64: joy.o $(CFG)/joy cartuart.o $(CFG)/cartuart $(CFG)/romdisk romdisk.o kernel.o os.a stream.a efs.a system.ip64 $(CFG)/link $(CFG)/cc-master $(CFG)/empty-edt.patch
 	bash $(CFG)/link
 
 usbecm.o: $(SRC)/usbecm.c $(CFG)/cart.h $(RULES)
@@ -163,5 +166,20 @@ romfs.o: $(CFG)/romfs.c $(CFG)/cart.h $(RULES)
 romdisk.o: $(CFG)/romdisk.c $(CFG)/cart.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/romdisk.c -o $@
 
-cartuart.o: $(CFG)/cartuart.c $(CFG)/cart.h $(RULES)
-	/usr/bin/cc $(KCFLAGS) -c $(CFG)/cartuart.c -o $@
+INPUT=$(BASE)/../out/input
+INPUT_DEPS=$(INPUT)/machine/joybus.h $(INPUT)/machine/si.h $(CFG)/cart.h $(RULES)
+
+bootenv.o: $(CFG)/bootenv.c $(CFG)/bootenv.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(CFG)/bootenv.c -o $@
+
+si.o: $(INPUT)/si.c $(CFG)/cart.h $(INPUT_DEPS)
+	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(INPUT)/si.c -o $@
+
+joybus.o: $(INPUT)/joybus.c $(INPUT_DEPS)
+	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(INPUT)/joybus.c -o $@
+
+joy.o: $(CFG)/joy.c $(INPUT_DEPS)
+	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(CFG)/joy.c -o $@
+
+cartuart.o: $(CFG)/cartuart.c $(CFG)/video.h $(INPUT_DEPS)
+	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(CFG)/cartuart.c -o $@

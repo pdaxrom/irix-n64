@@ -99,7 +99,7 @@
  /**************************************************************************
   *									  *
   * 		 Copyright (C) 1989-1996 Silicon Graphics, Inc.		  *
-@@ -509,153 +510,21 @@
+@@ -509,153 +510,25 @@
  {
  	pfn_t fpage;	/* first free physical page */
  	__psunsigned_t newsp;
@@ -252,7 +252,12 @@
 -
 +    extern unsigned n64_early(char *, char *);
 +    extern unsigned n64_ram_pages, cachecolorsize;
-+    unsigned pda_k0 = n64_early(kedata, kend);
++    extern char *ip64_environ[];
++    extern void ip64_prepare(char *, char *);
++    unsigned pda_k0;
++    ip64_prepare(kedata, kend);
++    getargs(argc, argv, ip64_environ[0] ? ip64_environ : environ);
++    pda_k0 = n64_early(kedata, kend);
 +    if (!pda_k0) return 0;
 +    picache_size = icache_size = IP64_ICACHE_BYTES;
 +    pdcache_size = dcache_size = IP64_DCACHE_BYTES;
@@ -263,12 +268,11 @@
 +    maxclick = physmem - 1;
 +    pdaindr[0].pda = (pda_t *)pda_k0;
 +    fpage = initsplocks(btoc(K0_TO_PHYS(pda_k0)) + 1);
-+    getargs(argc, argv, environ);
 +    flush_cache();
  	/*
  	 * wirepda, plug in exc handlers vecs, set interrupt stack
  	 * kernel starts handling exceptions in initmasterpda
-@@ -1637,25 +1506,6 @@
+@@ -1637,25 +1510,6 @@
  	/*
  	 * Allocate space for vme_ivec[] and vmevec_alloc[]
  	 */
@@ -294,7 +298,7 @@
  
  	/*
  	 * Allocate space for semaphore history.
-@@ -1817,30 +1667,6 @@
+@@ -1817,30 +1671,6 @@
   * devnm_to_dev
   * Convert 'dks?d?s?' to dev_t (i.e. a hwgraph vertex handle).
   */
@@ -325,7 +329,7 @@
  
  /* XXX- should operate on the graph, not the name.
   */
-@@ -1877,12 +1703,6 @@
+@@ -1877,12 +1707,6 @@
  devinit(void)
  {
  	extern int icode_file[];
@@ -338,7 +342,7 @@
  
  	if (is_specified(arg_initfile)) {
  		/*
-@@ -1909,239 +1729,21 @@
+@@ -1909,239 +1733,23 @@
  			      (char *) icode_file);
  	}
  
@@ -577,10 +581,12 @@
 -	}
 +    {
 +        vertex_hdl_t block, console, tty;
++        extern void ip64_input_register(void);
++        ip64_input_register();
 +        if (hwgraph_char_device_add(hwgraph_root,
 +                "console", "cn", &console) != GRAPH_SUCCESS)
 +            panic("IP64 cannot register console");
-+        hwgraph_chmod(console, HWGRAPH_PERM_CONSOLE);
++        hwgraph_chmod(console, 0600);
 +        if (hwgraph_char_device_add(hwgraph_root,
 +                "tty", "sy", &tty) != GRAPH_SUCCESS)
 +            panic("IP64 cannot register controlling tty");
@@ -898,3 +904,27 @@
  		pn_free(&dpn);
  		return error;
  	}
+--- a/irix/kern/os/kopt.c
++++ b/irix/kern/os/kopt.c
+@@ -164,6 +164,10 @@
+ 
+ char arg_kernname[100];		/* arcs pathnames can be very long */	
+ 
++#ifdef IP64
++char arg_videotiming[16];
++char arg_videodepth[16];
++#endif
+ #ifdef IP32
+ char arg_ec0mode[5];
+ char arg_bump_leds[4];
+@@ -360,6 +364,10 @@
+ 	{ "mrconfig", arg_mrconfig, sizeof(arg_mrconfig), 1, },
+ 	{ "netmask", arg_netmask, sizeof(arg_netmask), 1, },
+ 	{ "kernname", arg_kernname, sizeof(arg_kernname), 1, },
++#ifdef IP64
++	{ "videotiming", arg_videotiming, sizeof(arg_videotiming), 0, },
++	{ "videodepth", arg_videodepth, sizeof(arg_videodepth), 0, },
++#endif
+ #ifdef IP32
+ 	{ "ec0mode",	 arg_ec0mode,	  sizeof(arg_ec0mode),	   1, },
+ 	{ "bump_leds", arg_bump_leds, sizeof(arg_bump_leds), 0, },

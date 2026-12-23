@@ -173,15 +173,15 @@ if $mode < 2 || $mode >= 4
     set $ok=0
   end
   set $first=($limit - 0xffffffff80000000 + 4095) & ~4095
-  if $map[0] != $first || $map[1] != (($first+4096) & ~8191) || $map[2] != $stack-0xffffffff80000000 || $map[3] != $map[2]+8192 || $map[4] != 0x7da000 || $map[5] != 2010-($map[1]/4096)-1
+  if $map[0] != $first || $map[1] != (($first+4096) & ~8191) || $map[2] != $stack-0xffffffff80000000 || $map[3] != $map[2]+8192 || $map[4] != 0x7d8000 || $map[5] != 2008-($map[1]/4096)-1
     echo Incorrect page map\n
     set $ok=0
   end
-  if *(unsigned int*)($k | (unsigned long long)&physmem) != 2010 || *(unsigned int*)($k | (unsigned long long)&maxclick) != 2009
+  if *(unsigned int*)($k | (unsigned long long)&physmem) != 2008 || *(unsigned int*)($k | (unsigned long long)&maxclick) != 2007
     echo IRIX page count mismatch\n
     set $ok=0
   end
-  if *(unsigned int*)0xffffffffa07da000 != 0x08470847 || *(unsigned int*)0xffffffffa07ff7fc != 0x08470847
+  if *(unsigned int*)0xffffffffa07d8000 != 0x08470847 || *(unsigned int*)0xffffffffa07ffd7c != 0x08470847
     echo Framebuffer border overwritten\n
     set $ok=0
   end

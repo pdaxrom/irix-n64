@@ -43,7 +43,7 @@ The host tool supports static builds with `-l` and `NOPROBE: 1`. It rejects live
 
 ## Optional comparison with IRIX
 
-`make compare-lboot` uses [IP64.sha256](IP64.sha256) and `make check-ip20` uses [IP20.sha256](IP20.sha256). The first checksum covers the native `master.c` after removing blank lines and compiler and linker comments. The second covers the ordered module list from the native link command. Changing the default configuration can change these checksums.
+The first checksum covers nonblank lines of `master.c` with the native tool invocation comments removed. The second covers the ordered module list. `make check-ip20` uses the original IRIX [IP20 checksums](IP20.sha256). The [IP64 baseline](IP64.sha256) for `make compare-lboot` was updated on macOS for Joybus. The module list adds `joy.o` before `cartuart.o` and the generated driver tables include `ipjb` at major 66. A native comparison requires an IP64 reference built with this configuration.
 
 Use `make native-compare-lboot` for a direct comparison with an existing private `out/native/master.ip64.c`. To refresh that file when the Indy is available, use `native-master` (also called `native-ido-master`) after the native build.
 

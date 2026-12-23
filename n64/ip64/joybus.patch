@@ -1,0 +1,297 @@
+--- a/si.c
++++ b/si.c
+@@ -1,10 +1,13 @@
+ #include <sys/param.h>
+ #include <sys/errno.h>
+ #include <sys/systm.h>
+-#include <machine/io.h>
+-#include <machine/n64.h>
+-#include <machine/n64int.h>
+ #include <machine/si.h>
++#include "cart.h"
++
++extern unsigned _get_r4k_counter(void);
++#define N64_COUNT_KHZ              46875u
++#define N64_SI_STATUS_ADDR         0xa4800018u
++#define N64_KSEG_PHYS_MASK         0x1fffffffu
+ 
+ #define N64_SI_DRAM_ADDR_ADDR       0xa4800000u
+ #define N64_SI_PIF_ADDR_READ_ADDR   0xa4800004u
+@@ -24,8 +27,10 @@
+ #define N64_SI_PIF_ADDR_WRITE       N64_REG32(N64_SI_PIF_ADDR_WRITE_ADDR)
+ #define N64_SI_STATUS               N64_REG32(N64_SI_STATUS_ADDR)
+ 
+-static unsigned char n64_si_input[N64_SI_BLOCK_SIZE] __attribute__((aligned(16)));
+-static unsigned char n64_si_output[N64_SI_BLOCK_SIZE] __attribute__((aligned(16)));
++/* Keep whole DMA cache lines separate from other kernel objects.
++ * startup flushes BSS before the first transfer. Use KSEG1 thereafter. */
++static unsigned char n64_si_input[N64_SI_BLOCK_SIZE + 15];
++static unsigned char n64_si_output[N64_SI_BLOCK_SIZE + 15];
+ static int n64_si_locked;
+ 
+ static unsigned
+@@ -37,18 +42,19 @@
+ static void *
+ n64_si_uncached(void *ptr)
+ {
+-    return N64_PHYS_TO_KSEG1(n64_si_phys(ptr));
++    return (void *)(0xa0000000u | ((n64_si_phys(ptr) + 15) & ~15u));
+ }
+ 
+ static int
+ n64_si_wait_idle(void)
+ {
+-    unsigned start = mips_read_c0_register(C0_COUNT, 0);
++    unsigned start = _get_r4k_counter();
+     unsigned ticks = (N64_COUNT_KHZ * N64_SI_TIMEOUT_USEC + 999u) / 1000u;
+ 
+     while (N64_SI_STATUS & N64_SI_STATUS_BUSY) {
+-        if ((unsigned)(mips_read_c0_register(C0_COUNT, 0) - start) >= ticks)
+-            return ETIMEDOUT;
++        /* A timer interrupt may have preempted the first status read. */
++        if ((unsigned)(_get_r4k_counter() - start) >= ticks)
++            return (N64_SI_STATUS & N64_SI_STATUS_BUSY) ? ETIMEDOUT : 0;
+     }
+     return 0;
+ }
+@@ -64,13 +70,13 @@
+     if (input == 0 || output == 0)
+         return EINVAL;
+ 
+-    s = splhigh();
++    s = n64_pi_lock();
+     if (n64_si_locked) {
+-        splx(s);
++        n64_pi_unlock(s);
+         return EBUSY;
+     }
+     n64_si_locked = 1;
+-    splx(s);
++    n64_pi_unlock(s);
+ 
+     in = n64_si_uncached(n64_si_input);
+     out = n64_si_uncached(n64_si_output);
+@@ -83,20 +89,20 @@
+     bzero(out, N64_SI_BLOCK_SIZE);
+     N64_SI_STATUS = 0;
+ 
+-    N64_SI_DRAM_ADDR = n64_si_phys(n64_si_input);
+-    asm volatile ("" ::: "memory");
++    N64_SI_DRAM_ADDR = n64_si_phys(in);
++    n64_pi_sync();
+     N64_SI_PIF_ADDR_WRITE = N64_SI_PIF_RAM_ADDR;
+-    asm volatile ("" ::: "memory");
++    n64_pi_sync();
+ 
+     error = n64_si_wait_idle();
+     if (error)
+         goto done;
+ 
+     N64_SI_STATUS = 0;
+-    N64_SI_DRAM_ADDR = n64_si_phys(n64_si_output);
+-    asm volatile ("" ::: "memory");
++    N64_SI_DRAM_ADDR = n64_si_phys(out);
++    n64_pi_sync();
+     N64_SI_PIF_ADDR_READ = N64_SI_PIF_RAM_ADDR;
+-    asm volatile ("" ::: "memory");
++    n64_pi_sync();
+ 
+     error = n64_si_wait_idle();
+     if (error)
+@@ -106,8 +112,8 @@
+ 
+ done:
+     N64_SI_STATUS = 0;
+-    s = splhigh();
++    s = n64_pi_lock();
+     n64_si_locked = 0;
+-    splx(s);
++    n64_pi_unlock(s);
+     return error;
+ }
+--- a/machine/si.h
++++ b/machine/si.h
+@@ -3,7 +3,7 @@
+ 
+ #define N64_SI_BLOCK_SIZE       64
+ 
+-#ifdef KERNEL
++#if defined(KERNEL) || defined(_KERNEL)
+ int n64_si_exec(const void *input, void *output);
+ #endif
+ 
+--- a/joybus.c
++++ b/joybus.c
+@@ -5,6 +5,7 @@
+ #include <sys/uio.h>
+ #include <machine/joybus.h>
+ #include <machine/si.h>
++#include "cart.h"
+ 
+ #define JOYBUS_CMD_END                  0xfe
+ #define JOYBUS_CMD_IDENTIFY             0x00
+@@ -51,6 +52,7 @@
+ static unsigned n64keyboard_console_tail;
+ static unsigned n64keyboard_console_prev[N64_JOYBUS_PORT_COUNT][3];
+ static int n64keyboard_console_port = -1;
++static struct n64keyboard_state n64keyboard_latest;
+ static unsigned n64keyboard_console_last_poll;
+ static unsigned n64keyboard_console_last_scan;
+ 
+@@ -169,8 +171,9 @@
+         n64keyboard_led[port] ^= N64_KBD_LED_NUM_LOCK;
+         return;
+     case N64_RANDNET_KEY_BACKSPACE:
+-    case N64_RANDNET_KEY_DELETE:
+-        n64keyboard_console_put('\177');
++        n64keyboard_console_put('\b');  /* IRIX getty and VERASE */
++        return;
++    case N64_RANDNET_KEY_DELETE:       /* Left Alt on usb2n64 */
+         return;
+     case N64_RANDNET_KEY_RIGHT:
+         n64keyboard_console_puts("\033[C");
+@@ -277,6 +280,10 @@
+     error = n64_si_exec(input, output);
+     if (error)
+         return error;
++    if (output[port + 1] & 0x80)
++        return ENODEV;
++    if (output[port + 1] & 0x40)
++        return EIO;
+     bcopy(output + recv_offset, recv, recv_len);
+     return 0;
+ }
+@@ -296,7 +303,9 @@
+     send[0] = JOYBUS_CMD_IDENTIFY;
+     error = n64joybus_read_command(port, JOYBUS_SEND_IDENTIFY,
+         JOYBUS_RECV_IDENTIFY, send, recv);
+-    if (error)
++    if (error == ENODEV)
++        bzero(recv, sizeof(recv));
++    else if (error)
+         return error;
+ 
+     info->port = port;
+@@ -416,7 +425,7 @@
+     int port;
+     int error;
+ 
+-    ticks = ct_ticks;
++    ticks = lbolt;
+     if (n64keyboard_console_port < 0) {
+         if ((unsigned)(ticks - n64keyboard_console_last_scan) <
+             N64_KEYBOARD_SCAN_TICKS)
+@@ -443,44 +452,64 @@
+         bzero(n64keyboard_console_prev[port],
+             sizeof(n64keyboard_console_prev[port]));
+         n64keyboard_console_port = -1;
++        n64keyboard_latest.present = 0;
+         return;
+     }
++    n64keyboard_latest = state;
+     n64keyboard_console_state(port, &state);
+ }
+ 
+ int
+ n64keyboard_console_poll(void)
+ {
+-    int ready;
+-    int s;
+-
+-    s = spltty();
+-    ready = n64keyboard_console_head != n64keyboard_console_tail;
+-    splx(s);
+-    return ready;
++    /* All console queue operations run under the STREAMS monitor. */
++    return n64keyboard_console_head != n64keyboard_console_tail;
+ }
+ 
+ int
+ n64keyboard_console_getc(void)
+ {
+     int ch;
+-    int s;
+ 
+-    for (;;) {
+-        s = spltty();
+-        if (n64keyboard_console_head != n64keyboard_console_tail) {
+-            ch = n64keyboard_console_q[n64keyboard_console_tail];
+-            n64keyboard_console_tail =
+-                (n64keyboard_console_tail + 1) %
+-                N64_KEYBOARD_CONSOLE_QSIZE;
+-            splx(s);
+-            return ch;
+-        }
+-        splx(s);
+-        n64keyboard_console_intr();
++    if (!n64keyboard_console_poll())
++        return -1;
++    ch = n64keyboard_console_q[n64keyboard_console_tail];
++    n64keyboard_console_tail =
++        (n64keyboard_console_tail + 1) % N64_KEYBOARD_CONSOLE_QSIZE;
++    return ch;
++}
++
++void
++n64keyboard_console_close(void)
++{
++    n64keyboard_console_port = -1;
++    n64keyboard_console_head = n64keyboard_console_tail = 0;
++    bzero(&n64keyboard_latest, sizeof(n64keyboard_latest));
++}
++
++/* Keep console input and raw status on the same sample. A second
++ * Randnet transaction could take a keystroke away from the tty. */
++int
++n64keyboard_snapshot(unsigned port, struct n64keyboard_state *state)
++{
++    unsigned sr = n64_pi_lock();
++    if (n64keyboard_console_port == (int)port) {
++        *state = n64keyboard_latest;
++        state->led = n64keyboard_led[port];
++        n64_pi_unlock(sr);
++        return state->present ? 0 : EBUSY;
+     }
++    n64_pi_unlock(sr);
++    return n64keyboard_get_state(port, state);
++}
++
++void
++n64keyboard_set_led(unsigned port, unsigned led)
++{
++    n64keyboard_led[port] = led & 0xff;
+ }
+ 
++#ifndef _KERNEL /* BSD cdevsw entry points */
+ static int
+ n64joybus_ident_ioctl(dev_t dev, caddr_t data)
+ {
+@@ -638,3 +667,4 @@
+         return ENOTTY;
+     }
+ }
++#endif
+--- a/machine/joybus.h
++++ b/machine/joybus.h
+@@ -74,7 +74,7 @@
+ #define N64KBDIOC_GETSTATE      _IOR('J', 4, struct n64keyboard_state)
+ #define N64KBDIOC_SETLED        _IOW('J', 5, unsigned)
+ 
+-#ifdef KERNEL
++#if defined(KERNEL) || defined(_KERNEL)
+ struct uio;
+ 
+ int n64joybus_identify_port(unsigned port, struct n64joybus_port *info);
+@@ -85,6 +85,12 @@
+ int n64keyboard_console_poll(void);
+ int n64keyboard_console_getc(void);
+ 
++void n64keyboard_console_close(void);
++int n64keyboard_snapshot(unsigned port, struct n64keyboard_state *state);
++void n64keyboard_set_led(unsigned port, unsigned led);
++#endif
++
++#ifdef KERNEL
+ int n64joypad_open(dev_t dev, int flag, int mode);
+ int n64joypad_close(dev_t dev, int flag, int mode);
+ int n64joypad_read(dev_t dev, struct uio *uio, int flag);

@@ -56,7 +56,7 @@ make native-test
 
 Keep `orig/` read-only. [Compiler fixes](common/compat.patch) apply to the common kernel. [Platform changes](ip64/platform.patch) configure IP64. [Board changes](ip64/board.patch) apply last to fresh copies under `IP64O32bootarea/overlay`. Each patch uses unified diff context. A missing hunk stops the build. [Offline lboot](common/lboot.patch) uses its own copies. The [empty equipment table patch](ip64/empty-edt.patch) applies to generated `master.c` only when the table is empty.
 
-`make check-patches` stages the affected files from `orig/` in `out/patch-check/` and applies the source patches in build order. It also prepares the [ReBSD USB transport](ip64/usbecm.patch) and the [host register adapter](tests/usb.patch). Check the generated equipment table during the Indy link and the [headless ares patch](ares/headless.patch) with `make ares`.
+`make check-patches` stages the affected files from `orig/` in `out/patch-check/` and applies the source patches in build order. It checks the login and suattr patches and prepares the multiuser EFS prototype. It also prepares [ReBSD controller input](ip64/joybus.patch), the [ReBSD USB transport](ip64/usbecm.patch) and the [host register adapter](tests/usb.patch). Check the generated equipment table during the Indy link and the [headless ares patch](ares/headless.patch) with `make ares`.
 
 The [Indy build](ip64/build) creates a private tree in `~/irix657m-o32/ip64` with its own headers, product, lboot, plans, logs and `irix/kern/IP64O32bootarea`. It reuses the host build scripts. It compiles shared code for `IP64_O32` with `-DIP64 -DSP -DR4000`, 4 KiB pages, o32 MIPS II C and MIPS III assembly. Changes to common configuration inputs trigger a rebuild and preserve the previous area. Inspect `ip64/logs/native` for the board link.
 
@@ -161,7 +161,7 @@ The VR4300 interrupt mask only protects the CPU. While the flash driver owns PI,
 
 ### First boot on hardware
 
-Install the Expansion Pak for 8 MiB total RDRAM. Use an N64cart with UART, a working ROM Manager and at least 6 MiB free in ROMFS. Use a trusted terminal because the test image gives direct root access.
+Install the Expansion Pak for 8 MiB total RDRAM. Use an N64cart with UART, a working ROM Manager and at least 6 MiB free in ROMFS. The default image gives direct root access, so use a trusted terminal. For [two authenticated consoles](ip64/console.md), allow 10 MiB for the pair, build with `make multi-cart-kit` and substitute `multi-cart` for `n64cart` in both directory names below.
 
 Run `make` for the local build. For the native build, run `make native INDY=user@indy` and use `out/n64cart` in the first `cd` below. With the native kernel and rootfs already cached, `make native-cart-kit` works offline. The following commands assume an initialized cartridge in USB ROMFS mode. Stop if either name already exists. Keep the existing manager, firmware and configuration. Do not format the cartridge or write a raw flash image.
 
@@ -196,7 +196,7 @@ Upload only the two files below. The kernel looks for the exact name `irix.efs` 
    picocom -b 115200 -d 8 -p n -s 1 -f n --logfile ../ip64-uart.log /dev/cu.usbserial-PORT
    ```
 
-3. Power on the N64 with the cartridge installed. Hold B during an autoboot countdown to return to ROM Manager. In the root directory highlight `irix.z64` and press A. Leave cheats off. If using ROM Options, choose Save Type **None** and TV Mode **Auto**. The framebuffer mirrors the UART console. There is no boot selector or startup key.
+3. Power on the N64 with the cartridge installed. Hold B during an autoboot countdown to return to ROM Manager. In the root directory highlight `irix.z64` and press A. Leave cheats off. Use TV Mode **Auto**. To pass [boot variables](ip64/bootenv.md) select **SRAM 1Mbit** with a manager that supplies the IP64 record. Empty SRAM selects 320 × 240 at 16 bits. The single-user framebuffer mirrors the UART console. There is no boot selector or startup key.
 4. Look for these milestones in order. Other messages and free page counts may appear between them.
 
 ```text
@@ -217,9 +217,9 @@ The physical N64 reached the IRIX shell with the P0-11 build. The serial log sho
 
 P0-10 still panicked on the first `ls` with the longer PI pulse. Its uncached text checksum was `67f08d7f` after the selector, while the original ELF and ares both gave `16558d07`. The hardware reported a reserved instruction at `8005dc00` in `hwgfs_allocnode`. The P0-10 ELF contains `26b5651c` there, a valid `addiu`. The mismatch predates VM startup and all EFS reads.
 
-N64cart Manager revision `5078b87` clears all 14 VI registers in `rom/src/ext/shell_utils.c`. The normal libdragon IPL3 handoff leaves them alone. [RDRAM refresh](https://n64brew.dev/wiki/RDRAM) uses horizontal sync pulses from VI. Earlier IP64 kernels left VI off during the three-second selector and throughout the session. Since P0-11 the kernel starts VI immediately after clearing BSS and checking the RAM size. It uses the ReBSD PAL, NTSC and MPAL progressive timings selected by the IPL TV type. VI interrupts remain masked.
+N64cart Manager revision `5078b87` clears all 14 VI registers in `rom/src/ext/shell_utils.c`. The normal libdragon IPL3 handoff leaves them alone. [RDRAM refresh](https://n64brew.dev/wiki/RDRAM) uses horizontal sync pulses from VI. Earlier IP64 kernels left VI off during the three-second selector and throughout the session. Since P0-11 the kernel starts VI immediately after clearing BSS and checking the RAM size. It uses the ReBSD PAL, NTSC and MPAL progressive timings selected by the IPL TV type. In progressive mode VI interrupts remain masked. The interlaced mode enables the VI source to change the scanout origin on alternating fields.
 
-The [IP64 framebuffer](ip64/video.c) uses a single 320 × 240 RGBA5551 buffer, accessed via KSEG1. The workstation supplies the 8 × 8 font from the installed libdragon toolchain during the board upload. A 16-pixel border leaves 36 columns and 26 rows. Scrolling uses a character shadow and repaints changed cells. The serial terminal retains its own window size and supplies all input. The screen mirrors boot messages, kernel console output and the bytes accepted by the STREAMS transmitter. This provides a kernel console only. It does not expose a userspace framebuffer device or implement SGI graphics ioctls.
+The [IP64 framebuffer](ip64/video.c) uses a single uncached RGBA5551 or RGBA8888 buffer and the installed libdragon 8 × 8 font. The [video modes](ip64/console.md#video-modes) provide 40 × 26 or 80 × 56 cells. Scrolling uses a character shadow and repaints changed cells. With the [multiuser root](ip64/console.md), the TV switches from boot output to an independent keyboard session when getty opens `/dev/tport`.
 
 ### Normal boot
 
@@ -231,13 +231,13 @@ The [EFS strategy](ip64/romdisk.c) keeps cache synchronization around reads into
 
 ### Serial terminal
 
-Connect at **115200 8N1**, with local echo and hardware flow control off. Send CR for Enter. The stock shell prints a `#` prompt. The Indy's saved settings use DEL for interrupt, Ctrl+H for erase, Ctrl+U for kill and Ctrl+D for EOF. To use Ctrl+C for interrupt and DEL for backspace, run the following command. Quote the caret strings because this shell accepts a bare caret as a pipe.
+Connect at **115200 8N1**, with local echo and hardware flow control off. Send CR for Enter. The [multiuser image](ip64/console.md) sets Ctrl+C for interrupt at every UART and TV login. The single-user images retain the Indy's saved settings with DEL for interrupt, Ctrl+H for erase, Ctrl+U for kill and Ctrl+D for EOF. To use Ctrl+C for interrupt and DEL for backspace, run the following command. Quote the caret strings because this shell accepts a bare caret as a pipe.
 
 ```sh
 /sbin/stty intr '^C' erase '^?'
 ```
 
-The cn driver opens major 65, minor 0. On first open, ipcu pushes the native [stty_ld](../orig/irix/kern/io/stty_ld.c) module. This provides canonical editing, echo, signal delivery, output processing and noncanonical reads. The driver implements termio requests, an initial 80×24 window, window changes with SIGWINCH, flush, software flow control and ordered output. The stream head translates older termio and termios calls. The generic IRIX sy driver behind `/hw/tty` gives `/dev/tty` access to the calling session's controlling terminal even on read-only EFS.
+The cn driver selects the `ttyd1` hwgraph vertex on major 65. On first open, ipcu pushes the native [stty_ld](../orig/irix/kern/io/stty_ld.c) module. This provides canonical editing, echo, signal delivery, output processing and noncanonical reads. The driver implements termio requests, an initial 80×24 UART window, window changes with SIGWINCH, flush, software flow control and ordered output. The stream head translates older termio and termios calls. The generic IRIX sy driver behind `/hw/tty` gives `/dev/tty` access to the calling session's controlling terminal even on read-only EFS.
 
 IP3 schedules the STREAMS read queue after draining the RX FIFO. If the interrupt arrived on the idle stack, the driver leaves the ring for the STREAMS timer because [spinunlock_qmonitor](../orig/irix/kern/io/streams/strmon.c) requires a current kernel thread. The timer also polls legacy firmware and retries writes when TX space becomes available. A drain waits for the software queue to reach the cartridge. The interface does not expose the physical transmitter's shift register, modem control or BREAK generation.
 
@@ -306,11 +306,11 @@ The root also includes four static utilities (`cat`, `grep`, `sed`, `expr`) and 
 
 The image supplies `/etc/init -> ../sbin/init`, `/bin -> sbin`, a single-user inittab, UTC and the Indy's `/etc/ioctl.syscon`. Supplying the console settings avoids an attempt to recreate them on read-only EFS. IRIX rejects opening a character node on a read-only filesystem for writing in `vn_open()`. The three console names in `/dev` therefore resolve to one `/hw/console` vertex registered by IP64. The kernel keeps the EFS mount read-only.
 
-**Use this image on a trusted test console only.** There is no password database or authenticated login. The installed init creates utmp and utmpx under `/var/adm`, warns about the missing account database, enters single-user mode and falls back from the absent csh to the installed sh. This path skips sulogin. The network image starts Proclaim during sysinit.
+**Use the single-user images on a trusted test console only.** There is no password database or authenticated login. The installed init creates utmp and utmpx under `/var/adm`, warns about the missing account database, enters single-user mode and falls back from the absent csh to the installed sh. This path skips sulogin. The network image starts Proclaim during sysinit.
 
 ## Physical layout
 
-The board computes the kernel boundary from kend and aligns the PDA to the D-cache color of 0xffffa000. Ranges below are half-open for the normal build tested as `irix-p14.z64`. Recheck the ELF after changes.
+For current video reservations see [the mode table](ip64/console.md#video-modes). The board computes the kernel boundary from kend and aligns the PDA to the D-cache color of 0xffffa000. Ranges below are half-open for the normal build tested as `irix-p14.z64`. Recheck the ELF after changes.
 
 | Range | Use |
 |---|---|

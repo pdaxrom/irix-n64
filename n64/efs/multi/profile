@@ -1,0 +1,5 @@
+# Use the IRIX root.profile and stdprofile interrupt key on both consoles.
+if [ -z "$ENVONLY" ] && [ -t 0 ]
+then
+	/sbin/stty intr '^C'
+fi

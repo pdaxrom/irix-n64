@@ -1,0 +1,86 @@
+/* Read-only, before the first SPI transaction and before CART interrupts. */
+#include "bootenv.h"
+
+char *ip64_environ[4];
+static struct ip64_bootenv record;
+
+static unsigned
+be32(const unsigned char *p)
+{
+    return ((unsigned)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
+}
+
+static int
+prefix(const unsigned char *p, const char *key)
+{
+    while (*key)
+        if (*p++ != *key++) return 0;
+    return 1;
+}
+
+/* Only pass explicitly supported names to IRIX getargs(). Treat the
+ * entire record as invalid on duplicates, truncation or bad framing. */
+static char *
+decode(struct ip64_bootenv *env)
+{
+    unsigned char *p = env->payload;
+    unsigned i, start, eq, n = be32(env->length_be);
+    char *name = 0, *video = 0, *depth = 0;
+    unsigned count = 0;
+    if (!prefix(env->magic, IP64_ENV_MAGIC) || n < 2 || n > sizeof(env->payload)
+        || p[n-1] || p[n-2] || ip64_env_crc32(p, n) != be32(env->crc32_be))
+        return 0;
+    for (i = 0; i < n - 1; ++i) {
+        start = i;
+        eq = n;
+        while (p[i]) {
+            if (p[i] < ' ' || p[i] > '~') return 0;
+            if (p[i] == '=' && eq == n) eq = i;
+            ++i;
+        }
+        if (eq == n || eq == start) return 0;
+        if (prefix(p + start, IP64_ENV_VIDEO)) {
+            if (video) return 0;
+            video = (char *)p + start;
+            continue;
+        }
+        if (prefix(p + start, IP64_ENV_DEPTH)) {
+            if (depth) return 0;
+            depth = (char *)p + start;
+            continue;
+        }
+        if (!prefix(p + start, IP64_ENV_KERNNAME) &&
+            !prefix(p + start, "Kernname=")) continue;
+        if (name || i - eq > 100 || !prefix(p + eq + 1, "/unix")) return 0;
+        name = (char *)p + start;
+    }
+    if (name) {
+        name[0] = 'k';
+        ip64_environ[count++] = name;
+    }
+    if (video) ip64_environ[count++] = video;
+    if (depth) ip64_environ[count++] = depth;
+    ip64_environ[count] = 0;
+    return ip64_environ[0];
+}
+
+#ifndef IP64_ENV_READ
+#define IP64_ENV_READ(i) (((volatile unsigned *) (0xa0000000u | IP64_ENV_PI))[i])
+#endif
+
+char *
+ip64_read_bootenv(void)
+{
+    unsigned i, word;
+    unsigned char *p = (unsigned char *)&record;
+    ip64_environ[0] = 0;
+    for (i = 0; i < sizeof(record); i += 4) {
+        word = IP64_ENV_READ(i / 4);
+        p[i] = word >> 24;
+        p[i+1] = word >> 16;
+        p[i+2] = word >> 8;
+        p[i+3] = word;
+        if (i == 4 && !prefix(record.magic, IP64_ENV_MAGIC)) return 0;
+    }
+    return decode(&record);
+}

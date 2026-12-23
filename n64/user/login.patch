@@ -1,0 +1,63 @@
+--- a/login.c
++++ b/login.c
+@@ -426,6 +426,12 @@
+ 	int	i;
+ #endif /* EXECSH */
+ 
++#ifdef IP64
++	/* IP64 uses macstubs. Refuse a kernel requiring mandatory labels
++	 * when linked with the 6.2 nonshared C library. */
++	if (sysconf(_SC_MAC) > 0)
++		exit(1);
++#endif
+ 	if (cap_envl(0, CAP_AUDIT_CONTROL, CAP_AUDIT_WRITE, CAP_CHROOT,
+ 		     CAP_DAC_WRITE, CAP_FOWNER, CAP_MAC_DOWNGRADE,
+ 		     CAP_MAC_RELABEL_SUBJ, CAP_MAC_UPGRADE, CAP_MAC_WRITE,
+@@ -866,6 +872,7 @@
+ 		 * Verify the user is within clearance.  If MAC is not
+ 		 * configured, the user is always within clearance.
+ 		 */
++#ifndef IP64
+ 		if (sysconf(_SC_MAC) > 0) {
+ 			struct clearance *clp;
+ 			char *mac_requested;
+@@ -931,6 +938,7 @@
+ 				continue;
+ 			}
+ 		}
++#endif
+ 
+ 		/*
+ 		 * Verify the user's capabilities (privileges)
+@@ -1008,6 +1016,7 @@
+ 		/*
+ 		 * Have to set the process label before the chdir.
+ 		 */
++#ifndef IP64
+ 		if (sysconf(_SC_MAC) > 0) {
+ 			capv = CAP_MAC_RELABEL_SUBJ;
+ 			ocap = cap_acquire (1, &capv);
+@@ -1026,6 +1035,7 @@
+ 			cap_surrender (ocap);
+ 			mac_free (u_mac);
+ 		}
++#endif
+ 
+ #ifdef EXECSH
+ 		if (*ia_shellp == '*') {
+@@ -2407,6 +2417,7 @@
+ 		cap_surrender (ocap);
+ 		(void) chmod(fname, (S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH));
+ 
++#ifndef IP64
+ 		if (sysconf (_SC_MAC) > 0) {
+ 			mac_t dblow_label = mac_from_text ("dblow");
+ 
+@@ -2425,6 +2436,7 @@
+ 			cap_surrender(ocap);
+ 			mac_free(dblow_label);
+ 		}
++#endif
+ 	}
+ 	capv = CAP_MAC_WRITE, ocap = cap_acquire (1, &capv);
+ 	if ((fd1 = open(fname, O_RDWR)) < 0) {

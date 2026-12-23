@@ -60,6 +60,34 @@ ido-rootfs: $(EFS_DIR)/irix.efs
 ido-net-rootfs: $(EFS_DIR)/net.efs
 ido-probe: $(EFS_DIR)/probe.efs
 
+MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile) orig/eoe/cmd/adm/capability orig/eoe/cmd/adm/gettydefs orig/eoe/cmd/login/login.dfl
+MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login suattr n64input)
+MULTI_GEOMETRY = 16384 256 1 32 511 1 1
+.PHONY: multi-rootfs
+multi-rootfs: $(EFS_DIR)/multi.efs
+	@echo 'Private local login passwords in $(EFS_DIR)/accounts/passwords'
+
+$(OUT)/multi-root/root.proto: $(OUT)/net-root/root.proto n64/efs/multi.patch
+	mkdir -p $(@D)
+	cp $< $@
+	git apply --directory=$(@D) --whitespace=error n64/efs/multi.patch
+
+$(EFS_DIR)/mkaccounts: n64/efs/accounts.c | $(MKFS_EFS)
+	$(CC) -std=gnu11 -Wall -Wextra -O2 $< -o $@
+
+# Keep credentials out of both the source tree and the cartridge kit.
+# Use separate credentials for emulator tests.
+$(EFS_DIR)/accounts/shadow $(EFS_DIR)/test-accounts/shadow: | $(EFS_DIR)/mkaccounts
+	@set -eu; umask 077; test ! -e "$(@D)"; \
+	tmp=$$(mktemp -d $(EFS_DIR)/users.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	(cd "$$tmp" && ../mkaccounts); mv "$$tmp" "$(@D)"
+
+$(EFS_DIR)/multi.efs: $(EFS_DIR)/accounts/shadow
+$(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
+MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
+$(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
+$(MULTI_IMAGES): $(OUT)/multi-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(MULTI_CONFIG) route proclaim terminals ido-kernel
+
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
 # or SOURCE_DATE_EPOCH. Publish only complete, changed files.
 EFS_EPOCH = $(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),946684800)
@@ -78,12 +106,13 @@ $(EFS_DIR)/probe.efs: EFS_GEOMETRY = 2048 128 1 32 512 1 1
 $(EFS_DIR)/probe.efs: n64/tests/efs.proto
 $(EFS_DIR)/irix.efs: n64/ip64/root.proto $(EFS_DIR)/init
 $(EFS_DIR)/net.efs: $(OUT)/net-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(NET_INIT) route proclaim
-$(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs: $(MKFS_EFS) efs-force
+$(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): $(MKFS_EFS) efs-force
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(EFS_DIR)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	echo IP64 > "$$tmp/stamp"; echo 'is:s:initdefault:' > "$$tmp/inittab"; echo TZ=UTC0 > "$$tmp/TIMEZONE"; \
 	root=.; $(if $(filter %/init,$^),root=$$(cd "$(IRIX_ROOT)" && pwd -P); cp $(EFS_DIR)/init "$$tmp/init";) \
 	$(if $(filter route,$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
+	$(if $(filter terminals,$^),cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
 	(cd "$$tmp" && SOURCE_DATE_EPOCH="$(EFS_EPOCH)" ../mkfs_efs -q -R "$$root" \
 	    image $(EFS_GEOMETRY) "$(CURDIR)/$(filter %.proto,$^)"); \
 	cmp -s "$$tmp/image" $@ || mv "$$tmp/image" $@; \
@@ -150,3 +179,18 @@ check-rootfs: check-efs ido-rootfs ido-net-rootfs
 	    fi; \
 	    echo "PASS $$image.efs file contents"; \
 	done
+
+.PHONY: check-multi
+check-multi: multi-rootfs $(EFSCAT)
+	@set -eu; disk=$(EFS_DIR)/multi.efs; test "$$(wc -c < "$$disk")" -eq 8388608; \
+	$(EFSCAT) "$$disk" /unix | cmp - $(IDO_OUT)/unix.n64; \
+	$(EFSCAT) "$$disk" /etc/shadow | cmp - $(EFS_DIR)/accounts/shadow; \
+	for file in $(MULTI_CONFIG); do \
+	    case "$$file" in */login.dfl) path=default/login;; *) path=$${file##*/};; esac; \
+	    $(EFSCAT) "$$disk" "/etc/$$path" | cmp - "$$file"; \
+	done; \
+	for file in $(MULTI_TOOLS); do \
+	    case "$$file" in */login) path=lib/iaf/scheme;; *) path=sbin/$${file##*/};; esac; \
+	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
+	done; \
+	echo 'PASS multi.efs kernel, account files, getty, login and input utilities'
