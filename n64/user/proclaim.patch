@@ -1,0 +1,392 @@
+--- a/dhclient.c
++++ b/dhclient.c
+@@ -144,6 +144,8 @@
+ static int addl_options_len = 0;
+ static int u_inp_tmout = 0;
+ 
++#include "ip64.h"
++
+ static int
+ setInterfaceType()
+ {
+@@ -175,6 +177,11 @@
+     SCIN *sin1;
+     struct hostent *hp;
+ 
++    if (ip64) {
++	bzero(&ifr, sizeof(ifr));
++	goto link_address;
++    }
++
+     ss = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+     if (ss < 0) {
+ 	syslog(LOG_ERR,"Opening DGRAM stream socket(%m)");
+@@ -254,6 +261,7 @@
+     if(get_ether == 0)
+ 	return (char *)0;
+ 
++link_address:
+     ss = socket(AF_RAW, SOCK_RAW, 0);
+     if (ss < 0) {
+ 	syslog(LOG_ERR,"Opening RAW stream socket(%m)");
+@@ -310,8 +318,10 @@
+ 	    if_flags |= IFF_UP;		/* Up */
+ 	    gifr.ifr_flags = if_flags;
+ 	}
+-	else
++	else {
++	    close(ss);
+ 	    return 0;
++	}
+     }
+     if (ioctl(ss, SIOCSIFFLAGS, (caddr_t)&gifr) < 0) {
+ 	syslog(LOG_ERR, "ioctl (SIOCSIFFLAGS)" );
+@@ -414,10 +424,11 @@
+     bp->bp_hlen = sizeof (struct ether_addr);
+     bp->bp_hops = 0;
+     /* Select a new bootp transaction id  */
+-    bootp_xid = getrand(1024, 65535);
++    if (!ip64 || !bootp_xid)
++	bootp_xid = getrand(1024, 65535);
+     bp->bp_xid = bootp_xid;
+     bp->bp_ciaddr.s_addr = useid;
+-    bp->bp_flags = 0;	/* The server does not need to broadcast the reply */
++    bp->bp_flags = ip64 && !useid ? 0x8000 : 0;
+     if (debugmode)
+ 	bp->bp_flags = 0x8000;
+     if (debugmode) {
+@@ -487,7 +498,20 @@
+ 	    return(6);
+ 	bb += sizeof(struct udphdr);
+     }
+-    bcopy(bb, rbp, sizeof(struct bootp));
++    if (ip64 && ucast) {
++	if (count < 240 || count > sizeof(*rbp)) return 6;
++	bzero(rbp, sizeof(*rbp));
++	bcopy(bb, rbp, count);
++    } else if (ip64) {
++	int n = count - sizeof(eeh) - sizeof(ipp) - sizeof(uudp);
++	if (ipp.ip_hl != 5 || uudp.uh_sport != htons(IPPORT_BOOTPS) ||
++	    n < 240 || ntohs(uudp.uh_ulen) < 248 || ntohs(uudp.uh_ulen) > n + 8 ||
++	    ntohs(uudp.uh_ulen) > sizeof(*rbp) + 8)
++	    return 6;
++	bzero(rbp, sizeof(*rbp));
++	bcopy(bb, rbp, ntohs(uudp.uh_ulen) - 8);
++    } else
++	bcopy(bb, rbp, sizeof(struct bootp));
+ 
+     if (rbp->bp_op != BOOTREPLY) {
+ 	return (7);
+@@ -517,6 +541,8 @@
+ 	return(12);
+     }
+ 
++    if (ip64)
++	return ip64_options(rbp, ucast ? count - 240 : ntohs(uudp.uh_ulen) - 248);
+     if (bootp1533only) {
+ 	return(0);
+     }
+@@ -579,6 +605,12 @@
+ 	syslog(LOG_ERR, "bind error(%m)");
+ 	return(PROCLAIM_BIND_ERR);
+     }
++    if (ip64 && rflag == REBIND_LEASE &&
++	setsockopt(sock1, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on)) < 0) {
++	close(sock);
++	close(sock1);
++	return PROCLAIM_SOCKOPT_ERR;
++    }
+     if(InterfaceType == TYPE_ETHER)
+ 	packetsiz = sizeof(struct bootp) + sizeof(struct ether_header) +
+ 		    sizeof(struct ip) + sizeof(struct udphdr) +
+@@ -596,8 +628,10 @@
+     firsttime(&t);
+     tprev = t;
+     do {
+-	if ( (ret = sendto(sock, bp, sizeof(struct bootp), 0, &baddr,
++	/* A DHCP renewal must originate at the bound client port (68). */
++	if ( (ret = sendto(ip64 ? sock1 : sock, bp, sizeof(struct bootp), 0, &baddr,
+ 			sizeof (SCIN))) != sizeof(struct bootp)) {
++		if (ip64) break;
+ 		syslog(LOG_ERR,"Cannot send packet: sendto(%m)");
+ 		exit(1);
+ 	}
+@@ -622,7 +656,9 @@
+ 		    syslog(LOG_ERR, "recvfrom (%m)");
+ 		    exit(1);
+ 		}
+-		if(fromlen < DHCPPKTSZ)
++		if (ip64 && (raddr.sin_port != htons(IPPORT_BOOTPS) ||
++		    (rflag == RENEW_LEASE && raddr.sin_addr.s_addr != unicast_to))) continue;
++		if(fromlen < (ip64 ? 240 : DHCPPKTSZ))
+ 		    continue;
+ 		if((ret = dhcp_ok(p, rp, fromlen,1)) == 0) { 
+ 		    ++found;
+@@ -785,6 +821,11 @@
+     int interface_was_dn = 0;
+     u_char cudp = IPPROTO_UDP;
+ 
++    /* At T2 usbn0 already has an IP. Keep UDP 68 bound for both
++     * unicast and broadcast replies to the broadcast DHCPREQUEST. */
++    if (ip64 && rflag == REBIND_LEASE)
++	return do_unicast_dhcp(bp, rp, rflag, INADDR_BROADCAST);
++
+     if( (rflag == RENEW_LEASE) || (rflag == RELEASE_LEASE) || 
+ 	(rflag == POLL_SERVER) ) {
+ 	ret = do_unicast_dhcp(bp, rp, rflag, unicast_to);
+@@ -933,6 +974,7 @@
+ 
+ 	    free(bufp); /* malloced in create_ip_send_packet */
+ 	    free(p);
++	    if (ip64) { close(rsockout); close(rsockin); }
+ 
+ 	    if(interface_was_dn)
+ 		set_interface_state(INTERFACE_DOWN);
+@@ -1110,6 +1152,14 @@
+     }
+ 
+     for (;;) {			/* large for */
++    if (ip64) {
++	bootp_xid = 0;
++	save_rv_server = 0;
++	if (!rq_renew_lease && !rq_rebind_lease) {
++	    if (InterfaceAddr) ip64_expire();
++	    rv_ipaddr = 0;
++	}
++    }
+     reqParams = 0;
+     if(bootp1533only) {
+ 	mk_bootp_msg(&bxp, InterfaceAddr); /* CHANGE to set ciaddr */
+@@ -1155,10 +1205,11 @@
+ 	mk_bootp_msg(&bxp, InterfaceAddr);
+ 	save_rv_server = rq_server_addr;
+ 	reqParams |= GET_IPLEASE_TIME;
++	if (ip64) reqParams |= GET_SUBNETMASK;
+ 	dh0_encode_dhcp_client_packet(&bxp.dh_opts, DHCPREQUEST,
+ 				      reqParams, 0, rq_renew_lease,ClientID,
+ 				      ClientID_len, bxp.bp_htype,
+-				      0, 0, 0, 0, 0, 0);
++				      0, 0, addl_options_to_get, ip64 ? addl_options_len : 0, 0, 0);
+ 	if (time(&rv_lease_start) == (time_t)-1) {
+ 	    syslog(LOG_ERR, "time failed for lease renewal: %m");
+ 	    exit(1);
+@@ -1175,10 +1226,11 @@
+     else if(rq_rebind_lease) {
+ 	mk_bootp_msg(&bxp, InterfaceAddr);
+ 	reqParams |= (GET_IPLEASE_TIME | GET_DHCP_SERVER);
++	if (ip64) reqParams |= GET_SUBNETMASK;
+ 	dh0_encode_dhcp_client_packet(&bxp.dh_opts, DHCPREQUEST,
+ 				      reqParams, 0, rq_rebind_lease,ClientID,
+ 				      ClientID_len, bxp.bp_htype, 
+-				      0, 0, 0, 0, 0, 0);
++				      0, 0, addl_options_to_get, ip64 ? addl_options_len : 0, 0, 0);
+ 	if (time(&rv_lease_start) == (time_t)-1) {
+ 	    syslog(LOG_ERR, "time failed for rebinding: %m");
+ 	    exit(1);
+@@ -1284,6 +1336,8 @@
+ 		      GET_DNSDOMAIN);
+ 	if(start_nis)
+ 	    reqParams |= GET_NISDOMAIN;
++	if (ip64)
++	    reqParams = GET_IPLEASE_TIME | GET_SUBNETMASK;
+ 	dh0_encode_dhcp_client_packet(&bxp.dh_opts, DHCPDISCOVER,
+ 				      reqParams, req_addr_discover, rq_lease,
+ 				      ClientID, ClientID_len, bxp.bp_htype, 0,
+@@ -1291,6 +1345,15 @@
+ 				      reqHostname, vendor_class_str);
+ 	retval = do_dhcp(&bxp, &rxp, 0, 0);
+ 	if(retval) {
++	    if (ip64) {
++		if (first_time) {
++		    fprintf(stderr, "proclaim: no offer yet, retrying in background\n");
++		    first_time = 0;
++		    daemon_init();
++		}
++		sleep(10);
++		continue;
++	    }
+ 	    syslog(LOG_ERR, "No response to the DHCPDISCOVER broadcast.");
+ 	    syslog(LOG_ERR, "See man pages for proclaim(1M), dhcp_bootp(1M).");
+ 	    autoconfig_ipaddress_off(0);
+@@ -1309,6 +1372,12 @@
+ 					&rv_nisdm, &rv_dnsdm, &rv_smask,
+ 					&rv_sdist_server, &rv_lease_t1,
+ 					&rv_lease_t2, &rv_off_hsname);
++	if (ip64 && !rv_server) break;
++	if (ip64 && rv_msgtype != DHCPNAK &&
++	    (!rxp.bp_yiaddr.s_addr ||
++	     ((save_rv_server || rq_rebind_lease) ?
++	      rv_msgtype != DHCPACK || rv_ipaddr != rxp.bp_yiaddr.s_addr || !rv_lease :
++	      rv_msgtype != DHCPOFFER))) break;
+ 	if( (save_rv_server) && (rv_server) && (save_rv_server != rv_server) ) {
+ 	    syslog(LOG_WARNING,
+ 		   "Server mismatch to the DHCPREQUEST broadcast.");
+@@ -1525,8 +1594,25 @@
+ 	}
+ 	free_attrib(rv_msg, rv_hname, rv_nisdm, rv_dnsdm, rv_off_hsname);
+     }
++    if (ip64 && (rv_msgtype != DHCPACK || !rv_server || !rv_lease ||
++	(!rq_rebind_lease && save_rv_server != rv_server) ||
++	rv_ipaddr != rxp.bp_yiaddr.s_addr)) {
++	rq_renew_lease = rq_rebind_lease = 0;
++	if (InterfaceAddr) ip64_expire();
++	if (first_time) { first_time = 0; daemon_init(); }
++	sleep(2);
++	continue;
++    }
+     if(rv_msgtype == DHCPACK) {
+ 	rv_ipaddr = rxp.bp_yiaddr.s_addr;
++	if (ip64) {
++	    if (ip64_apply(rv_ipaddr, rv_smask, rv_lease)) {
++		perror("proclaim: usbn0 configuration");
++		exit(1);
++	    }
++	    if (write_client_cache(rv_lease_start, &rxp)) exit(1);
++	    goto lease_accepted;
++	}
+ 	rv_server_name = strdup((char *)rxp.bp_sname);
+ 	ipz.s_addr = rv_server;
+ 	if( (rv_hname == 0) || (*rv_hname == '\0') ) {
+@@ -1580,6 +1666,7 @@
+ 					   rv_dnsdm);
+ 	    client_init(0); 
+ 	}
++lease_accepted:
+ 	if ((rq_inform) || (rv_lease == -1))
+ 	    exit(0);		/* infinite lease - no renewal */
+ 	if (first_time && debugLevel == 0) {
+@@ -1594,7 +1681,7 @@
+ 	    syslog(LOG_ERR, "Error in wait_renew_rebind");
+ 	    exit(1);
+ 	}
+-	max_delay_xmit = MAX_INTERVAL;
++	max_delay_xmit = ip64 ? MIN_INTERVAL : MAX_INTERVAL;
+ 	min_first_delay_xmit = MIN_INTERVAL;
+ 	xmit_interval = INCR_INTERVAL;
+ 	free_attrib(rv_msg, rv_hname, rv_nisdm, rv_dnsdm, rv_off_hsname);
+@@ -1698,6 +1785,28 @@
+     struct sigaction act;
+     char *tmp;
+     
++    /* Cold start on an unnumbered interface with a read-only root. */
++    if (argc == 3 && !strcmp(argv[1], "-e") && !strcmp(argv[2], "usbn0")) {
++	ip64 = 1;
++	InterfaceName = argv[2];
++	InterfaceType = TYPE_ETHER;
++	if (!get_ether_addr(cl_etheraddr, 1)) {
++	    perror("proclaim: usbn0 link address");
++	    return 1;
++	}
++	if (ip64_start()) {
++	    perror("proclaim: usbn0 IPv4");
++	    return 1;
++	}
++	addl_options_to_get[0] = ROUTER_TAG;
++	addl_options_to_get[1] = DNSSERVERS_TAG;
++	addl_options_to_get[2] = RENEW_LEASE_TIME_TAG;
++	addl_options_to_get[3] = REBIND_LEASE_TIME_TAG;
++	addl_options_len = 4;
++	max_delay_xmit = MIN_INTERVAL;
++	first_time = 1;
++	goto lease_alarm;
++    }
+     rq_lease = THREE_YEAR_LEASE;
+     rq_renew_lease = rq_rebind_lease = 0;
+     rq_server_addr = 0;
+@@ -1912,6 +2021,7 @@
+ 	exit(1);
+     }
+     */
++lease_alarm:
+     act.sa_handler = h_renew_rebind;
+     sigemptyset(&act.sa_mask);
+     act.sa_flags = 0;
+@@ -1935,6 +2045,14 @@
+     sigset_t newmask, oldmask, zeromask;
+     int rnd;
+     
++    if (ip64) {
++	/* Respect explicit server timers, also for short leases. */
++	if (!*lease_t2 || *lease_t2 >= lease) *lease_t2 = lease - (lease / 8 + (lease % 8 != 0));
++	if (!*lease_t1 || *lease_t1 >= *lease_t2) *lease_t1 = lease / 2;
++	if (*lease_t1 >= *lease_t2) *lease_t1 = *lease_t2 / 2;
++	if (!*lease_t1) *lease_t1 = 1;
++	rq_rebind_lease = rq_renew_lease = 0;
++    } else {
+     if(*lease_t1 == 0)	
+ 	*lease_t1 = lease*0.5;
+ 
+@@ -1947,6 +2065,7 @@
+     rnd &= 0x1f;
+     *lease_t1 = *lease_t1 + (rnd*0.5);
+     *lease_t2 = *lease_t2 + (rnd*0.875);
++    }
+ 
+     if (time(&curr_time) == (time_t)-1) {
+ 	syslog(LOG_ERR, "time failed (wait_renew): %m");
+@@ -2046,7 +2165,10 @@
+     }
+     alarm(0);
+     /* return after alarm takes place */
+-    if (interrupt_alarm == 1) {
++    if (ip64 && lease_start + lease_t2 <= time(0)) {
++	rq_renew_lease = 0;
++	rq_rebind_lease = lease;
++    } else if (interrupt_alarm == 1) {
+ 	InitReboot = rq_rebind_lease = 0;
+ 	rq_renew_lease = lease;
+     }
+@@ -2100,7 +2222,9 @@
+     }
+     alarm(0);
+     /* return after alarm takes place */
+-    if (interrupt_alarm == 1) {
++    if (ip64 && lease_start + lease <= time(0)) {
++	rq_renew_lease = rq_rebind_lease = 0;
++    } else if (interrupt_alarm == 1) {
+ 	InitReboot = rq_renew_lease = 0;
+ 	rq_rebind_lease = lease;
+     }
+@@ -2134,7 +2258,7 @@
+     fclose(fd);
+     if (chmod(fname, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH) != 0)
+ 	syslog(LOG_ERR, "Error in chmod: (%m)");
+-    if (!(rq_renew_lease || rq_rebind_lease || LeaseSurrender)) {
++    if (ip64 || !(rq_renew_lease || rq_rebind_lease || LeaseSurrender)) {
+ 	sprintf(fname, "%s/%s.%s", clientInfoDir, CLIENT_CACHE_ASCII,
+ 		InterfaceName);
+ 	if ((fd = fopen(fname, "w")) == (FILE*)NULL) {
+@@ -2377,18 +2501,31 @@
+   pid_t pid;
+   int i;
+ 
+-  if ((pid = fork()) < 0)
++  /* sysinit runs on the console. The session leader can exit before
++   * its child gets to setsid(), sending SIGHUP to the child. */
++  if (ip64 && signal(SIGHUP, SIG_IGN) == SIG_ERR)
++    exit(1);
++  if ((pid = fork()) < 0) {
++    if (ip64) exit(1);
+     return;
++  }
+   else
+     if (pid != 0)
+       exit(0);
+   is_daemon = 1;
+-  setsid();
++  if (setsid() < 0 && ip64) exit(1);
++  if (ip64) signal(SIGHUP, SIG_DFL);
+ /*  chdir("/");
+   umask(22);*/
+   closelog();
+   for (i=0; i < 32; i++)
+     close(i);
++  if (ip64) {
++      freopen("/dev/null", "r", stdin);
++      freopen("/dev/null", "w", stdout);
++      freopen("/dev/null", "w", stderr);
++      return;
++  }
+   openlog("proclaim", LOG_CONS, LOG_USER);
+ }
+ 

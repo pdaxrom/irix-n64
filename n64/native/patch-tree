@@ -1,0 +1,13 @@
+#!/bin/bash
+set -e
+cd "$HOME/irix657m-o32"
+. "${IRIX_ENV:-./env}"
+# An existing IP20 working tree can already contain the compatibility fixes.
+patch="$HOME/irix657m-o32/compat.patch"
+cd "$base"
+files=$(git apply --numstat "$patch")
+while read -r added deleted file; do
+    if ! git apply --reverse --check --include="$file" "$patch" 2>/dev/null; then
+        git apply --whitespace=nowarn --include="$file" "$patch"
+    fi
+done <<< "$files"

@@ -1,0 +1,51 @@
+# IRIX on Nintendo 64
+
+**IP64** is the local board name for the 8 MiB Nintendo 64 with the Expansion Pak. On a physical N64 with N64cart firmware 1.13, [P15 and P16](n64/README.md#comparing-cartridge-modes) booted to a single-user shell and ran `ls -l /` and `uname -a` using the standard IRIX stacks. P15 polled the UART. P16 received input through UART interrupts. Both ran with USB disabled.
+
+In QEMU the IRIX 6.5.7m o32 kernel mounts a read-only EFS root and [a sparse 128 KiB EFS volume at `/var`](n64/README.md#writable-var), starts the Indy's unmodified IRIX 6.2 `/sbin/init` as PID 1 and runs ten stock SGI utilities through a STREAMS terminal over the emulated UART. The N64cart backend supports UART, `romfs:/irix.efs` and USB CDC ECM for `usbn0`.
+
+## Build on macOS
+
+Run `make` from the repository root. It builds the IP64 kernel, packages the ROM with libdragon and formats a minimal 4 MiB EFS root locally. This is also the default when `INDY` is set. For a parallel build, run `make -j6`.
+
+Before the first build, put the IRIX sources in `orig/`, install the [local toolchain prerequisites](n64/ido/README.md#inputs) and [supply the installed IRIX files](n64/efs/README.md#prepare-the-input-files-once) in `irix-root/` or set `IRIX_ROOT`. The first build fetches the IDO compiler sources and SGI headers if needed. Both private input directories and the generated files stay outside Git.
+
+The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64/common/). [n64/native](n64/native/) contains the IRIX build scripts. Workstation builds write generated files under `out/`, including native reference tables in `out/native/`.
+
+| Command | Result |
+|---|---|
+| `make`, `make macos` or `make cart-kit` | Kernel in `out/ido-62/out/unix.n64`, verified `irix.z64` and `irix.efs` in `out/macos-efs/n64cart/` |
+| `make stage` or `make upload` | Copy and patch the IP64 sources locally in `out/ido-62/` |
+| `make master` or `make ido-master` | Generate the [lboot configuration](n64/lboot/README.md) in `out/ido-62/sysgen/` |
+| `make compare-lboot` | Verify the generated tables and ordered modules against the recorded IRIX checksums |
+| `make board` | Link the IP64 kernel in `out/ido-62/out/unix.n64` |
+| `make fetch` | Export the full kernel ELF as `out/irix-ido62.unix` |
+| `make ip20` or `make check-ip20` | Build the [IP20 size baseline](n64/native/README.md) in `out/ip20-62/out/`. The check also verifies the configuration |
+| `make n64`, `make rom` or `make ido` | Local kernel, `out/irix-ido62.z64` and `out/irix-ido62.elf` without a root filesystem |
+| `make diag-rom` | Save an extra ROM and ELF pair as `out/irix-ido62-diag.*`. Set `DIAG_NAME` to choose a basename |
+| `make measure` | Report the local kernel's ELF headers and section sizes |
+| `make audit` | Check the local kernel's symbols and TLB restore sequence |
+| `make rootfs` | Minimal EFS image in `out/macos-efs/irix.efs` |
+| `make route`, `make proclaim` | Static o32 networking tools in `out/ip64-user/` |
+| `make net-rootfs` | Network EFS image with automatic DHCP in `out/macos-efs/net.efs` (set `DHCP=0` for static configuration) |
+| `make test` | Host checks and QEMU tests using the local kernel and EFS images |
+| `make test-efs` | Boot the EFS probe in QEMU without installed IRIX files |
+| `make test-user` | Test PID 1 and the UART shell in QEMU with the minimal EFS root |
+| `make ares-test` | Build and boot the local ROM in [ares](n64/ares/README.md#running-the-test) |
+| `make ares-net` | Test USB Ethernet with the network EFS in ares |
+| `make ares-io` | Run six cartridge I/O fault tests with the minimal EFS in ares |
+| `make native INDY=user@indy` | [Native IRIX build](n64/README.md#native-irix-build) with MIPSpro and smake, kernel in `out/unix.n64` and verified pair in `out/n64cart/` |
+| `make native-n64 INDY=user@indy` | Build the kernel on the Indy, fetch it to `out/unix.n64` and package `out/irix.z64` locally |
+
+Both complete builds write a local `SHA256SUMS` manifest. Neither accesses the cartridge.
+
+The short targets use macOS even when `INDY` is set. For the [native IRIX build](n64/README.md#native-irix-build), use the `native-` prefix. Only `make native-upload INDY=user@indy` transfers the initial source archive. `make native-n64` then runs `native-board`, `native-fetch` and `native-rom` in order.
+
+## Boot and test
+
+* [Prepare the N64cart and boot from ROM Manager](n64/README.md#first-boot-on-hardware) with an Expansion Pak and a serial terminal.
+* [Bring up USB Ethernet on the console](n64/efs/README.md#usb-networking) or [run the isolated DHCP, route, DNS and ping test in ares](n64/ares/README.md#usb-network-test).
+* [Read the feasibility assessment](N64-feasibility.md) for constraints on an unmodified root filesystem.
+* [Reproduce the optional IP20 size baseline](n64/native/README.md) independently.
+
+Run `make -j6 test-user` locally or `make native-test-user INDY=user@indy` after building the native kernel. Each creates a 4 MiB [minimal EFS root](n64/README.md#minimal-userspace) from installed SGI files and boots it on QEMU Malta with a VR5432 and exactly 8 MiB RAM. GDB supplies flash reads and UART input for both the polled and interrupt-driven tests. The single-user test image gives direct shell access to the console. It contains no account database. On an 8 MiB N64, the network image exchanged pings in both directions with a Mac over N64cart USB Ethernet. A complete IRIX installation still needs hardware testing.

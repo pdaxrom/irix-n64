@@ -1,0 +1,13 @@
+#!/bin/bash
+# Apply only to the independent IP64 tree before generating smake plans.
+set -e
+cd "$HOME/irix657m-o32"
+. n64/ip64/env
+mkdir -p "$logs" "$TMPDIR" "$b" "$boot" "$base/plans"
+cd "$k"
+# Build only the common register descriptions and page recovery routines.
+git apply -p3 --whitespace=nowarn "$cfg/platform.patch"
+cp ml/error.c ml/ip64_desc.c
+cp "$cfg/IP64_O32defs" "$i/make/"
+cp "$cfg/IP64.h" sys/
+cp -f sys/IP64.h sys/immu.h sys/sbd.h sys/cpu.h sys/loaddrs.h "$i/sys/"

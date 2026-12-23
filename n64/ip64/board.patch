@@ -1,0 +1,900 @@
+--- a/irix/kern/ml/csu.s
++++ b/irix/kern/ml/csu.s
+@@ -67,7 +67,9 @@
+ #endif
+ #endif
+ #if R4000 || R10000
+-	li	v0,SR_IMASK0|SR_KSU_USR|SR_IE|SR_EXL|SR_KADDR|SR_UXADDR
++    lw v1,n64_irq_mask
++    li v0,SR_IBIT1|SR_IBIT8|SR_KSU_USR|SR_IE|SR_EXL|SR_KADDR|SR_UXADDR
++    or v0,v0,v1
+ #endif
+ 	.set 	noreorder
+ 	MTC0(v0,C0_SR)
+--- a/irix/kern/ml/spl.s
++++ b/irix/kern/ml/spl.s
+@@ -246,7 +246,9 @@
+ 	mfc0	v0,C0_SR
+ 	li	v1,SR_RETAIN		# Retain base important bits
+ 	and	v1,v0
+-	or	v1,SR_IE|SR_IMASK0
++    lw t0,n64_irq_mask
++    ori v1,v1,SR_IE|SR_IBIT1|SR_IBIT8
++    or v1,v1,t0
+ 	j	ra
+ 	mtc0	v1,C0_SR		# BDSLOT
+ 	.set 	reorder
+@@ -999,7 +1001,8 @@
+ 	.set reorder
+ 	and	v1,v0
+ #else
+-	li	v1,SR_IMASK0|SR_IE	/* For IP32 IMASK0 != IMASK */
++    lw v1,n64_irq_mask
++    ori v1,v1,SR_IE|SR_IBIT1|SR_IBIT8
+ #endif
+ 	and	a0,v1
+ 	bne	a0,v1,1f
+--- a/irix/kern/ml/process.s
++++ b/irix/kern/ml/process.s
+@@ -184,7 +184,13 @@
+ 	TLBLO_FIX_250MHz(C0_TLBLO)	# 250MHz R4K workaround
+ 	mtc0	t1, C0_TLBLO		# LDSLOT set pfn and access bits
+ 	NOP_0_2
++	nop
++	nop
++	nop
+ 	c0	C0_WRITEI		# write entry
++	nop
++	nop
++	nop
+ #if EXTKSTKSIZE == 1
+ 	lw	t1,VPDA_MAPSTACKEXT(zero)	# get the flag for Kernel 
+ 						# stack ext mapping
+@@ -205,7 +211,13 @@
+ 	mtc0	t1,C0_TLBLO_1		# set PPN and access bits for 2nd pte.
+ 	mtc0	zero,C0_INX		# set INDEX to wired entry
+ 	NOP_1_1				# let index get through pipe
++	nop
++	nop
++	nop
+ 	c0	C0_WRITEI		# drop it in
++	nop
++	nop
++	nop
+ 	NOP_0_1				# let write get args before mod
+ 1:
+ #endif	/* EXTKSTKSIZE == 1 */
+@@ -219,7 +231,13 @@
+ 	TLBLO_FIX_250MHz(C0_TLBLO_1)	# 250MHz R4K workaround
+ 	mtc0	t2, C0_TLBLO_1		# LDSLOT set pfn and access bits
+ 	NOP_0_2
++	nop
++	nop
++	nop
+ 	c0	C0_WRITEI		# write entry
++	nop
++	nop
++	nop
+ #endif	/* TLBKSLOTS == 0 */
+ #endif	/* R4000 || R10000 */
+ #if TFP
+@@ -320,7 +338,13 @@
+ 	mtc0	t3,C0_TLBSET		# set index to wired entry
+ #endif		
+ 	addi	t3,+(1)			# HAZARD SLOT:	 bump index
++	nop
++	nop
++	nop
+ 	c0	C0_WRITEI		# write entry
++	nop
++	nop
++	nop
+ 	bne	t3,s0,1b
+ 	PTR_ADDIU t2,(_MIPS_SZPTR/8)	# BDSLOT: bump ptr to virt. addrs
+ 	.set	reorder
+--- a/irix/kern/os/startup.c
++++ b/irix/kern/os/startup.c
+@@ -1,3 +1,4 @@
++#include <sys/IP64.h>
+ /**************************************************************************
+  *									  *
+  * 		 Copyright (C) 1989-1996 Silicon Graphics, Inc.		  *
+@@ -509,153 +510,21 @@
+ {
+ 	pfn_t fpage;	/* first free physical page */
+ 	__psunsigned_t newsp;
+-
+-#if defined(EVEREST) && defined(MULTIKERNEL)
+-#define	PDA0	EVMK_CELL_MASTER_CPUID(evmk_cellid)
+-#elif IP30
+-#define PDA0	getcpuid()		/* can boot on CPU 1 */
+-#else
+-#define	PDA0	0
+-#endif
+-
+-#if !defined(SABLE) && !_SYSTEM_SIMULATION
+-	bzero(kedata, kend - kedata);	/* zero bss */
+-#endif
+-	config_cache();
+-#ifdef R10000
+-#ifdef R4000
+-	if (IS_R10000())
+-#endif /* R4000 */
+-#ifndef SABLE
+-#if defined (LOGICAL_CELLS)
+-
+-	boot_sidcache_size = icache_size = dcache_size = getcachesz(getcpuid());
+-#else  /* !LOGICAL_CELLS */
+-	boot_sidcache_size = icache_size = dcache_size = getcachesz(0);
+-#endif /* !LOGICAL_CELLS */
+-
+-#else
+-	boot_sidcache_size = icache_size = dcache_size = 0x100000;
+-#endif
+-#endif /* R10000 */
+-
+-	/* first page phys mem */
+-	fpage = btoc(EARLY_MAPPED_KERN_RW_TO_PHYS((__psunsigned_t)kend));
+-	lowmemdata_record("mlsetup", 0, 0, (caddr_t)ctob(fpage));
+-
+-#if !SABLE_RTL || R10000 || IP30
+-#if defined(EVEREST) && defined(MULTIKERNEL)
+-
+-	/* for this cell we must set the correct master_procid */
+-
+-	master_procid = EVMK_CELL_MASTER_CPUID(evmk_cellid);
+-
+-	/* For MULTIKERNEL systems the slave cells already have the
+-	 * kernel variables parsed and replicated.
+-	 */
+-	if (evmk_cellid == evmk_golden_cellid)
+-#endif
+-
+-	getargs(argc, argv, environ);	/* cache needed environment vars */
+-
+-#ifdef IP32
+-	/* zero partial page to set ecc for any speculative references */
+-	bzero(kend, ctob(btoc(kend)) - (__psunsigned_t)kend);
+-
+-	ecc_meminit(fpage, last_phys_pfn());
+-#endif /* IP32 */
+-
+-	/*
+-	 * Initialize spin lock subsystem early on, since they may
+-	 * be desired in mlreset.
+-	 */
+-	fpage = initsplocks(fpage);
+-
+-	/*
+-	 * This hack is to get the pda ready for splockmeter
+-	 * Also need to wire pda for use by splock reference to CELSHADOW.
+-	 */
+-	fpage = pagecoloralign(fpage, btoct(PDAPAGE));
+-	pdaindr[PDA0].pda = (pda_t *) PHYS_TO_K0(ctob(fpage) + PDAOFFSET);
+-#if !defined(_SYSTEM_SIMULATION) && !defined(SABLE_RTL)
+-	/* zero out our portion of pda */
+-	bzero((caddr_t) pdaindr[PDA0].pda + sizeof(pdaindr[PDA0].pda->db),
+-	      PDASIZE - sizeof(pdaindr[PDA0].pda->db));
+-#endif  /* _SYSTEM_SIMULATION || SABLE_RTL */
+-#if defined(EVEREST) && defined(MULTIKERNEL)
+-	/* For slave cells we need to "hook" symmon's exception handler
+-	 * into the "new" pda page since we're moving away from the
+-	 * evml_temp_pda we've used until now.
+-	 */
+-	if ((evmk_cellid != evmk_golden_cellid) && (SPB->DebugBlock)) {
+-		pdaindr[PDA0].pda->common_excnorm =
+-			(inst_t*)((db_t*)SPB->DebugBlock)->db_excaddr;
+-	}
+-#endif /* EVEREST && MULTIKERNEL */
+-	wirepda(pdaindr[PDA0].pda);
+-	fpage++;
+-#endif
+-
+-	/*
+-	 * Now that the pda is mapped, store the secondary cache size
+-	 * in it. It has been temporarily held in either boot_sidcache_size 
+-	 * or boot_sdcache_size and so either of these variables reflect the
+-	 * secondary cache size for the boot cpu only. This needs to
+-	 * go into the pda now because flush_cache() needs it. 
+-	 */
+-	if (boot_sidcache_size)
+-		private.p_scachesize = boot_sidcache_size;
+-	else if (boot_sdcache_size)
+-		private.p_scachesize = boot_sdcache_size;
+-
+-#if R10000 && R4000
+-	if (IS_R10000()) {
+-		ntlbentries = R10K_NTLBENTRIES;
+-		nrandomentries = R10K_NRANDOMENTRIES;
+-	} else {
+-		ntlbentries = R4K_NTLBENTRIES;
+-		nrandomentries = R4K_NRANDOMENTRIES;
+-	}
+-#endif /* R10000 && R4000 */
+-
+-	flush_cache();
+-
+-	/*
+-	 * do certain machine dependent things that MUST before interrupts
+-	 * are ever enabled
+-	 */
+-#if defined (CELL_IRIX) && defined (LOGICAL_CELLS)
+-	redo_cells(argc, argv, environ);
+-#endif
+-
+-	mlreset(0);
+-
+-	cachecolorsize = cachecolormask + 1;
+-	scache_present = (private.p_scachesize > 0);
+-
+-#ifdef _VCE_AVOIDANCE
+-	if (! scache_present)
+-		vce_avoidance = 1;
+-#endif
+-
+-#if defined(_MEM_PARITY_WAR) || IP20 || IP22
+-	fpage = allocate_ecc_info(fpage);
+-#endif
+-	
+-	/*
+-	 * On the EVEREST machines, the everror structure is extended in 
+-	 * low memory. Also, the fru analyzer gets called in the 
+-	 * cache error exception path. To give sufficient space for the 
+-	 * exception stack and to prevent it from growing into the pda,
+-	 * we allocate a separate page for the cache exception stack.
+-	 */
+-#if defined (IP19)
+-#if defined(MULTIKERNEL)
+-	if (evmk_cellid == evmk_golden_cellid)
+-#endif
+-		fpage = init_ecc_sp(fpage);
+-#endif
+-
++    extern unsigned n64_early(char *, char *);
++    extern unsigned n64_ram_pages, cachecolorsize;
++    unsigned pda_k0 = n64_early(kedata, kend);
++    if (!pda_k0) return 0;
++    picache_size = icache_size = IP64_ICACHE_BYTES;
++    pdcache_size = dcache_size = IP64_DCACHE_BYTES;
++    boot_sidcache_size = boot_sdcache_size = boot_sicache_size = 0;
++    cachecolorsize = 2;
++    cachecolormask = 1;
++    physmem = n64_ram_pages;
++    maxclick = physmem - 1;
++    pdaindr[0].pda = (pda_t *)pda_k0;
++    fpage = initsplocks(btoc(K0_TO_PHYS(pda_k0)) + 1);
++    getargs(argc, argv, environ);
++    flush_cache();
+ 	/*
+ 	 * wirepda, plug in exc handlers vecs, set interrupt stack
+ 	 * kernel starts handling exceptions in initmasterpda
+@@ -1637,25 +1506,6 @@
+ 	/*
+ 	 * Allocate space for vme_ivec[] and vmevec_alloc[]
+ 	 */
+-	if (lowmem_alloc_nodematch(node,LOWMEM_ALLOC_NODE_VME)) {
+-		if ((vmeadapters = readadapters (ADAP_VME)) > 0) {
+-			vme_ivec = (struct vme_ivec *)
+-				low_mem_alloc( vmeadapters * MAX_VME_VECTS *
+-					       sizeof(struct vme_ivec),
+-							&nextbyte, "vme_ivec");
+-#if defined(EVEREST) && defined(ULI)
+-                        for(i=0;i<vmeadapters * MAX_VME_VECTS;i++)
+-                                vme_ivec[i].vm_tinfo=(struct thd_int_s *)
+-                                        low_mem_alloc(sizeof(struct thd_int_s),
+-                                                &nextbyte,"vm_tinfo");
+-#endif /* EVEREST && ULI */
+-
+-			vmevec_alloc = (int *)
+-				low_mem_alloc(vmeadapters * sizeof(int),
+-						&nextbyte, "vmevec_alloc");
+-			vme_ivec_init();
+-		}
+-	}
+ 
+ 	/*
+ 	 * Allocate space for semaphore history.
+@@ -1817,30 +1667,6 @@
+  * devnm_to_dev
+  * Convert 'dks?d?s?' to dev_t (i.e. a hwgraph vertex handle).
+  */
+-static dev_t
+-devnm_to_dev(char *devnm)
+-{
+-	char devnm2[MAXDEVNAME];
+-	dev_t hwdisk;
+-	int rc;
+-
+-	/*
+-	 * We need to call devavail on the volume header in order to
+-	 * load the partition table for the root disk. This keeps
+-	 * the driver from needing to add bogus partition entries.
+-	 */
+-	devnamefromarcs(devnm);
+-	strcpy(devnm2, devnm);
+-	dksc_partition_to_canonical_special(devnm2, EDGE_LBL_VOLUME);
+-	hwdisk = hwgraph_path_to_dev(devnm2);
+-	ASSERT(hwdisk != NODEV);
+-	hwgraph_vertex_unref(hwdisk);
+-	rc = devavail(hwdisk);
+-	ASSERT(rc); rc = rc;
+-	hwdisk = devparse(devnm);
+-
+-	return (hwdisk);
+-}
+ 
+ /* XXX- should operate on the graph, not the name.
+  */
+@@ -1877,12 +1703,6 @@
+ devinit(void)
+ {
+ 	extern int icode_file[];
+-	extern char *bootswapfile, *bootrootfile;
+-	int didsomething;
+-	extern u_char miniroot;
+-	char devnm[MAXDEVNAME];
+-	dev_t dev, hwdisk, hwrdisk;
+-	int rc;
+ 
+ 	if (is_specified(arg_initfile)) {
+ 		/*
+@@ -1909,239 +1729,21 @@
+ 			      (char *) icode_file);
+ 	}
+ 
+-	/* (See vfs_mountroot) */
+-	if (diskless = atoi(kopt_find("diskless")))
+-		return;
+-
+-	didsomething = 0;
+-
+-	/*
+-	 * Setup rootdev.
+-	 *
+-	 * Check arg_root first.  If it's specified, but doesn't
+-	 * represent a valid device, then we call baddev() and bail.
+-	 *
+-	 * If arg_root isn't set, then we try the pathname specified
+-	 * in the system(4) file (bootrootfile).  There are only 2
+-	 * supported values for this string: /dev/root (the default) and
+-	 * /dev/dsk/dks?d?s?.  If it's the former, then we default to
+-	 * OSLoadPartition.
+-	 *
+-	 * If all else fails, try OSLoadpartition.
+-	 */
+-	if (showconfig)
+-		cmn_err(CE_CONT, "default root device is %s\n",
+-			(bootrootfile ? bootrootfile : "NULL"));
+-
+-	if (is_specified(arg_root)) {
+-		if (is_true(arg_root)) {
+-			/* gave null name */
+-			baddev(arg_root, "Root");
+-			/* NOTREACHED */
+-		}
+-		strcpy(devnm, arg_root);
+-		rootdev = devnm_to_dev(devnm);
+-		if (miniroot) {
+-			if (partitiontoother(dev_to_name(rootdev, devnm,
+-							 MAXDEVNAME), 0, 1)) 
+-				rootdev = devparse(devnm);
+-			didsomething++;
+-		}
+-		if (!devavail(rootdev)) {
+-			cmn_err_tag(1773, CE_NOTE, "Root device %s not available; trying default\n", devnm);
+-			rootdev = NODEV;
+-		}
+-	} else if (strncmp(bootrootfile, "/dev/dsk/", 9) == 0) {
+-		strcpy(devnm, bootrootfile+9);
+-		rootdev = devnm_to_dev(devnm);
+-		if (!devavail(rootdev))
+-			rootdev = NODEV;
+-	}
+-
+-	/* 
+-	 * If we still don't have it, then try OSLoadPartition.
+-	 * If root is not set when booting the miniroot we will
+-	  * come here and look at the OSLoadPartition for the correct value.
+-	 */
+-	if (rootdev == NODEV) {
+-		arcs_setuproot();
+-		strcpy(devnm, arg_root);
+-		rootdev = devnm_to_dev(devnm);
+-		if (miniroot) {
+-			if (partitiontoother(dev_to_name(rootdev, devnm,
+-							 MAXDEVNAME), 0, 1))
+-				rootdev = devparse(devnm);
+-		}
+-		if (!devavail(rootdev))
+-			baddev(devnm, "Root");
+-	}
+-
+-	if (showconfig)
+-		cmn_err(CE_CONT, "using root dev 0x%x path %V\n",
+-			rootdev, rootdev);
+-
+-	/*
+-	 * create /hw/disk & /hw/rdisk ...
+-	 */
+-	if ((hwdisk = hwgraph_path_to_dev("/hw/" EDGE_LBL_DISK)) == NODEV) {
+-		rc = hwgraph_path_add(hwgraph_root, EDGE_LBL_DISK , &hwdisk);
+-		ASSERT(rc == GRAPH_SUCCESS); rc = rc;
+-		hwgraph_vertex_unref(hwdisk);
+-	}
+-	if ((hwrdisk = hwgraph_path_to_dev("/hw/" EDGE_LBL_RDISK)) == NODEV) {
+-		rc = hwgraph_path_add(hwgraph_root, EDGE_LBL_RDISK , &hwrdisk);
+-		ASSERT(rc == GRAPH_SUCCESS); rc = rc;
+-		hwgraph_vertex_unref(hwrdisk);
+-	}
+-
+-	/*
+-	 * Setup swap partition.
+-	 *
+-	 * If arg_swap is set, try to use it.  If it's in arcs format
+-	 * (i.e. dks?d?s?), convert it to hwgraph form and use the result
+-	 * to create the /hw/disk/swap alias.  If it's in some other
+-	 * form (i.e. an absolute pathname) then trust that we can addkswap
+-	 * it as is later on.
+-	 *
+-	 * If arg_swap is not set, then assume that the default swap should
+-	 * be partition 1 on the rootdev disk.
+-	 * 
+-	 * bootswapfile will either be NULL (in which case addkswap will
+-	 * use /dev/swap), /dev/swap (the default), or will point to the
+-	 * full path of the primary swap device to be used by addkswap.
+-	 */
+-	dev = NODEV;
+-	if (is_specified(arg_swap)) {
+-		if ( strcmp ( arg_swap, arg_root ) == 0 ) {
+-			cmn_err_tag(1774, CE_WARN,"value for PROM variable swap "
+-				"\"%s\" must not be equal to value "
+-				"specified for root \"%s\". "
+-				"( rebooting ... )\n",
+-				arg_swap , arg_root);
+-				/*
+-				 *   delay 10 seconds so that on a graphics
+-				 *   tube the message could be read.
+-				 */ 
+-				DELAY(10000000);
+-				prom_reboot();
+-				/* NOT REACHED */
+-		} else if (strncmp(arg_swap, "dks", 3) == 0) {
+-			strcpy(devnm, arg_swap);
+-			dev = devnm_to_dev(devnm);
+-			if (!devavail(dev))
+-				bootswapfile = NULL;
+-		} else {
+-			bootswapfile = arg_swap;
+-		}
+-		didsomething++;
+-	}
+-
+-	if ((bootswapfile && (strcmp(bootswapfile, "/dev/swap") == 0)) &&
+-	    dev_is_vertex(rootdev)) {
+-		/* we need /hw/disk/swap in the mini root */
+-		if (miniroot || dev != NODEV ||
+-		    partitiontoother(devnm, 0, 1)) {
+-			if (dev == NODEV)
+-				dev = hwgraph_path_to_dev(devnm);
+-			if (dev != NODEV){
+-#ifdef DEBUG
+-				printf("/hw/disk/swap is alias for %s\n",
+-				       devnm);
+-#endif /* DEBUG */
+-				rc = hwgraph_edge_add(hwdisk,dev,"swap");
+-				ASSERT(rc == GRAPH_SUCCESS); rc = rc;
+-				hwgraph_vertex_unref(dev);
+-				dev = blocktochar(dev);
+-				if (dev != NODEV) {
+-					rc = hwgraph_edge_add(hwrdisk,
+-							      dev, "swap");
+-					hwgraph_vertex_unref(dev);
+-					ASSERT(rc == GRAPH_SUCCESS); rc = rc;
+-				}
+-			}
+-		}
+-	}
+-
+-	if (is_specified(arg_swplo)) {
+-		swplo = atoi(arg_swplo);
+-		didsomething = 1;
+-	}
+-	if (is_specified(arg_nswap)) {
+-		nswap = atoi(arg_nswap);
+-		didsomething = 1;
+-	}
+-
+-	/*
+-	 * By this time we should have rootdev in HWG form ... 
+-	 */
+-	if (dev_is_vertex(rootdev)) {
+-		/*
+-		 * Create aliases in /hw to root, usr and the volume header
+-		 */
+-		dev_to_name(rootdev, devnm, MAXDEVNAME);
+-#ifdef DEBUG
+-		printf("/hw/disk/root is alias for %s\n",devnm);
+-#endif /* DEBUG */
+-		rc = hwgraph_edge_add(hwdisk, dev_to_vhdl(rootdev),"root");
+-		ASSERT(rc == GRAPH_SUCCESS); rc = rc;
+-		dev = blocktochar(rootdev);
+-		if (dev != NODEV) {
+-			rc = hwgraph_edge_add(hwrdisk, dev, "root");
+-			ASSERT(rc == GRAPH_SUCCESS); rc = rc;	
+-			hwgraph_vertex_unref(dev);
+-		}
+-		if (dksc_partition_to_canonical_special(devnm, EDGE_LBL_VOLUME_HEADER)) {
+-			dev = hwgraph_path_to_dev(devnm);
+-			if (dev != NODEV){
+-#ifdef DEBUG
+-				printf("/hw/rdisk/%s alias for %s\n", EDGE_LBL_VOLUME_HEADER, devnm);
+-#endif /* DEBUG */
+-				rc = hwgraph_edge_add(hwrdisk, dev, EDGE_LBL_VOLUME_HEADER);
+-				ASSERT(rc == GRAPH_SUCCESS); rc = rc;
+-				hwgraph_vertex_unref(dev);
+-			}
+-		}
+-		dev_to_name(rootdev, devnm, MAXDEVNAME);
+-		/*
+-		 * Add usr alias only if / is on 0. If it is not 0
+-		 * then we are not a standard disk.  Also setup the
+-		 * the usr alias if we're on partition 1 and we're
+-		 * booting off the miniroot.
+-		 */
+-		if ((!miniroot && partitiontoother(devnm, 0, 6)) ||
+-		    (miniroot && partitiontoother(devnm, 1, 6))) {
+-			dev = hwgraph_path_to_dev(devnm);
+-			if (dev != NODEV){
+-#ifdef DEBUG
+-				printf("/hw/disk/usr is alias for %s\n",devnm);
+-#endif /* DEBUG */
+-				rc = hwgraph_edge_add(hwdisk, dev, "usr");
+-				ASSERT(rc == GRAPH_SUCCESS); rc = rc;
+-				hwgraph_vertex_unref(dev);
+-				dev = blocktochar(dev);
+-				if (dev != NODEV) {
+-					rc = hwgraph_edge_add(hwrdisk, dev, "usr");
+-					ASSERT(rc == GRAPH_SUCCESS); rc = rc;	
+-					hwgraph_vertex_unref(dev);
+-				}
+-			}
+-		}
+-
+-	}
+-
+-	if (didsomething) {
+-		printf("root on %s ; ", dev_to_name(rootdev, devnm, MAXDEVNAME));
+-		if (bootswapfile == NULL)
+-			printf("no boot swap file\n");
+-		else {
+-			printf("boot swap file on %s", bootswapfile);
+-			if (swplo)
+-				printf(" swplo %d", swplo);
+-			if (nswap)
+-				printf(" nswap %d", nswap);
+-			printf("\n");
+-		}
+-	}
++    {
++        vertex_hdl_t block, console, tty;
++        if (hwgraph_char_device_add(hwgraph_root,
++                "console", "cn", &console) != GRAPH_SUCCESS)
++            panic("IP64 cannot register console");
++        hwgraph_chmod(console, HWGRAPH_PERM_CONSOLE);
++        if (hwgraph_char_device_add(hwgraph_root,
++                "tty", "sy", &tty) != GRAPH_SUCCESS)
++            panic("IP64 cannot register controlling tty");
++        hwgraph_chmod(tty, 0666);
++        if (hwgraph_block_device_add(hwgraph_root,
++                "disk/root", "iprd", &block) != GRAPH_SUCCESS)
++            panic("IP64 cannot register romfs:/irix.efs");
++        rootdev = vhdl_to_dev(block);
++    }
+ }
+ 
+ /*
+--- a/irix/kern/os/main.c
++++ b/irix/kern/os/main.c
+@@ -442,6 +442,7 @@
+ #endif
+ 
+ int
++#include "rootcheck.h"
+ main(void)
+ {
+ 	register void	(**initptr)(void);
+@@ -498,6 +499,7 @@
+ 
+ 	allowintrs();
+ 	spl0();
++    { extern void ip64_checkpoint(void); ip64_checkpoint(); }
+ 
+ 	/*
+ 	 * Call all system initialization functions that can now be run
+@@ -680,7 +682,9 @@
+ 	}
+ 
+ 
++    ip64_before_root();
+ 	vfs_mountroot();	/* Mount the root file system */
++    ip64_after_root();
+ 
+ 	if (showconfig) {
+                 cnodeid_t node;
+@@ -850,7 +854,9 @@
+ 	 */
+ 	_SAT_PROC_INIT(curuthread, NULL);	/* Setup sat proc info */
+ 	ONLY_ON_GOLDEN(vfs_mounthwgfs());	/* Mount the hwgfs */
++    ip64_after_hwgfs();
+ 	sd_init(1);				/* init swap and dump */
++    ip64_progress(4);
+ 	ONLY_ON_GOLDEN(newp = newproc());
+ 	if (newp) {
+ 		int szicode = (char *)eicode - (char *)icode;
+@@ -860,6 +866,9 @@
+ 		as_addspaceres_t asres;
+ 		vasid_t vasid;
+ 
++        ip64_init_pid = current_pid();
++        if (ip64_init_pid != 1) panic("IP64 invalid init PID");
++        ip64_progress(5);
+ 		bcopy("icode", curprocp->p_psargs, 6);
+ 		bcopy("icode", curprocp->p_comm, 5);
+ 		_SAT_SET_COMM(curprocp->p_comm);
+@@ -963,7 +972,7 @@
+ 		if (in_p0 && strcmp(bootswapfile, "/dev/swap") != 0)
+ 			goto setup_dump;		/* don't try to set up swap until later */
+ 
+-		if (!miniroot) {
++		if (!miniroot && nswap > 0) {
+ 			if (error = addkswap(bootswapfile, swplo, nswap, &swapvp))
+ 				cmn_err(CE_WARN, "Failed to add swap file %s error %d",
+ 						bootswapfile, error);
+--- a/irix/kern/os/subr.c
++++ b/irix/kern/os/subr.c
+@@ -826,7 +826,10 @@
+ 	return(0);
+ }
+ 
+-#if IP20 || IP22 || IP26 || IP28 || IP32
++#if IP64
++extern unsigned timer_freq;
++#define COUNTER2_FREQ timer_freq
++#elif IP20 || IP22 || IP26 || IP28 || IP32
+ #define	COUNTER2_FREQ	5000
+ #endif
+ #if !defined(COUNTER2_FREQ)
+@@ -842,7 +845,7 @@
+ #define DEF_FASTHZ	1250
+ 	if (f != DEF_FASTHZ)
+ 	    fasthz = DEF_FASTHZ;
+-#elif !(IP19 || IP20 || IP22 || IP26 || IP28 || IP30 || IP32)
++#elif !(IP19 || IP20 || IP22 || IP26 || IP28 || IP30 || IP32 || IP64)
+ #define MIN_FASTHZ	900
+ #define DEF_FASTHZ	1200
+ #define MAX_FASTHZ	1800
+--- a/irix/kern/os/as/region.c
++++ b/irix/kern/os/as/region.c
+@@ -1831,7 +1831,7 @@
+ 	} else {
+ 		flags = 0;
+ 		pcolor = vcache2(c_prp, p_attr, apn); 
+-#ifdef _VCE_AVOIDANCE
++#if defined(_VCE_AVOIDANCE) || defined(IP64)
+ 		vcolor = colorof(cvaddr);
+ #else /* _VCE_AVOIDANCE */
+ 		vcolor = NOCOLOR;
+--- a/irix/kern/ml/ml.h
++++ b/irix/kern/ml/ml.h
+@@ -296,7 +296,7 @@
+  * 		      but without the SW bits present.
+  */
+ #if R4000
+-#if MCCHIP || IP32 || IPMHSIM
++#if MCCHIP || IP32 || IPMHSIM || IP64
+ #define	TLBLO_FIX_HWBITS(lo)				\
+         sll     lo, TLBLO_HWBITSHIFT;			\
+         srl     lo, TLBLO_HWBITSHIFT
+--- a/irix/kern/ml/tlb.s
++++ b/irix/kern/ml/tlb.s
+@@ -110,7 +110,7 @@
+ 1:
+ 	andi	t2,a1,NBPP		# Save low bit of vpn
+ #if !(R10000 && (_MIPS_SIM == _ABI64))
+-#if MCCHIP || IP32 || IPMHSIM
++#if MCCHIP || IP32 || IPMHSIM || IP64
+ 	and	a2,TLBLO_HWBITS		# Chop SW bits off pte
+ #else
+ 	srl	a2,TLBLO_HWBITSHIFT	# Chop SW bits off pte
+@@ -461,7 +461,7 @@
+ 	lw	t2,20(sp)		# 6th arg - page size
+ #endif
+ #if !(R10000 && (_MIPS_SIM == _ABI64))
+-#if MCCHIP || IP32 || IPMHSIM
++#if MCCHIP || IP32 || IPMHSIM || IP64
+ 	and	a3,TLBLO_HWBITS		# chop software bits from pte.
+ 	and	t1,TLBLO_HWBITS		# chop software bits from 2nd pte.
+ #else
+@@ -540,7 +540,7 @@
+ 1:
+ 	andi	t2,a1,NBPP		# Save low bit of vpn
+ #if !(R10000 && (_MIPS_SIM == _ABI64))
+-#if MCCHIP || IP32 || IPMHSIM
++#if MCCHIP || IP32 || IPMHSIM || IP64
+ 	and	a2,TLBLO_HWBITS		# Chop SW bits off pte
+ #else
+ 	srl	a2,TLBLO_HWBITSHIFT	# Chop SW bits off pte
+@@ -753,7 +753,7 @@
+ 	DMFC0(t1,C0_TLBHI)		# save current pid
+ 	.set	reorder
+ #if !(R10000 && (_MIPS_SIM == _ABI64))
+-#if MCCHIP || IP32 || IPMHSIM
++#if MCCHIP || IP32 || IPMHSIM || IP64
+ 	and	a2,TLBLO_HWBITS		# Chop SW bits off pte
+ 	and	a3,TLBLO_HWBITS		# Chop SW bits off pte
+ #else
+--- a/irix/kern/os/exit.c
++++ b/irix/kern/os/exit.c
+@@ -137,9 +137,21 @@
+ 	proc_proxy_t *prxy = ut->ut_pproxy;
+ 	int ut_exitflags, s;
+ 
+-	if (current_pid() == INIT_PID)
++	if (current_pid() == INIT_PID) {
++		eframe_t *ep = &curexceptionp->u_eframe;
++
++		/* The read-only root cannot hold a core file. Save the
++		 * user exception frame before the console restarts. */
+ 		cmn_err(CE_PANIC,
+-			"init died (why = %d, what = 0x%x)", why, what);
++			"init died (why = %d, what = 0x%x) image=%s code=%d\n"
++			"IP64 PID 1 epc=%x exact=%x badva=%x cause=%x sr=%x\n"
++			"IP64 PID 1 ra=%x sp=%x gp=%x t9=%x a0=%x v0=%x",
++			why, what, curprocp->p_comm, ut->ut_code,
++			(uint)ep->ef_epc, (uint)ep->ef_exact_epc,
++			(uint)ep->ef_badvaddr, (uint)ep->ef_cause, (uint)ep->ef_sr,
++			(uint)ep->ef_ra, (uint)ep->ef_sp, (uint)ep->ef_gp,
++			(uint)ep->ef_t9, (uint)ep->ef_a0, (uint)ep->ef_v0);
++	}
+ 
+ 	/*
+ 	 * Notify UniCenter about exitting process, not thread.
+@@ -661,4 +673,3 @@
+ 	}
+ 	return 0;
+ }
+-
+--- a/irix/kern/io/ram.c
++++ b/irix/kern/io/ram.c
+@@ -30,12 +30,18 @@
+ #include "sys/kmem.h"
+ #include "sys/errno.h"
+ #include "sys/param.h"
++#include "sys/vnode.h"
+ #ifdef	EFSMKFS
+ #include "sys/fs/efs.h"
+ #endif
+ 
+ #include "sys/ram.h"
+ 
++#ifdef IP64
++/* The IP64 block strategy supplies sparse storage. Keep the EFS formatter. */
++extern time_t time;
++static int efs_checksum(struct efs *);
++#else
+ #define	RAMUNITS	4
+ /*
+  * Initally minor bits encoded the size, flags, etc.  Now these are in
+@@ -173,10 +179,17 @@
+ }
+ #endif
+ 
++#endif /* !IP64 */
++
+ #ifdef	EFSMKFS
+ /* Make a 1 cg EFS -- code liberally lifted from mkfs.c */
++#ifdef IP64
++void
++ip64_efs_mkfs(char *rp, int ramblocks)
++#else
+ static void
+ efs_mini_mkfs(char *rp, int ramblocks)
++#endif
+ {
+ 	struct efs *fs;
+ 	int bitmap_bytes, bitmap_blocks;
+@@ -193,10 +206,16 @@
+         fs->fs_bmsize = (fs->fs_size + BITSPERBYTE - 1) / BITSPERBYTE;
+ 	fs->fs_firstcg = 2 + BTOBB(fs->fs_bmsize);
+ 	fs->fs_cgfsize = fs->fs_size - fs->fs_firstcg;
++#ifdef IP64
++	/* One page of inodes. The root directory is in the second page. */
++	fs->fs_cgisize = NBPC / BBSIZE;
++	fs->fs_sectors = NBPC / BBSIZE;
++#else
+ #define GOOD_INODE_TOTAL(b) (b / 10 + (b > 20000 ? 1000 : b / 20))
+ 	fs->fs_cgisize = (GOOD_INODE_TOTAL(ramblocks) + EFS_INOPBB - 1)
+ 				/ EFS_INOPBB;
+ 	fs->fs_sectors = ramblocks;
++#endif
+ 	fs->fs_ncg = 1;
+ 	fs->fs_time = time;
+ 	fs->fs_magic = EFS_MAGIC;
+@@ -205,13 +224,18 @@
+         fs->fs_tfree = fs->fs_cgfsize - fs->fs_cgisize;
+         fs->fs_tinode = fs->fs_cgisize * EFS_INOPBB - 2; /* inum 0,1 unused */
+ 	fs->fs_dirty = 0; /* XXX zmalloc? */
++#ifdef IP64
++	/* Inode 2 and its directory block are allocated below. */
++	fs->fs_tinode--;
++	fs->fs_tfree--;
++#endif
+ 	fs->fs_checksum = efs_checksum(fs);
+ 
+-	/* bitmap -- mark everything free */
++	/* Match efs_bitmap.c's byte ordering, including on big-endian CPUs. */
+ 	bitmap = rp + BBTOB(2);	/* starts the block after the superb */
+ 	bn = fs->fs_firstcg + fs->fs_cgisize;
+ 	for (j = fs->fs_cgisize; j < fs->fs_cgfsize; j++, bn++)
+-		bset(bitmap, bn);
++		bbset(bitmap, bn);
+ 
+ 	/* root director inode */
+ 	di = (struct efs_dinode *)(rp + fs->fs_firstcg * BBSIZE +
+@@ -227,7 +251,7 @@
+ 	di->di_u.di_extents[0].ex_offset = 0;
+ 	di->di_size = BBSIZE;
+ 
+-	bclr(bitmap, rootdirbn);	/* allocate root dirblk */
++	bbclr(bitmap, rootdirbn);	/* allocate root dirblk */
+ 
+ 	/* root directory block -- . and .. */
+ 	dp = (struct efs_dirblk *)(rp + BBTOB(rootdirbn));
+@@ -263,4 +287,6 @@
+ }
+ #endif	/* EFSMKFS */
+ 
+-int ramdevflag = 0;	
++#ifndef IP64
++int ramdevflag = 0;
++#endif
+--- a/irix/kern/fs/efs/efs_vfsops.c
++++ b/irix/kern/fs/efs/efs_vfsops.c
+@@ -116,6 +116,13 @@
+ 	struct pathname dpn;
+ 	struct vnode *bvp;
+ 	dev_t dev;
++	enum uio_seg seg = UIO_USERSPACE;
++#ifdef IP64
++	/* Only p0's own mount structure contains kernel pathnames. */
++	extern struct mounta ip64_var_mount;
++	if (uap == &ip64_var_mount)
++		seg = UIO_SYSSPACE;
++#endif
+ 
+ 	if (!cap_able_cred(cr, CAP_MOUNT_MGT))
+ 		return EPERM;
+@@ -129,20 +136,20 @@
+ 	 * Copy in EFS-specific arguments.
+ 	 */
+ 	bzero(&args, sizeof args);
+-	if (copyin(uap->dataptr, &args, MIN(uap->datalen, sizeof args)))
++	if (uap->datalen && copyin(uap->dataptr, &args, MIN(uap->datalen, sizeof args)))
+ 		return EFAULT;
+ 
+ 	/*
+ 	 * Get arguments.
+ 	 */
+-	if (error = pn_get(uap->dir, UIO_USERSPACE, &dpn))
++	if (error = pn_get(uap->dir, seg, &dpn))
+ 		return error;
+ 
+ 	/*
+ 	 * Resolve path name of special file being mounted.
+ 	 */
+ 	if (error =
+-	    lookupname(uap->spec, UIO_USERSPACE, FOLLOW, NULLVPP, &bvp, NULL)) {
++	    lookupname(uap->spec, seg, FOLLOW, NULLVPP, &bvp, NULL)) {
+ 		pn_free(&dpn);
+ 		return error;
+ 	}

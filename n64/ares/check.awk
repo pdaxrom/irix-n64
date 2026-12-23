@@ -1,0 +1,110 @@
+# Reject the first ls fault even if sh recovers and runs the next command.
+{ sub(/\r$/, "") }
+/^COW checked=[1-9][0-9]* wrong=0$/ { cow = 1 }
+/^IP64 P0-10 / { pi = 1 }
+/^IP64 P0-11 / { pi = 1; fb = 1 }
+/^IP64 PI DOM1 / { pwd = $4; code = $5; before = $6 }
+/^VI 320x240 RGBA16 foreground=/ { frame = 1 }
+/^IP64 TTY open / { tty = $4 }
+/^P0 UART=/ { uart = $2 }
+/^IP64 UART=/ { uart = $2; usb = $3; normal = 1 }
+/^INIT: SINGLE USER MODE$/ { shell = 1 }
+/ bin -> sbin$/ { binlink = 1 }
+/ console -> \.\.\/hw\/console$/ { consolelink = 1 }
+/^cat +echo +grep +ls +sh +sulogin +wc$/ { binlist = 1 }
+/^0$/ { division = 1 }
+/^IP64 stack policy=/ { policy = $3 }
+/^EFS root mounted read-only / { root = 1 }
+/^# ls$/ { first = 1; next }
+first && /^bin +dev +etc +hw +lib +sbin +tmp +usr +var$/ { listed = 1 }
+first && /^# / { first = 0 }
+/^IRIX IRIS .* IP64$/ { uname = 1 }
+/^42$/ { expr = 1 }
+/^ARES-DONE$/ { done = 1 }
+/inet 192\.0\.2\.2 / { configured = 1 }
+/^usbn0: .*<UP,.*RUNNING/ { running = 1 }
+/^DHCPACK 192\.0\.2\.2 mask 255\.255\.255\.0 router 192\.0\.2\.1 DNS 192\.168\.2\.1 lease 3600 seconds$/ && !shell { lease = 1 }
+/^nameserver 203\.0\.113\.53$/ { dnsupdate = 1 }
+/^DNSservers: 203\.0\.113\.53 *$/ { cacheupdate = 1 }
+/^ECM DHCP (RENEW|REBIND) ACK$/ { renewal = $3 }
+/^INIT: .*utmp/ { accounting_error = 1 }
+/^adm$/ { adm++ }
+/^utmp$/ { utmp++ }
+/^resolv\.conf$/ { resolver++ }
+/^add net default: gateway 192\.0\.2\.1$/ { added = 1 }
+/^ *gateway: 192\.0\.2\.1$/ { gateway = 1 }
+/^ *interface: usbn0$/ { via = 1 }
+/^PING ip64.test \(198\.51\.100\.7\)/ { resolved = 1 }
+/^64 bytes from 198\.51\.100\.7:/ { remote++ }
+/^[0-9]+ bytes from 192\.0\.2\.1:/ { pong[$1]++ }
+/^1 packets transmitted, 1 packets received, 0% packet loss$/ { replies++ }
+/^LOOKUP / { queue = substr($4, 4); saved = substr($5, 4) }
+/^GOT cmd=1 pc=0fb63eb8 / { got = $5 }
+/^INJECT pc=800c951c I=0c80384e$/ { injected = 1 }
+/^IP64 trap epc=83f00000 ra=800c9524 sp=ffffcba0 cause=00000008 badva=00000000 sr=00008103$/ { trap = 1 }
+/^IP64 regs a0=8020a780 a1=00000000 s1=00000001 s2=02000000 .* t9=8020a780 / { regs = 1 }
+/^PANIC: KERNEL FAULT/ { panic = 1 }
+/^ECM OUT during SPI .* gated=1$/ { overlap++ }
+/^SYS_CTRL sample=.* actual=00000011$/ { samples++ }
+/^P18 block=.* actual=00000011$/ { replayed++ }
+/^IP64 I\/O SYS_CTRL resampled addr=0026f700 count=00000011 status=00000004 / { boot++ }
+/^IP64 I\/O SYS_CTRL resampled .* count=00000011 status=00000411 / { stable++ }
+/^IP64 I\/O SYS_CTRL invalid .* status=00000004 / { invalid++ }
+/^IP64 I\/O / { reports++ }
+/^IP64 I\/O SSI RX timeout / { timeouts++ }
+/^IP64 I\/O recovered / { recovered++ }
+/^IP64 I\/O EFS block .*status=00000005 / { eio++ }
+/^PANIC: init died \(why = 2, what = 0xa\) image=init code=5$/ && (io == "persistent" || io == "stuck") { bus = 1; next }
+/^IP64 PID 1 epc=43956c exact=43956c badva=43956c cause=8 sr=8933$/ { miss = 1 }
+/^IP64 PID 1 ra=405630 sp=7fff2fd0 gp=10013290 t9=0 a0=1 v0=4$/ { start = 1 }
+/^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
+END {
+    if (io == "persistent" || io == "stuck") {
+        if (io == "stuck" && (samples != 4 || invalid != 1 || reports != 2)) exit 1
+        if (io == "persistent" && (timeouts != 2 || reports != 3)) exit 1
+        if (eio != 1 || !bus || !miss || !start || bad || shell) exit 1
+        print "PASS", io, "bounded I/O failure, EIO and PID 1 SIGBUS at 0043956c"
+        exit 0
+    }
+    if (io == "replay") {
+        if (replayed != 3 || boot != 1 || reports != 1) exit 1
+    } else if (io == "ctrl") {
+        if (samples != 3 || stable != 1 || reports != 1) exit 1
+    } else if (io == "once") {
+        if (timeouts != 1 || recovered != 1 || reports != 2) exit 1
+    } else if (reports || (io == "overlap" && overlap != 1)) exit 1
+    if (mode == "F") {
+        if (!injected || !first || !trap || !regs || !panic || done) exit 1
+        print "PASS injected vn_rele fault (EPC 83f00000, RA 800c9524)"
+        exit 0
+    }
+    print mode, uart, "queue=" queue, "ls.GOT=" got
+    if (pi) {
+        print pwd, code, "ELF=" sum
+        if (pwd != (fb ? "PWD=00000012" : "PWD=00000040") || code != "text=" sum) exit 1
+        if (fb && (!frame || before != "before=" sum)) exit 1
+    }
+    rotor = pi ? mode != "C" : mode == "R"
+    if (normal && !cow) print "Missing or incorrectly colored fork stack copy"
+    if (normal && usb != (mode == "U" && cartUSB != "0" ? "USB=on" : "USB=off")) exit 1
+    if (normal && (!cow || !frame || !shell || !binlink || !consolelink || !binlist || !division)) exit 1
+    if (net) {
+        if (!running || !configured || !pong[64] || !pong[94] || !pong[1480] || replies != 3 + routed) exit 1
+        print "PASS usbn0 ARP and ICMP (98, 128 and 1514 byte frames)"
+        if (routed) {
+            if (dhcp && (adm != 1 || utmp != 1 || resolver != 1)) {
+                print "Missing or duplicate entries in /var and /var/adm"
+                exit 1
+            }
+            if (dhcp && (!lease || !renewal || !dnsupdate || !cacheupdate || accounting_error)) exit 1
+            if (dhcp) print "PASS Proclaim sysinit, DHCP", renewal, "and DNS update"
+            if (!added || !gateway || !via || !resolved || remote != 1) exit 1
+            print "PASS route add/get, DNS and off-subnet ICMP"
+        }
+    }
+    if (!root || (!normal && !tty) || bad || !listed || !uname || !expr || !done ||
+        !queue || queue != saved || got != "v0=10006d90" ||
+        uart != (mode == "I" || mode == "U" ? "UART=IRQ" : "UART=poll") ||
+        (policy && policy != (rotor ? "policy=rotor" : "policy=color"))) exit 1
+    print "PASS ares " mode
+}

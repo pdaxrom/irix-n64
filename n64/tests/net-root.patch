@@ -1,0 +1,26 @@
+--- a/root.proto
++++ b/root.proto
+@@ -12,6 +12,10 @@
+         zero l--777 0 0 ../hw/zero
+     $
+     etc d--755 0 0
++        protocols ---644 0 0 /etc/protocols
++        resolv.conf l--777 0 0 ../var/resolv.conf
++        resolv.static ---644 0 0 resolv.static
++        netstart ---755 0 0 netstart
+         init l--777 0 0 ../sbin/init
+         inittab ---644 0 0 inittab
+         TIMEZONE ---644 0 0 TIMEZONE
+@@ -22,6 +26,12 @@
+         rld ---755 0 0 /lib/rld
+     $
+     usr d--755 0 0
++        etc d--755 0 0
++            ifconfig ---755 0 0 /usr/etc/ifconfig
++            ping ---755 0 0 /usr/etc/ping
++            route ---755 0 0 route
++            proclaim ---755 0 0 proclaim
++        $
+         lib l--777 0 0 ../lib
+         bin l--777 0 0 ../sbin
+     $

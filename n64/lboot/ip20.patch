@@ -1,0 +1,30 @@
+--- a/subr.c
++++ b/subr.c
+@@ -818,7 +818,26 @@
+ do_vector(int argc, char **argv, dev_t *dummyvar)
+ {
+ #ifdef LBOOT_OFFLINE
+-	return "Offline lboot does not support VECTOR";
++	/* IP20 has one fixed WD93 controller. Record the static EDT entry
++	 * without opening devices or evaluating probe expressions. */
++	struct driver *dp;
++	struct lboot_edt *ep;
++
++	if (!noprobe || argc != 9 || !EQUAL(argv[0], "module") ||
++	    !EQUAL(argv[1], "=") || !EQUAL(argv[2], "wd93") ||
++	    !EQUAL(argv[3], "unit") || !EQUAL(argv[4], "=") ||
++	    !EQUAL(argv[5], "0") || !EQUAL(argv[6], "base") ||
++	    !EQUAL(argv[7], "=") || strcasecmp(argv[8], "0xbfb00000"))
++		return "Offline lboot does not support VECTOR";
++	dp = searchdriver(argv[2]);
++	if (!dp || !dp->dname || dp->edtp)
++		return "Missing or duplicate WD93 controller";
++	ep = (struct lboot_edt *)mycalloc(sizeof(*ep), 1);
++	ep->e_space[0].ios_vaddr = 0xbfb00000;
++	dp->edtp = ep;
++	dp->flag |= INEDT;
++	dp->nctl = 1;
++	return NULL;
+ }
+ #else
+ 	paddr_t probe_addr = 0;

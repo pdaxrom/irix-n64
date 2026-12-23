@@ -1,0 +1,24 @@
+#!/bin/bash
+cd "$HOME/irix657m-o32" || exit
+. "${IRIX_ENV:-./env}"
+cd "$b" || exit
+for f in "$@"; do
+    echo "$f"
+    while read -r cmd; do
+        case "$cmd" in
+            "--- "*) obj=${cmd#--- }; obj=${obj% ---} ;;
+            /usr/bin/cc\ *|/usr/bin/as\ *)
+                case "$obj" in
+                    elfmain.o|elfdata*.o) continue ;;
+                    *.o) ;;
+                    *) continue ;;
+                esac
+                if [ ! -s "$obj" ]; then
+                    echo "compile $obj"
+                    echo "$cmd" >"$logs/$obj.cmd"
+                    (eval "$cmd") </dev/null >"$logs/$obj" 2>&1 || echo "FAILED $obj"
+                fi ;;
+            /usr/bin/ar\ *) (eval "$cmd") </dev/null || echo "FAILED $obj" ;;
+        esac
+    done < "$f"
+done

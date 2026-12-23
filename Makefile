@@ -1,0 +1,421 @@
+# Workstation front end. Native kernel tools run only in the private Indy tree.
+export N64_INST ?= $(HOME)/Library/n64-toolchain
+INDY ?=
+CART_POLL ?= 0
+CART_USB ?= $(if $(filter 1,$(CART_POLL)),0,1)
+VAR_KB ?= 128
+ifneq ($(CART_POLL),0)
+ifneq ($(CART_POLL),1)
+$(error CART_POLL must be 0 or 1)
+endif
+endif
+ifneq ($(CART_USB),0)
+ifneq ($(CART_USB),1)
+$(error CART_USB must be 0 or 1)
+endif
+ifeq ($(CART_POLL),1)
+$(error CART_POLL=1 requires CART_USB=0 because USB shares the CART interrupt)
+endif
+endif
+SSH ?= ssh
+OUT = out
+TREE = irix657m-o32
+REMOTE = $(TREE)/ip64/irix/kern/IP64O32bootarea
+INPUTS = irix/kern irix/include irix/cmd/lboot eoe/include
+SHARED = compat.patch lboot.patch sync_o32.s
+NATIVE_HELPERS = compile host-tools patch-tree plan setup
+IP20_HELPERS = build env link relink targets
+NATIVE_MASTER = $(OUT)/native/master.ip64.c
+REBSD ?= $(HOME)/Work/N64/retrobsd
+USB_SRC = $(REBSD)/sys/mips/n64/n64cart_usbnet.c
+FONT = $(N64_INST)/mips64-elf/include/font.h
+BOARD = n64/Makefile.indy n64/entry.s n64/early.c n64/ip64
+TAR = COPYFILE_DISABLE=1 tar --format ustar
+PREFIX = $(N64_INST)/bin/mips64-elf-
+
+.DEFAULT_GOAL := all
+.PHONY: all macos package stage upload ip20 board fetch master
+.PHONY: native native-n64 native-package native-check-indy native-upload native-ip20
+.PHONY: native-board native-fetch native-master native-ido-master native-compare-lboot
+.DELETE_ON_ERROR:
+
+# Short names stay local even when INDY is set. Share the IDO targets so
+# asking for both spellings in a parallel build runs each recipe once.
+.PHONY: n64 rom diag-rom measure audit test test-user test-efs
+.PHONY: rootfs net-rootfs cart-kit ares-test ares-net ares-io
+all: macos
+macos: cart-kit
+stage upload ido-upload: ido-stage
+ip20: ido-ip20
+board ido-board: ido-kernel
+fetch: ido-fetch
+master: ido-master
+n64: ido-n64
+rom: ido-rom
+diag-rom: ido-diag-rom
+measure: ido-measure
+audit: ido-audit
+test: ido-test
+test-user: ido-test-user
+test-efs: ido-test-efs
+rootfs: ido-rootfs
+net-rootfs: ido-net-rootfs
+cart-kit: ido-cart-kit
+ares-test: ido-ares-test
+ares-net: ido-ares-net
+ares-io: ido-ares-io
+
+include n64/efs/host.mk
+
+PROCLAIM_FILES = dhclient.c funcs.c dhc0.c ui0.c bitswap.c dhcp.h dhcp_common.h
+PROCLAIM_SRC = out/proclaim-src
+PROCLAIM_INPUTS = $(addprefix $(PROCLAIM_SRC)/,$(PROCLAIM_FILES) ip64.h)
+$(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n64/user/ip64.h n64/user/proclaim.patch
+	mkdir -p $(@D)
+	cp -f $(filter %.c %.h,$^) $(@D)/
+	chmod u+w $(@D)/dhclient.c
+	git apply --directory=$(@D) --whitespace=error n64/user/proclaim.patch
+	touch $@
+
+.PHONY: route proclaim user-runtime
+user-runtime: ido-setup
+	$(MAKE) -f n64/user/Makefile runtime
+
+proclaim: $(PROCLAIM_SRC)/.stage
+route proclaim: user-runtime
+	$(MAKE) -f n64/user/Makefile $@
+
+$(OUT) $(OUT)/native:
+	mkdir -p $@
+
+$(OUT)/usbecm.c: $(USB_SRC) n64/ip64/usbecm.patch | $(OUT)
+	cp $< $(OUT)/n64cart_usbnet.c
+	git apply --directory=$(OUT) -p4 --whitespace=nowarn n64/ip64/usbecm.patch
+	mv $(OUT)/n64cart_usbnet.c $@
+	grep -q '^usbn_hw_init(' $@
+	grep -q 'n64_irq_mask = 0x0801' $@
+
+# Keep the native working directory layout on IRIX. Only the named
+# helpers and shared sources go into the root of the transfer archive.
+NATIVE_FILES = -C "$(CURDIR)/n64/common" $(SHARED) -C "$(CURDIR)/n64/native" $(NATIVE_HELPERS)
+native-package: package
+package: $(BOARD) | $(OUT)
+	$(TAR) -czf $(OUT)/indy.tgz $(BOARD) -C orig $(INPUTS) $(NATIVE_FILES) $(IP20_HELPERS)
+
+native-check-indy:
+	@test -n "$(INDY)" || { echo 'Set INDY to the SSH destination' >&2; exit 1; }
+
+# A fresh directory prevents a partial install over an existing build.
+native-upload: native-check-indy native-package
+	$(SSH) "$(INDY)" 'mkdir $(TREE) && cd $(TREE) && gzip -dc | tar xmf - && chmod -R u+w irix eoe' < $(OUT)/indy.tgz
+
+native-ip20: native-check-indy
+	$(SSH) "$(INDY)" 'cd $(TREE) && bash build'
+
+native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(FONT)
+	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
+	    $(SSH) "$(INDY)" 'cd $(TREE) && tar xmf - && bash n64/ip64/build $(CART_POLL) $(CART_USB) $(VAR_KB)'
+
+native-fetch: native-check-indy | $(OUT)
+	$(SSH) "$(INDY)" 'cd $(REMOTE) && gzip -1c unix.n64' > $(OUT)/kernel.gz
+	gzip -dc $(OUT)/kernel.gz > $(OUT)/unix.n64.tmp
+	mv $(OUT)/unix.n64.tmp $(OUT)/unix.n64
+
+# Fetch the native kernel before resolving the ROM's out/unix.n64 dependency.
+native-n64: NATIVE_TARGET = native-rom
+native: NATIVE_TARGET = native-cart-kit
+native-n64 native: native-board
+	$(MAKE) native-fetch
+	$(MAKE) $(NATIVE_TARGET)
+
+# Offline IP64 path. Keep the native Indy kernel, ROM and fixtures intact.
+IDO_HEADERS ?= 62
+IDO_IMAGE ?= irix-ido$(IDO_HEADERS)
+IDO_DIR = out/ido-$(IDO_HEADERS)
+IDO_OUT = $(IDO_DIR)/out
+IDO_MK = n64/ido/Makefile
+IDO_MODE = CART_POLL=$(CART_POLL) CART_USB=$(CART_USB) VAR_KB=$(VAR_KB)
+.PHONY: ido ido-setup ido-stage ido-upload ido-ip20 ido-master ido-kernel ido-board ido-fetch
+.PHONY: ido-n64 ido-rom ido-diag-rom ido-measure ido-audit
+.PHONY: native-rom native-diag-rom native-measure native-audit
+.PHONY: lboot check-lboot compare-lboot check-ip20
+lboot:
+	$(MAKE) -f $(IDO_MK) lboot
+
+check-lboot: ido-master
+	$(MAKE) -f $(IDO_MK) test-sysgen
+
+compare-lboot: ido-master
+	$(MAKE) -f $(IDO_MK) $(if $(REFERENCE),compare-sysgen,verify-sysgen)
+
+native-compare-lboot: ido-master
+	$(MAKE) -f $(IDO_MK) compare-sysgen
+
+ido-setup:
+	$(MAKE) -f $(IDO_MK) setup
+
+ido-stage:
+	$(MAKE) -f $(IDO_MK) stage
+
+ido-ip20: ido-setup
+	$(MAKE) -f $(IDO_MK) IDO_TARGET=IP20 baseline
+
+check-ip20: ido-ip20
+	$(MAKE) -f $(IDO_MK) IDO_TARGET=IP20 verify-sysgen
+
+# Optional IRIX reference for comparing generated tables.
+native-ido-master: native-master
+native-master: native-check-indy | $(OUT)/native
+	$(SSH) "$(INDY)" 'cd $(TREE)/ip64/root/usr/sysgen/IP64O32boot && cat master.c' > $(NATIVE_MASTER).tmp
+	grep -q '^int nedt = 0;' $(NATIVE_MASTER).tmp
+	grep -q 'iprdstrategy' $(NATIVE_MASTER).tmp
+	grep -q 'ipcuinfo' $(NATIVE_MASTER).tmp
+	mv $(NATIVE_MASTER).tmp $(NATIVE_MASTER)
+
+# Share preparation when several local goals are requested together. Resolve
+# the staged source prerequisites in a submake after the tree exists.
+ido-master: ido-setup ido-stage lboot out/usbecm.c $(FONT)
+	$(MAKE) -f $(IDO_MK) master $(IDO_MODE)
+
+ido-kernel: ido-master
+	$(MAKE) -f $(IDO_MK) $(IDO_OUT)/unix.n64 $(IDO_MODE)
+
+ido-fetch: ido-kernel
+	install -m 600 $(IDO_OUT)/unix.n64 $(OUT)/$(IDO_IMAGE).unix
+
+# Inspect the linked kernel before packaging. Both builds use the same checks.
+ido-audit ido-measure: KERNEL_DIR = $(IDO_OUT)
+ido-audit ido-measure: ido-kernel
+native-audit native-measure: KERNEL_DIR = $(OUT)
+native-audit native-measure: $(OUT)/unix.n64
+
+ido-measure native-measure:
+	$(PREFIX)readelf -hl $(KERNEL_DIR)/unix.n64
+	$(PREFIX)size $(KERNEL_DIR)/unix.n64
+
+# Preserve the matching symbol file for EPC/RA samples from the console.
+define export_pair
+	install -m 600 $(1)/irix.z64 $(OUT)/$(2).z64
+	install -m 600 $(1)/diag.elf $(OUT)/$(2).elf
+endef
+
+ido ido-n64: ido-rom
+ido-rom: ido-audit
+	$(MAKE) -C $(IDO_OUT) -f ../n64/Makefile all diag.elf
+	$(call export_pair,$(IDO_OUT),$(IDO_IMAGE))
+
+ido-diag-rom: ido-rom
+	$(call export_pair,$(IDO_OUT),$(or $(DIAG_NAME),$(IDO_IMAGE)-diag))
+
+native-rom: $(OUT)/unix.n64
+	$(MAKE) -C $(OUT) -f ../n64/Makefile all
+
+native-diag-rom: native-rom native-audit
+	$(MAKE) -C $(OUT) -f ../n64/Makefile diag.elf
+	$(call export_pair,$(OUT),$(or $(DIAG_NAME),irix-diag))
+
+# Each local group owns distinct logs and stages only its own QEMU inputs.
+.PHONY: ido-test ido-test-core ido-test-user ido-test-efs
+ido-test: ido-test-core ido-test-efs ido-test-user test-cart
+ido-test-core: ido-rom
+	$(MAKE) -C $(IDO_OUT) -f ../n64/Makefile test MODES="$(CORE_MODES)"
+
+ido-test-efs: ido-rom $(EFS_DIR)/flash.bin
+	cp $(EFS_DIR)/flash.bin $(IDO_OUT)/
+	$(MAKE) -C $(IDO_OUT) -f ../n64/Makefile test MODES=5
+
+ido-test-user: ido-rom $(EFS_DIR)/user.bin
+	cp $(EFS_DIR)/user.bin $(EFS_DIR)/init $(IDO_OUT)/
+	$(MAKE) -C $(IDO_OUT) -f ../n64/Makefile test MODES="$(USER_MODES)"
+
+# Only the native tests depend on the availability of Indy fixtures.
+.PHONY: native-test native-test-user native-test-efs
+CORE_MODES = 0 1 2 3 $(if $(filter 0,$(CART_POLL)),4)
+MODES = $(CORE_MODES)
+ifneq ($(strip $(INDY)$(wildcard $(OUT)/probe.efs)),)
+MODES += 5
+native-test: $(OUT)/flash.bin
+endif
+
+USER_MODES = 6 $(if $(filter 0,$(CART_POLL)),7) 8
+ifneq ($(strip $(INDY)$(wildcard $(OUT)/rootfs.tgz)),)
+MODES += $(USER_MODES)
+native-test: $(OUT)/user.bin $(OUT)/init
+endif
+
+native-test: native-rom test-cart native-audit
+	$(MAKE) -C $(OUT) -f ../n64/Makefile test MODES="$(MODES)"
+	@if ! test -f $(OUT)/probe.efs; then echo "EFS mount skipped. Run make native-test-efs INDY=user@indy once to generate a fixture."; fi
+	@if ! test -f $(OUT)/rootfs.tgz; then echo "Userspace skipped. Run make native-test-user INDY=user@indy once to generate a root image."; fi
+
+native-test-user: native-rom native-audit native-rootfs $(OUT)/user.bin
+	$(MAKE) -C $(OUT) -f ../n64/Makefile test MODES="$(USER_MODES)"
+
+native-test-efs: native-rom native-audit $(OUT)/flash.bin
+	$(MAKE) -C $(OUT) -f ../n64/Makefile test MODES=5
+
+N64CART ?= $(HOME)/Work/N64/N64cart
+ROMFS = $(N64CART)/fw/romfs
+CART_DIR = $(OUT)/n64cart
+KIT_ROM = $(OUT)/irix.z64
+KIT_ROOT = $(OUT)/irix.efs
+
+# Stage only the two ROMFS files. Never write a device or ship a QEMU fixture.
+.PHONY: native-cart-kit ido-cart-kit
+ido-cart-kit: CART_DIR = $(EFS_DIR)/n64cart
+ido-cart-kit: KIT_ROM = $(OUT)/$(IDO_IMAGE).z64
+ido-cart-kit: KIT_ROOT = $(EFS_DIR)/irix.efs
+ido-cart-kit: ido $(EFS_DIR)/user.bin
+native-cart-kit: native-rom native-audit native-rootfs $(OUT)/user.bin
+native-cart-kit ido-cart-kit:
+	@test "$$(od -An -tx1 -N4 $(KIT_ROM) | tr -d '[:space:]')" = 80371240
+	@test "$$(wc -c < $(KIT_ROOT))" -eq 4194304
+	install -d -m 700 $(CART_DIR)
+	install -m 600 $(KIT_ROM) $(CART_DIR)/irix.z64
+	install -m 600 $(KIT_ROOT) $(CART_DIR)/irix.efs
+	cd $(CART_DIR) && shasum -a 256 irix.z64 irix.efs > SHA256SUMS && shasum -a 256 -c SHA256SUMS
+
+.PHONY: test-cart check-patches
+# Rehearse the Indy patch order on private copies of only the touched files.
+IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
+CHECK = $(OUT)/patch-check
+check-patches: $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/net-root/root.proto $(PROCLAIM_SRC)/.stage
+	mkdir -p $(CHECK)
+	git apply --numstat $(IRIX_PATCHES) > $(CHECK)/files
+	@set -e; while read added deleted file; do \
+	    mkdir -p "$(CHECK)/$${file%/*}"; \
+	    install -m 644 "orig/$$file" "$(CHECK)/$$file"; \
+	done < $(CHECK)/files
+	@set -e; for patch in $(IRIX_PATCHES); do \
+	    echo "Applying $$patch"; \
+	    git apply --directory=$(CHECK) --whitespace=error "$$patch"; \
+	done
+
+$(OUT)/test-root: n64/tests/root.c n64/ip64/romfs.c n64/ip64/cart.h $(ROMFS)/romfs.c $(ROMFS)/romfs.h | $(OUT)
+	$(CC) -std=c99 -In64/ip64 -I$(ROMFS) n64/tests/root.c n64/ip64/romfs.c $(ROMFS)/romfs.c -o $@
+
+$(OUT)/user.bin: $(OUT)/irix.efs $(OUT)/test-root
+	umask 077; $(OUT)/test-root $< $@
+
+$(OUT)/flash.bin: $(OUT)/probe.efs $(OUT)/test-root
+	$(OUT)/test-root $< $@
+
+$(OUT)/usb-host.c: $(OUT)/usbecm.c n64/tests/usb.patch
+	mkdir -p $(OUT)/usb-test
+	cp $< $(OUT)/usb-test/usbecm.c
+	git apply --directory=$(OUT)/usb-test --whitespace=nowarn n64/tests/usb.patch
+	mv $(OUT)/usb-test/usbecm.c $@
+
+test-cart: $(OUT)/usb-host.c $(OUT)/test-root $(FONT) | $(OUT)
+	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 -idirafter "$(dir $(FONT))" n64/tests/video.c -o $(OUT)/test-video
+	$(OUT)/test-video
+	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/cart.c -o $(OUT)/test-cart
+	$(OUT)/test-cart
+	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/flash.c -o $(OUT)/test-flash
+	$(OUT)/test-flash
+	$(OUT)/test-root
+	$(CC) -std=gnu99 -In64/ip64 -I$(OUT) n64/tests/usb.c -o $(OUT)/test-usb
+	$(OUT)/test-usb
+
+ido-audit native-audit:
+	$(PREFIX)nm -a $(KERNEL_DIR)/unix.n64 > $(KERNEL_DIR)/symbols
+	$(PREFIX)objdump -dz --disassemble=resume $(KERNEL_DIR)/unix.n64 | awk -f n64/tests/resume.awk
+	@set -e; for sym in n64_start initmasterpda meminit sthread0_init main VEC_int intr ip64_checkpoint kvpalloc clock timein fastick_maint p0init p0 sd_init newproc proc1 systrap exece elfexec getpid ipcuopen ipcu_rsrv ipcu_wsrv ipcuinfo stty_ldinfo sched hwgraph_init vfs_mountroot vfs_mounthwgfs iprdstrategy ip64_root_probe usbn_hw_init usbnattach ether_attach ether_input n64_cart_irq n64_uart_control startrtclock_r4000 efs_bmap; do \
+	    grep -q " $$sym\$$" $(KERNEL_DIR)/symbols || { echo "Missing $$sym"; exit 1; }; done
+	@! grep -E ' (wd93_init|wd93intr|scsi_init|dksc(open|strategy)|arcs_load|arcs_setuproot|startrtclock_8254|ecc_exception|VdmaInit|vme_init|handle_vce|_r4600sc_enable_scache|duopen|zduart|lance_init|mcparity)$$' $(KERNEL_DIR)/symbols
+	@! grep -E ' (n64_p0_entry|n64_first_panic|ip64_(p0_enabled|bad_vfn|stack_rotor|init_trace|vm_step|hw_step|rx_stage))$$' $(KERNEL_DIR)/symbols
+
+# Only format a newly created regular file in a private directory on the Indy.
+$(OUT)/probe.efs: n64/tests/efs.proto | $(OUT)
+	@$(MAKE) native-check-indy
+	$(SSH) "$(INDY)" 'set -e; umask 077; cd $(TREE)/ip64; mkdir efs-test-$$$$; cd efs-test-$$$$; \
+	    cat > proto; echo IP64 > stamp; dd if=/dev/zero of=probe.efs bs=65536 count=16; \
+	    /sbin/mkfs_efs -q probe.efs 2048 128 1 32 512 1 1 proto >&2; gzip -c probe.efs' < $< > $@.gz
+	gzip -dc $@.gz > $@.tmp
+	test "$$(wc -c < $@.tmp)" -eq 1048576
+	mv $@.tmp $@
+
+# Keep the installed SGI executables in the private build areas only.
+.PHONY: native-rootfs native-net-rootfs
+native-rootfs: $(OUT)/irix.efs $(OUT)/init
+native-net-rootfs: $(OUT)/net.efs
+
+# Keep the hardware baseline and the network test in separate EFS files.
+$(OUT)/net-root/root.proto: n64/ip64/root.proto n64/tests/net-root.patch | $(OUT)
+	mkdir -p $(@D)
+	cp $< $@
+	git apply --directory=$(@D) --whitespace=error n64/tests/net-root.patch
+
+# Switching DHCP must invalidate a cached native image even when both
+# source inittabs predate the archive.
+$(OUT)/net-root/inittab: $(NET_INIT) efs-force
+	mkdir -p $(@D)
+	cmp -s $< $@ || cp $< $@
+
+$(OUT)/rootfs.tgz: n64/ip64/root.proto
+$(OUT)/net-rootfs.tgz: $(OUT)/net-root/root.proto $(NET_CONFIG) $(OUT)/net-root/inittab $(PROCLAIM_SRC)/.stage
+$(OUT)/rootfs.tgz $(OUT)/net-rootfs.tgz: | $(OUT)
+	@$(MAKE) native-check-indy
+	umask 077; $(TAR) -cf - $(if $(filter %.stage,$^),$(NET_CONFIG) $(PROCLAIM_INPUTS)) -C $(dir $<) root.proto $(if $(filter %.stage,$^),inittab) | \
+	    $(SSH) "$(INDY)" 'set -e; umask 077; cd $(TREE)/ip64; mkdir root-$$$$; cd root-$$$$; \
+	    $(if $(filter %.stage,$^),mkdir -p n64/efs $(PROCLAIM_SRC);) \
+	    tar xmf -; mv root.proto proto; if test -f n64/efs/netstart; then \
+	        cp $(NET_CONFIG) .; cp /usr/etc/route route; \
+	        cd $(PROCLAIM_SRC); cc -32 -mips2 -O2 -o ../../proclaim $(filter %.c,$(PROCLAIM_FILES)) >&2; cd ../..; \
+	    else echo "is:s:initdefault:" > inittab; fi; \
+	    cp /sbin/init init; echo "TZ=UTC0" > TIMEZONE; \
+	    cksum init /sbin/sh /sbin/sulogin >&2; dd if=/dev/zero of=irix.efs bs=65536 count=64; \
+	    /sbin/mkfs_efs irix.efs $(if $(filter %.stage,$^),$(NET_GEOMETRY),$(EFS_GEOMETRY)) proto >&2; \
+	    tar cf root.tar irix.efs init; gzip -c root.tar' > $@.tmp
+	mv $@.tmp $@
+
+$(OUT)/net.efs: $(OUT)/net-rootfs.tgz
+$(OUT)/irix.efs: $(OUT)/rootfs.tgz
+$(OUT)/irix.efs $(OUT)/net.efs:
+	umask 077; tar -xzOf $< irix.efs > $@.tmp
+	test "$$(wc -c < $@.tmp)" -eq 4194304
+	mv $@.tmp $@
+
+$(OUT)/init: $(OUT)/rootfs.tgz
+	umask 077; tar -xzOf $< init > $@.tmp
+	test -s $@.tmp
+	mv $@.tmp $@
+
+# Headless VR4300 integration tests. ARES_IMAGE is a basename in out/.
+.PHONY: ido-ares-test ido-ares-io ido-ares-net
+.PHONY: ares ares-tools ares-fetch native-ares-test native-ares-net native-ares-io
+ares:
+	$(MAKE) -f n64/ares/Makefile all
+
+# Build shared tools once before parallel suites start their own submakes.
+ares-tools: ares
+	$(MAKE) -f n64/ares/Makefile out/ip64-ares/pack
+
+# Explicit inputs select an existing ROM/ELF pair or EFS image. Repack a
+# custom EFS even if its timestamp predates the previous custom image.
+local_ares_args = ARES_IMAGE=$(or $(ARES_IMAGE),$(IDO_IMAGE)) \
+    $(if $(EFS),-W "$(EFS)",EFS=$(EFS_DIR)/$(1).efs) \
+    FLASH=$(or $(FLASH),$(if $(EFS),out/ip64-ares/cart-custom$(2).bin,$(EFS_DIR)/cart$(2).bin))
+ido-ares-test ido-ares-io: ARES_ARGS = $(call local_ares_args,irix)
+ido-ares-net: ARES_ARGS = $(call local_ares_args,net,-net)
+local_ares_inputs = $(if $(ARES_IMAGE),,ido) $(if $(EFS),,ido-$(1)) ares-tools
+ido-ares-test: $(call local_ares_inputs,rootfs)
+native-ares-test ido-ares-test:
+	$(MAKE) -f n64/ares/Makefile test $(ARES_ARGS)
+ifeq ($(CART_USB),1)
+native-ares-net: ARES_ARGS = EFS=$(OUT)/net.efs
+native-ares-net: native-net-rootfs
+ido-ares-net: $(call local_ares_inputs,net-rootfs)
+native-ares-net ido-ares-net:
+	$(MAKE) -f n64/ares/Makefile test ARES_MODES=U ARES_NET=1 ARES_ROUTE=$(or $(ARES_ROUTE),$(if $(EFS),0,1)) $(ARES_ARGS)
+ido-ares-io: $(call local_ares_inputs,rootfs)
+native-ares-io ido-ares-io:
+	@set -e; for io in replay ctrl stuck overlap once persistent; do \
+	    $(MAKE) -f n64/ares/Makefile test ARES_MODES=U BOOT_IO=$$io $(ARES_ARGS); \
+	done
+else
+native-ares-net native-ares-io ido-ares-net ido-ares-io:
+	@echo "$@ requires a USB-enabled kernel (CART_POLL=0 CART_USB=1)" >&2; exit 1
+endif
+ares-fetch: | $(OUT)
+	$(MAKE) -f n64/ares/Makefile fetch

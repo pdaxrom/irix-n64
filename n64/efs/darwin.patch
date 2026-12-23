@@ -1,0 +1,713 @@
+--- a/mkfs.c
++++ b/mkfs.c
+@@ -5,11 +5,13 @@
+  */
+ 
+ #include "efs.h"
++#ifndef EFS_IMAGE
+ #include <sys/dkio.h>
+ #include <sys/stat.h>
+ #include <diskinfo.h>
+ #include <mountinfo.h>
+ #include <ustat.h>
++#endif
+ 
+ #define GOOD_INODE_TOTAL(b) (b / 10 + (b > 20000 ? 1000 : b / 20))
+ 
+@@ -64,9 +66,7 @@
+ int short_form = 0;
+ int recover_option = 0;
+ 
+-static void ask_confirm(void);
+ static void be_verbose(void);
+-static void blather(void);
+ static void buildfs(void);
+ static void busyout(efs_daddr_t bn, int len);
+ static int c_writeb(int fd, char *buf, int block, int nblocks);
+@@ -74,22 +74,19 @@
+ 	long *addr_cg_fsize, long *addr_cg_isize);
+ static void clear_bootblock(void);
+ static void clear_inodes(void);
+-static void clear_other_sb(void);
+ static void efs_newregfile(efs_ino_t ino, char *name);
+ static void efs_putdev(dev_t dev, union di_addr *di);
+        void error(void);
+ static struct extent *findex(efs_daddr_t block, int nblocks);
+ static int getch(void);
+-static void getdevinfo(void);
+ static long getnum(void);
+ static void getstr(void);
+ static int good_cg_size(int blocks, int iblocks, int align);
+ static void init_bitmap(void);
+ static void init_sb(void);
+-static int ismounted(char *name);
+-static void parseproto(efs_ino_t parent, efs_ino_t child);
+-static void userr(void);
+-static void zap_sb(char *name);
++/* Keep the recursive call ABI. Apple clang 21 otherwise specializes
++ * parent to EFS_ROOTINO even for nested directories at -O2. */
++void parseproto(efs_ino_t parent, efs_ino_t child);
+ 
+ static int
+ good_cg_size(int blocks, int iblocks, int align)
+@@ -133,7 +130,12 @@
+ {
+ 	int cgblocks;
+ 	int iblocks;
+-	int i, nargs;
++	int i;
++#ifdef EFS_IMAGE
++	progname = argv[0];
++	image_args(argc, argv);
++#else
++	int nargs;
+ 	char **ap;
+ 	long long ldevsize;
+ 
+@@ -262,6 +264,7 @@
+ 	}
+ 
+ 
++#endif
+ 	/*
+ 	 * Setup filesystem construction stuff.  If a proto file is being
+ 	 * used, and the filesystem has no label, then use info from proto
+@@ -303,6 +306,9 @@
+ 		exit(1);
+ 	}
+ 
++#ifdef EFS_IMAGE
++	image_create();
++#else
+ 	if (fs_blocks > (0x7fffffff / BBSIZE))
+ 	{
+ 		if ((rawpath = findrawpath(special)) == NULL)
+@@ -332,6 +338,7 @@
+ 		}
+ 	}
+ 
++#endif
+ 	/*
+ 	 * Compute the number of blocks used by the bootblock, superblock
+ 	 * & bitmap, rounded up to a cg_align boundary. The first cylinder
+@@ -437,7 +444,7 @@
+ 		}
+ 	}
+ 
+-	if (cg_isize >= cg_fsize)
++	if (ncg > INT16_MAX || cg_isize > INT16_MAX / EFS_INOPBB || cg_isize >= cg_fsize)
+ 	{
+ 		fprintf(stderr,
+ 	"%s: Ridiculous number of inodes; no space for data.\n",
+@@ -446,6 +453,7 @@
+ 	}
+ 	fs_isize = cg_isize * ncg * EFS_INOPBB;
+ 	buildfs();
++	image_finish();
+ 	exit(0);
+ 	/* NOTREACHED */
+ }
+@@ -454,6 +462,7 @@
+ /*
+  * Get info about device size & geometry.
+  */
++#ifndef EFS_IMAGE
+ static void
+ getdevinfo(void)
+ {
+@@ -529,6 +538,8 @@
+ 	fprintf(stderr,"to it).\n");
+ }
+ 
++#endif
++
+ /*
+  * cgsizepick() chooses cylinder group size, inodes per cylinder group,
+  * and number of cylinder groups for a filesystem.  It holds inodes per
+@@ -593,7 +604,7 @@
+ 	fs->fs_cgisize = (short)cg_isize;
+ 	fs->fs_sectors = fs_sectors;
+ 	fs->fs_ncg = (short)ncg;
+-	time((time_t *)&fs->fs_time);
++	fs->fs_time = image_time(time(NULL));
+ 	fs->fs_magic = EFS_MAGIC;
+ 	fs->fs_bmblock = 0;	/* to force 3.2 defaults... */
+ 	fs->fs_heads = 10;   /* BOGUS: but 3.2 mount expects nonzero... */
+@@ -651,10 +662,10 @@
+ 	 * generation number collisions when a server recreates an
+ 	 * exported file system.
+ 	 */
+-	time(&igen);
++	igen = fs->fs_time;
+ 	di = (struct efs_dinode *)cp;
+ 	for (i = EFS_INOPBB * cg_isize; i > 0; i-- ) {
+-		di->di_gen = igen;
++		di->di_gen = htonl(igen);
+ 		di++;
+ 	}
+ 	for (i = 0; i < ncg; i++) {
+@@ -666,7 +677,7 @@
+ 			exit(1);
+ 		}
+ 		if(result != cg_isize) {
+-			fprintf(stderr, "%s: inode write short; asked for %d, wrote %d at block %d\n",
++			fprintf(stderr, "%s: inode write short; asked for %ld, wrote %d at block %d\n",
+ 				progname, cg_isize, result, EFS_CGIMIN(fs, i));
+ 			exit(1);
+ 		}
+@@ -762,21 +773,23 @@
+ 	  case '\t':
+ 	  case '\n':
+ 		goto loop;
++	  case EOF:
+ 	  case '\0':
+ 		fprintf(stderr, "%s: premature EOF on %s\n", progname, proto);
+ 		exit(1);
+ 	  case ':':
+-		while (getch() != '\n')
++		while ((c = getch()) != EOF && c != '\n')
+ 			;
+ 		goto loop;
+ 	}
+ 
+ 	i = 0;
+ 	do {
++		if ((size_t)i >= sizeof string - 1) errx(1, "prototype token too long");
+ 		string[i++] = c;
+ 		c = getch();
+ 	} 
+-	while((c != ' ') && (c != '\t') && (c != '\n') && (c != '\0'))
++	while(c != EOF && (c != ' ') && (c != '\t') && (c != '\n') && (c != '\0'))
+ 		;
+ 	string[i] = '\0';
+ }
+@@ -798,6 +811,7 @@
+ 					progname, string);
+ 			exit(1);
+ 		}
++		if (n > (INT32_MAX - (c - '0')) / 10) errx(1, "prototype number too large");
+ 		n = n * 10 + (c - '0');
+ 	}
+ 	return n;
+@@ -806,7 +820,7 @@
+ /*
+  * Parse the proto file
+  */
+-static void
++void
+ parseproto(efs_ino_t parent, efs_ino_t child)
+ {
+ 	struct efs_dinode *di;
+@@ -816,10 +830,15 @@
+ 	int fmt, mode, uid, gid;
+ 	efs_ino_t newino;
+ 	int islostfound;
++	static unsigned depth;
++
++	if (++depth > 256) errx(1, "prototype nesting too deep");
+ 
+ 	/* get first word */
+ 	getstr();
+ 
++	if (strlen(string) != 6 || !strchr("-u", string[1]) || !strchr("-g", string[2]))
++		errx(1, "bad prototype mode %s", string);
+ 	/* decode mode spec */
+ 	switch (string[0]) {
+ 	  case '-': fmt = IFREG; break;
+@@ -828,7 +847,9 @@
+ 	  case 'd': fmt = IFDIR; break;
+ 	  case 'p': fmt = IFIFO; break;
+ 	  case 'l': fmt = IFLNK; break;
++	  default: errx(1, "bad prototype type %s", string);
+ 	}
++	if (child == EFS_ROOTINO && fmt != IFDIR) errx(1, "root must be a directory");
+ 	mode = 0;
+ 	if (string[1] == 'u')
+ 		mode |= ISUID;
+@@ -849,6 +870,7 @@
+ 	/* decode uid & gid */
+ 	uid = getnum();
+ 	gid = getnum();
++	if (uid > UINT16_MAX || gid > UINT16_MAX) errx(1, "invalid EFS owner");
+ 
+ 	/* initialize an inode */
+ 	efs_mknod(child, mode | fmt, uid, gid);
+@@ -917,6 +939,8 @@
+ 			 * Allocate a new inode for the file in the current
+ 			 * directory.  Then parse its attributes by recursing.
+ 			 */
++			if (!strcmp(string, ".") || !strcmp(string, ".."))
++				errx(1, "reserved directory name %s", string);
+ 			newino = efs_allocino();
+ 			efs_enter(child, newino, string);
+ 			islostfound = strcmp(string, "lost+found") == 0;
+@@ -927,12 +951,13 @@
+ 			 * after recursing to allow for the lost+found "."
+ 			 * and ".." directories to be entered first.
+ 			 */
+-			if (islostfound) {
++			if (islostfound && (efs_iget(newino)->di_mode & IFMT) == IFDIR) {
+ 				efs_mklostandfound(newino);
+ 			}
+ 		}
+ 		break;
+ 	}
++	--depth;
+ }
+ 
+ static void
+@@ -940,15 +965,15 @@
+ {
+ 	printf( "Warning: read/write support for EFS filesystems will be\n"
+ 		"removed from the next all-platform IRIX release.\n");
+-	printf("%s: %s: blocks=%d inodes=%d\n",
++	printf("%s: %s: blocks=%ld inodes=%ld\n",
+ 		    progname, special, fs_blocks, ncg * cg_isize * EFS_INOPBB);
+-	printf("%s: %s: sectors=%d cgfsize=%d\n",
++	printf("%s: %s: sectors=%d cgfsize=%ld\n",
+ 		    progname, special, fs_sectors, cg_fsize);
+-	printf("%s: %s: cgalign=%d ialign=%d ncg=%d\n",
++	printf("%s: %s: cgalign=%ld ialign=%ld ncg=%ld\n",
+ 		    progname, special, cg_align, i_align, ncg);
+-	printf("%s: %s: firstcg=%d cgisize=%d\n",
++	printf("%s: %s: firstcg=%ld cgisize=%ld\n",
+ 		    progname, special, firstcg, cg_isize);
+-	printf("%s: %s: bitmap blocks=%d\n",
++	printf("%s: %s: bitmap blocks=%ld\n",
+ 		    progname, special, bitmap_blocks);
+ }
+ 
+@@ -966,6 +991,7 @@
+ 	if(interact || !quiet)
+ 		be_verbose();
+ 
++#ifndef EFS_IMAGE
+ 	if (interact) ask_confirm();
+ 
+ 	/* Added 2/14/90: the "recover" option just puts the superblock
+@@ -976,6 +1002,7 @@
+ 	if (!recover_option)
+ 		clear_other_sb();
+ 
++#endif
+ 	init_sb();
+ 	/* allocate root inode */
+ 	fs->fs_tinode--;
+@@ -1002,6 +1029,13 @@
+ 
+ 	/* keep track of the last inode in the fs */
+ 	fs->fs_lastialloc = efs_lastallocino();
++	/* IRIX o32 also writes the computed inode count in the otherwise
++	 * unused in-core tail. Keep its original offset, independent of LP64. */
++	uint32_t ipcg = htonl(fs->fs_ipcg);
++	size_t end = offsetof(struct efs, fs_checksum) + sizeof fs->fs_checksum;
++	memset(sblock.block + end, 0, sizeof sblock.block - end);
++	memcpy(sblock.block + 124, &ipcg, sizeof ipcg);
++	disk_super(fs);
+ 	efs_checksum();		/* libefs relies on global fs, yucko!! */
+ 
+ 	if((result=c_writeb(fs_fd, sblock.block, EFS_SUPERBB , 1)) != 1)
+@@ -1025,6 +1059,7 @@
+ 	}
+ }
+ 
++#ifndef EFS_IMAGE
+ static void
+ ask_confirm(void)
+ {
+@@ -1175,6 +1210,8 @@
+ 	close(fd);
+ }
+ 
++#endif
++
+ /* kept as a seperate function, because of things like mkfs proto to
+  * a file, where we can't use the writeb call, since that only works
+  * with devices.
+@@ -1182,6 +1219,12 @@
+ static int
+ c_writeb(int fd, char *buf, int block, int nblocks)
+ {
++#ifdef EFS_IMAGE
++	size_t size = (size_t)nblocks * BBSIZE;
++	ssize_t n = pwrite(fd, buf, size, BBTOB(block));
++	if (n >= 0 && n != (ssize_t)size) errno = EIO;
++	return n == (ssize_t)size ? nblocks : -1;
++#else
+ 	int bytes, cnt;
+ 
+ 	if (use_writeb)
+@@ -1198,6 +1241,7 @@
+ 		/* this is somewhat questionable, but closest, if not exact */
+ 		return bytes/BBSIZE;
+ 	}
++#endif
+ }
+ 
+ /* Now a new function efs_newregfile(). This creates a new regular file
+@@ -1227,7 +1271,8 @@
+ 	struct extent *exbase = NULL;
+ 	struct extent *ex, *foundex;
+ 	int extents, exbufsize;
+-	int copysize, copyoffset, copied;
++	int copysize;
++	off_t copyoffset, copied;
+ 	char *copybuf = NULL;
+ 	static efs_daddr_t curblock = 2;   /* starting place to search for 
+ 					* free blocks */
+@@ -1236,7 +1281,7 @@
+ 	int numindirs = 0;
+ 	int indirblocks;
+ 
+-	if ((fd = open(name, O_RDONLY)) < 0)
++	if ((fd = image_input(name)) < 0)
+ 	{
+ 		fprintf(stderr,"%s: can't open %s: %s\n", progname, name,
+ 			strerror(errno));
+@@ -1253,8 +1298,9 @@
+ 		fprintf(stderr,"%s: %s is not a regular file\n",progname, name);
+ 		exit(1);
+ 	}
+-	len = sb.st_size; 
+-	blocks = (len + (BBSIZE - 1)) / BBSIZE;
++	if (sb.st_size > INT32_MAX) errx(1, "file too large for EFS: %s", name);
++	len = sb.st_size;
++	blocks = BTOBB(len);
+ 	di = efs_iget(ino);
+ 
+ 	/* Guess at number of extents & allocate space for them. We will
+@@ -1262,9 +1308,10 @@
+ 	 * assumed we're creating in a virgin fs that is unlikely.
+ 	 */
+ 
+-	exbufsize = blocks / 64; 
++	exbufsize = 1 + blocks / 64;
+ 	exbase = (struct extent *)malloc(BBSIZE + exbufsize * sizeof (struct extent));
+ 
++	if (!exbase) err(1, "extent allocation");
+ 	/* now allocate extent space from the bitmap until we've got enough
+ 	 * extents to hold the file.
+ 	 */
+@@ -1283,6 +1330,7 @@
+ 		if (foundex->ex_length > largestextent)
+ 			largestextent = foundex->ex_length; 
+ 		curblock = foundex->ex_bn + foundex->ex_length;
++		if (extents == EFS_MAXEXTENTS) errx(1, "too many extents: %s", name);
+ 		ex = (exbase + extents);
+ 		ex->ex_magic = 0;
+ 		ex->ex_bn = foundex->ex_bn;
+@@ -1306,7 +1354,9 @@
+ 		allocblocks = 0;
+ 		while (allocblocks < indirblocks)
+ 		{
+-			if ((foundex = findex(curblock, (indirblocks - allocblocks))) == NULL)
++			int remaining = indirblocks - allocblocks;
++			if (remaining > EFS_MAXINDIRBBS) remaining = EFS_MAXINDIRBBS;
++			if ((foundex = findex(curblock, remaining)) == NULL)
+ 			{
+ 				fprintf(stderr,"%s: cannot allocate space for file: %s\n", progname, name);
+ 				exit(1);
+@@ -1317,7 +1367,7 @@
+ 			ex->ex_bn = foundex->ex_bn;
+ 			ex->ex_length = foundex->ex_length;
+ 			allocblocks += foundex->ex_length;
+-			if (++numindirs == EFS_DIRECTEXTENTS)
++			if (++numindirs == EFS_DIRECTEXTENTS && allocblocks < indirblocks)
+ 			{
+ 				fprintf(stderr,"%s: cannot allocate space for file: %s\n", progname, name);
+ 				exit(1);
+@@ -1331,7 +1381,7 @@
+ 	 * appropriate places.
+ 	 */
+ 
+-	if ((copybuf = malloc(largestextent * BBSIZE)) == NULL)
++	if (largestextent && (copybuf = malloc(largestextent * BBSIZE)) == NULL)
+ 	{
+ 		fprintf(stderr,"%s: can't get buffer memory for file copy\n",
+ 			progname);
+@@ -1341,7 +1391,7 @@
+ 	for (i = 0, ex = exbase, copied = 0; i < extents; i++)
+ 	{
+ 		copysize = ex->ex_length * BBSIZE;
+-		copyoffset = ex->ex_bn * BBSIZE;
++		copyoffset = BBTOB(ex->ex_bn);
+ 		bzero(copybuf, copysize);
+ 		if ((len - copied) < copysize) /* partial last block */
+ 			copysize = len - copied;
+@@ -1355,7 +1405,7 @@
+ 		 * on a raw device!
+ 		 */
+ 		copysize = ex->ex_length * BBSIZE;
+-		lseek(fs_fd, copyoffset, 0);
++		if (lseek(fs_fd, copyoffset, SEEK_SET) < 0) error();
+ 		if (write(fs_fd, copybuf, copysize) != copysize)
+ 		{
+ 			fprintf(stderr, "%s: error writing %s: %s\n", 
+@@ -1386,20 +1436,28 @@
+ 	}
+ 	else
+ 	{
+-		copybuf = (char *)exbase;
++		/* Keep the host extents for bitmap accounting below. */
++		extent *table = calloc(indirblocks, BBSIZE);
++		if (!table) err(1, "indirect extent allocation");
++		for (i = 0; i < extents; i++) {
++			table[i] = exbase[i];
++			disk_extent(&table[i], 1);
++		}
++		copybuf = (char *)table;
+ 		for (i = 0, ex = di->di_u.di_extents; i < numindirs; i++, ex++)
+ 		{
+ 			copysize = ex->ex_length * BBSIZE;
+-			copyoffset = ex->ex_bn * BBSIZE;
+-			lseek(fs_fd, copyoffset, 0);
++			copyoffset = BBTOB(ex->ex_bn);
++			if (lseek(fs_fd, copyoffset, SEEK_SET) < 0) error();
+ 			if (write(fs_fd, copybuf, copysize) != copysize)
+ 			{
+ 				fprintf(stderr, "%s: error writing %s: %s\n", 
+ 					progname, name, strerror(errno));
+ 				exit(1);
+ 			}
+-			copybuf += copysize;		
++			copybuf += copysize;
+ 		}
++		free(table);
+ 		copybuf = NULL;
+ 	}
+ 
+@@ -1415,9 +1473,9 @@
+ 
+ 	di->di_size = len;
+ 
+-	di->di_mtime = sb.st_mtime;
+-	di->di_atime = sb.st_atime;
+-	di->di_ctime = sb.st_ctime;
++	di->di_mtime = image_time(sb.st_mtime);
++	di->di_atime = image_time(sb.st_atime);
++	di->di_ctime = image_time(sb.st_ctime);
+ 
+ 	di->di_numextents = extents;
+ 	efs_iput(di, ino);
+@@ -1440,16 +1498,16 @@
+ 
+ 	/* first skip any nonfree blocks */
+ 
+-	while (!btst(bitmap, nextblock))
++	while (nextblock < fs->fs_size && !btst(bitmap, nextblock))
+ 	{
+ 		nextblock++;	/* side effect warning: btst is a macro! */
+-		if (nextblock == (fs_blocks - 1))
++		if (nextblock >= fs->fs_size)
+ 			return (NULL);
+ 	}
+ 	block = nextblock;
+ 		
+ 	while ((foundblocks < nblocks)  && 
+-		(nextblock < fs_blocks) &&
++		(nextblock < fs->fs_size) &&
+ 		btst(bitmap, nextblock))
+ 	{
+ 		foundblocks++;
+--- a/efs.h
++++ b/efs.h
+@@ -5,7 +5,6 @@
+  */
+ 
+ #include <sys/param.h>
+-#include <sys/sysmacros.h>
+ #include <assert.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -14,8 +13,7 @@
+ #include <strings.h>
+ #include <time.h>
+ #include <unistd.h>
+-#include <values.h>
+-#include <sys/fs/efs.h>
++#include "darwin.h"
+ 
+ /*
+  * Operators for manipulating the bitmap
+--- a/efs_aino.c
++++ b/efs_aino.c
+@@ -16,7 +16,11 @@
+ 	struct efs_dinode inos[EFS_INOPBB];
+ 
+ 	inum = lastino;
++	if (fs->fs_tinode <= 0)
++		errx(1, "no free EFS inodes");
+ 	for (;;) {
++		if (inum >= (efs_ino_t)fs->fs_ncg * fs->fs_ipcg)
++			errx(1, "inode allocation outside filesystem");
+ 		lseek(fs_fd, BBTOB(EFS_ITOBB(fs, inum)), SEEK_SET);
+ 		if (read(fs_fd, (char *) &inos[0], sizeof(inos)) !=
+ 			sizeof(inos))
+--- a/efs_cksum.c
++++ b/efs_cksum.c
+@@ -6,17 +6,21 @@
+  */
+ #include "efs.h"
+ 
+-void
+-efs_checksum(void)
++uint32_t
++disk_checksum(const void *block)
+ {
+-	ushort *sp;
+-	long checksum;
++	const unsigned char *bytes = block;
++	uint32_t checksum = 0;
+ 
+-	checksum = 0;
+-	sp = (ushort *)fs;
+-	while (sp < (ushort *)&fs->fs_checksum) {
+-		checksum ^= *sp++;
+-		checksum = (checksum << 1) | (checksum < 0);
++	for (size_t i = 0; i < offsetof(struct efs, fs_checksum); i += 2) {
++		checksum ^= (bytes[i] << 8) | bytes[i+1];
++		checksum = (checksum << 1) | (checksum >> 31);
+ 	}
+-	fs->fs_checksum = checksum;
++	return checksum;
++}
++
++void
++efs_checksum(void)
++{
++	fs->fs_checksum = htonl(disk_checksum(fs));
+ }
+--- a/efs_enter.c
++++ b/efs_enter.c
+@@ -35,6 +35,8 @@
+ 	 * contain enough free space.
+ 	 */
+ 	namelen = strlen(name);
++	if (namelen < 1 || namelen > EFS_MAXNAMELEN || strchr(name, '/'))
++		errx(1, "invalid EFS directory entry '%s'", name);
+ 	wantsize = efs_dentsizebynamelen(namelen);
+ 	di = efs_iget(dirinum);
+ 	for (offset = 0; ; offset += EFS_DIRBSIZE) {
+@@ -42,19 +44,19 @@
+ 		lseek(fs_fd, BBTOB(bn), SEEK_SET);
+ 		if (read(fs_fd, &db, sizeof(db)) != sizeof(db))
+ 			error();
+-		if (db.magic != EFS_DIRBLK_MAGIC) {
++		if (db.magic != htons(EFS_DIRBLK_MAGIC)) {
+ 			/* must be a new block */
+-			db.magic = EFS_DIRBLK_MAGIC;
++			db.magic = htons(EFS_DIRBLK_MAGIC);
+ 			db.slots = 0;
+ 			db.firstused = 0;
+ 		}
+-		if (EFS_DIR_FREESPACE(&db) > wantsize) {
++		if (EFS_DIR_FREESPACE(&db) > (unsigned)wantsize) {
+ 			/* put name in free space */
+ 			firstused = EFS_DIR_FREEOFF(db.firstused) - wantsize;
+ 			dep = EFS_SLOTOFF_TO_DEP(&db, firstused);
+ 			EFS_SET_INUM(dep, inum);
+ 			dep->d_namelen = namelen;
+-			bcopy(name, dep->d_name, namelen);
++			memcpy((char *)dep + offsetof(struct efs_dent, d_name), name, namelen);
+ 			db.firstused = EFS_COMPACT(firstused);
+ 			EFS_SET_SLOT(&db, db.slots, db.firstused);
+ 			db.slots++;
+--- a/efs_extend.c
++++ b/efs_extend.c
+@@ -46,11 +46,8 @@
+ blockclr(efs_daddr_t bn)
+ {
+ 	char buf[BBSIZE];
+-	long *lp;
+ 
+-	/* zero out buffer */
+-	for (lp = (long *) buf; lp < (long *) &buf[BBSIZE]; )
+-		*lp++ = 0;
++	memset(buf, 0, sizeof buf);
+ 	lseek(fs_fd, BBTOB(bn), SEEK_SET);
+ 	if (write(fs_fd, buf, BBSIZE) != BBSIZE)
+ 		error();
+--- a/efs_iget.c
++++ b/efs_iget.c
+@@ -13,5 +13,6 @@
+ 	lseek(fs_fd, BBTOB(EFS_ITOBB(fs, ino)), SEEK_SET);
+ 	if (read(fs_fd, (char *) &inos[0], sizeof(inos)) != sizeof(inos))
+ 		error();
++	disk_inode(&inos[ino % EFS_INOPBB], 0);
+ 	return &inos[ino % EFS_INOPBB];
+ }
+--- a/efs_iput.c
++++ b/efs_iput.c
+@@ -14,6 +14,7 @@
+ 	if (read(fs_fd, (char *) &inos[0], sizeof(inos)) != sizeof(inos))
+ 		error();
+ 	inos[ino % EFS_INOPBB] = *di;
++	disk_inode(&inos[ino % EFS_INOPBB], 1);
+ 	lseek(fs_fd, BBTOB(EFS_ITOBB(fs, ino)), SEEK_SET);
+ 	if (write(fs_fd, (char *) &inos[0], sizeof(inos)) != sizeof(inos))
+ 		error();
+--- a/efs_mklost.c
++++ b/efs_mklost.c
+@@ -15,7 +15,7 @@
+ 	/* just append some empty blocks */
+ 	bzero(blkbuf, sizeof(blkbuf));
+ #ifdef	EFS
+-	((struct efs_dirblk *)blkbuf)->magic = EFS_DIRBLK_MAGIC;
++	((struct efs_dirblk *)blkbuf)->magic = htons(EFS_DIRBLK_MAGIC);
+ #endif
+ 	for (i = 0; i < 1024*10; i += sizeof(blkbuf)) {
+ 		efs_write(ino, blkbuf, sizeof(blkbuf));
+--- a/efs_mknod.c
++++ b/efs_mknod.c
+@@ -11,12 +11,12 @@
+ 	struct efs_dinode *di;
+ 
+ 	di = efs_iget(ino);
+-	memset((char *) di, sizeof(struct efs_dinode), 0);
++	/* Keep the generation supplied by clear_inodes(). */
+ 	di->di_mode = mode;
+ 	di->di_nlink = 1;
+ 	di->di_uid = uid;
+ 	di->di_gid = gid;
+-	time((time_t *)&di->di_atime);
++	di->di_atime = image_time(time(NULL));
+ 	di->di_mtime = di->di_atime;
+ 	di->di_ctime = di->di_atime;
+ 	efs_iput(di, ino);
+--- a/efs_write.c
++++ b/efs_write.c
+@@ -21,7 +21,9 @@
+ 			amount = BBSIZE - byteoffset;
+ 		bn = efs_bmap(di, di->di_size, amount);
+ 		lseek(fs_fd, BBTOB(bn), SEEK_SET);
+-		if (byteoffset) {
++		if (!byteoffset)
++			memset(buf, 0, sizeof buf);
++		else {
+ 			if (read(fs_fd, buf, BBSIZE) != BBSIZE)
+ 				error();
+ 		}
+--- a/sys/fs/efs.h
++++ b/sys/fs/efs.h
+@@ -23,7 +23,10 @@
+ #include "efs_ino.h"
+ #include "efs_fs.h"
+ #include "efs_sb.h"
++/* EFS entries start at even byte offsets. */
++#pragma pack(push, 2)
+ #include "efs_dir.h"
++#pragma pack(pop)
+ #ifdef _KERNEL
+ #include "efs_inode.h"
+ #include "efs_bitmap.h"
+--- a/sys/fs/efs_sb.h
++++ b/sys/fs/efs_sb.h
+@@ -19,7 +19,7 @@
+  * Structure of the extent filesystem superblock
+  */
+ 
+-#include <sys/sema.h>
++/* Only the in-core superblock uses a mutex pointer. */
+ 
+ /*
+  * Software summary structure per cylinder group.  When a filesystem is

@@ -1,0 +1,13 @@
+--- a/master.c
++++ b/master.c
+@@ -802,8 +802,7 @@
+ };
+ 
+-struct edt edt[] = {
+-};
++struct edt edt[1];
+ 
+-int nedt = sizeof (edt)/ sizeof (struct edt);
++int nedt = 0;
+ 
+ /* stubs */

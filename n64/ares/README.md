@@ -1,0 +1,139 @@
+# Booting IRIX IP64 in ares
+
+This headless test runs the N64 reset vector, PIF boot ROM, libdragon IPL3 and the supplied Z64 with an 8 MiB Expansion Pak configuration. The [Makefile](Makefile) pins [ares](https://github.com/ares-emulator/ares/tree/99a40a48677075c4b6b120ef69c656fe48fbed98) and selects the reference CPU and RSP interpreters. The VR4300 core executes normal TLB translations, I-cache and D-cache accesses, CP0 exceptions and PI transactions. The frontend supplies the extra RDRAM bits that the Vulkan backend normally allocates. There is no display.
+
+## Running the test
+
+Run from the repository root with a C++20 compiler, Git, the libdragon toolchain and the N64cart sources. Prepare the [local build prerequisites](../ido/README.md#inputs) and [EFS inputs](../efs/README.md). `make ares-test` builds the IDO kernel, ROM, matching ELF and minimal root on macOS. It uses `out/macos-efs/cart.bin` for simulated flash. No cartridge or SSH connection is needed.
+
+Use `make native-ares-test` to boot the existing native `out/irix.z64`, `out/irix.elf` and `out/irix.efs`. The network and I/O tests require the default `CART_POLL=0` and `CART_USB=1` settings.
+
+```sh
+make ares-fetch
+make -j5 ares
+make ares-test
+make ares-test PI_CYCLES=188
+```
+
+Skip the fetch with an existing checkout at the pinned revision. Set `ARES` to its directory if different from `out/ares`. The build applies [headless.patch](headless.patch) to private copies and leaves the checkout unchanged. Tested on Apple silicon with Apple Clang 21.
+
+* `ARES_IMAGE=irix-p16` selects an existing Z64 and ELF pair in `out/` and skips kernel compilation. [trace.awk](trace.awk) extracts instruction addresses from that ELF. `EFS=/path/to/image.efs` supplies an existing minimal image. The root listing and loader checks depend on the tested IRIX userspace.
+* `ARES_MODES="P I U"` boots three times. P advertises a polling UART, I adds RX interrupts and U adds the N64cart USB controller on the shared CART line. The normal kernel receives no input before the first shell prompt. Archived P0 builds with a selector also accept R, C and T.
+* `make ares-test CART_POLL=1` selects P and M for the polling-only kernel. M advertises the same hardware as U. The test requires polling, no RX IRQ enable and no USB enumeration while running the same shell commands.
+* `make ares-test CART_USB=0` exercises the IRQ-only kernel against P, I and U. U continues to advertise both USB and IRQ. The test requires UART interrupts, `USB=off`, zero writes to the USB registers or DPRAM and zero enumeration events.
+* The frontend checks PI pulse width `0x12` on the normal build. Archived P0-11 images also compare the two uncached checksums with the ELF `.text`. The test checks VI scanout, the RI automatic refresh bit and the framebuffer border. The PNG beside each successful log comes directly from the guest's 320 × 240 pixel array. The reference core does not simulate DRAM charge loss when VI is off.
+* `PI_CYCLES=250` uses upstream PI read timing. The override changes the cost of reads in the cartridge register window only. At 188 cycles the P0-7 TTY checkpoint matches the physical log at tick 0xfc. This is an empirical setting. Other checkpoints differ.
+* Inspect `out/ip64-ares/<image>-<mode>-<cycles>.log` for UART output and `.trace` for CPU and cache state. [check.awk](check.awk) requires the first plain `ls` to list the root, followed by the utility tests. The normal build also lists `/`, `/dev` and `/bin` and checks integer division. A recovered segmentation fault still fails the run.
+
+## N64cart model
+
+[main.cpp](main.cpp) attaches a PI device at 0x1fd01000 using paired big-endian halfwords. It implements the signature, capabilities, UART, CS and quad mode controls, SSI status and data, JEDEC ID and firmware size. The MX66L1G45G reports C2 20 1B. The firmware size of 42,444 bytes places ROMFS at 0x10000. The existing [host fixture](../tests/root.c) uses the cartridge firmware's ROMFS writer to pack the same EFS into a fragmented 128 MiB test image. The kernel runs its SPI driver for every byte. The game ROM uses the normal ares ROM device.
+
+The UART model schedules characters at 115200 8N1, with a 32-byte RX FIFO, a 4 KiB TX ring, a TX FIFO and the shared cartridge interrupt. It feeds commands after seeing prompts. The firmware menu, RP2040 execution, precise FIFO interrupt thresholds, SSI delays, a physical USB link, save devices and analog behavior are outside this boot test. The console's sector layout and warm restart state can differ. The upstream PI warning on the first UART status read reflects the posted write and bus latch. The guest still has to pass all output checks.
+
+### USB control transfers
+
+Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latch, the RP2040 register aliases, the byte swap option, DPRAM and a shared interrupt with the UART. The host resets the bus, reads the device descriptor, assigns address 5 and fetches the configuration header, the 79-byte configuration in two packets and the UTF-16 MAC string. It selects configuration 1, sets the directed and broadcast packet filter and reads the link and speed notifications on EP3. The test checks 24 events, including the delayed address change, endpoint controls and completion interrupts. The timing is synthetic. No traffic leaves the emulator.
+
+### USB network test
+
+With the [network inputs](../efs/README.md#prepare-the-input-files-once) available, run `make ares-net`. It builds the USB-enabled IDO kernel and a separate network image at `out/macos-efs/net.efs`. The emulator uses `out/macos-efs/cart-net.bin` for this test. Run `make net-rootfs` to build only the filesystem.
+
+For the native IRIX build, the following example uses the archived P17 ROM and ELF in `out/`.
+
+```sh
+make native-net-rootfs INDY=user@indy
+make native-ares-net ARES_IMAGE=irix-p17
+make native-ares-net ARES_IMAGE=irix-p17 PI_CYCLES=188
+```
+
+The first command applies [a small prototype patch](../tests/net-root.patch) to a private copy and runs the Indy's `mkfs_efs` on a fresh regular file. The [network root](../efs/README.md#usb-networking) adds `ifconfig`, `ping`, `route`, Proclaim and configuration files. Keep `out/net-rootfs.tgz` and `out/net.efs` private. The next commands work offline with the cached image. They use a separate simulated cartridge, `out/ip64-ares/cart-net.bin`. The original root image, the standard emulator fixture and the physical cartridge stay unchanged.
+
+Proclaim starts from `sysinit` and negotiates a 3600-second lease before
+the first prompt. The isolated peer validates the transaction ID, address,
+server selection and requested parameters. It sets T1 to 16 seconds and
+T2 to 22 seconds so the daemon can enter its alarm wait after sysinit.
+On the next ACK it changes DNS from 192.168.2.1 to 203.0.113.53.
+The test lists both `/var` and `/var/adm` and rejects duplicate directory
+entries. It checks the Proclaim cache, the resolver file and the actual DNS
+query destination. The guest checks the default gateway with
+`route -n get 198.51.100.7`, resolves `ip64.test.` and pings that address
+through the gateway. No traffic leaves the emulator.
+
+* `make ares-net ARES_REBIND=1` drops the unicast renewal and requires a broadcast DHCPREQUEST.
+* `make ares-net ARES_DHCP=0` builds a static image and runs manual address and route commands.
+* `ARES_ROUTE=0` selects the old ifconfig and ping test. Explicit `EFS=` overrides use this test unless you pass `ARES_ROUTE=1`. Use a matching ROM and image.
+
+Mode U pairs a UART input byte with an unsolicited ARP broadcast in the DHCP test, or with the packet filter request in the static test. The CPU sees both causes on CART/IP3 at once. The guest sends three pings from `192.0.2.2/24` to `192.0.2.1`. The [isolated peer](ecm.hpp) receives EP2 bulk IN data, checks the Ethernet addresses and IPv4 and ICMP checksums, and sends ARP and echo replies on EP1 bulk OUT. The guest handles every transfer through its own USB, Ethernet and IPv4 drivers.
+
+| ICMP payload | Ethernet frame without FCS | What the transfer exercises |
+|---|---|---|
+| 56 bytes | 98 bytes | A full USB packet followed by a short packet |
+| 86 bytes | 128 bytes | Two full packets followed by a zero-length packet in each direction |
+| 1472 bytes | 1514 bytes | A full 1500-byte IPv4 datagram split across 24 packets |
+
+Check `out/ip64-ares/irix-p17-U-250-net.log` for `UP`, `RUNNING` and three successful pings. P17 at 188 and 250 PI cycles produced the following trace in each run.
+
+```text
+USB events=85 serviced=85
+ECM shared=1 ARP=1 echo=3 ZLP in=1 out=1
+```
+
+The test covers the guest protocol stack through the emulated endpoint buffers. Real host driver binding, USB electrical timing and sustained throughput require hardware tests.
+
+### PID 1 read failures
+
+Run `make ares-io` to build the local USB-enabled ROM and minimal EFS and run all six cases. To test the archived P19 ROM and ELF with the native minimal EFS, run `make native-ares-io ARES_IMAGE=irix-p19`. The cartridge supplies the faults. The tests leave guest memory and CPU registers alone.
+
+The replay case uses the EFS block numbers and low 12 bits of the failing physical addresses from the P18 hardware log. The flash sector chain on the console is unknown. The fixture uses the first matching 256-byte chunk in each request. Its single gap after the first sector places all three chunks at `0x23000 + 512 * block + offset`. Other cases watch the instruction TLB miss at `0x43956c` in the Indy's static init. They either replace samples before the next SPI command or act after its first 73 data bytes.
+
+| Case | Expected outcome |
+|---|---|
+| `replay` | Return `0x4`, `0x100c0000` and `0x4` at EFS blocks `0x125e`, `0x1009` and `0x178`. Require one recovery report, a working init and the full shell workload. |
+| `ctrl` | Return `0x4`, `0x100c0000` and `0x411`. The last value would change SRAM size. Accept the fourth sample, preserve the original `0x11` and run the shell workload. |
+| `stuck` | Reject four bad control samples. Check the EIO and PID 1 SIGBUS without another attempt. |
+| `overlap` | A USB broadcast arrives during the SPI command with the cartridge USB interrupt gated. Require deferred interrupt delivery, endpoint completion after quad mode returns and a working shell. |
+| `once` | SSI receive-ready stays low until chip select is released. One complete command retry succeeds and the shell tests pass. |
+| `persistent` | Both attempts time out at the same byte. The block driver reports EIO and PID 1 dies with SIGBUS. The test checks the exception frame against the P17 hardware log. |
+
+On this EFS, the instruction lies at file offset `0x3956c`. IRIX requested 16 KiB starting at file offset `0x38000`, EFS block `0x1423`. In the simulated ROMFS this read starts at flash address `0x002a7600`. The timeout occurs at byte index `0x4f` including six command bytes. With the P17 ROM, a forced SSI timeout reproduced all reported PID 1 registers. Injecting only the USB packet completed the boot. These results demonstrate a failure path, while the original physical trigger remains unknown. The model omits the RP2040 instruction timing.
+
+### Stack page copies at fork
+
+The frontend gets `copy_locked_page` and `page_copy` from the companion ELF. During the shell workload it checks the two color arguments against bit 12 of the child stack address. The normal kernel must perform at least one such copy and every observed copy must match. A shell that survives a child fault still fails the test.
+
+With P12 and P13 the test can fail even when the first commands succeed. In a P12 mode U run the stack page was at `0x7fff2000`. The guest passed `NOCOLOR` (0x80) for both colors. The copy to KSEG0 at `0x804dd000` left the return address `0x1000a2b0` dirty in the opposite D-cache index. At `0x1000e2bc` the shell read zero at `0x7fff2e7c` and returned to address zero. The [IP64 region patch](../ip64/board.patch) uses the same virtual color selection as the ordinary page fault path. This is a userspace failure after the shell prompt. The physical P12 stop after mounting EFS occurs earlier.
+
+P14 passed all three modes at both 188 and 250 PI cycles. Each run observed eight stack page copies with the requested color and completed the shell commands. Both U runs also serviced all eight USB events.
+
+For a negative control, keep the P12 ROM and ELF together and run the following command.
+
+```sh
+make native-ares-test ARES_IMAGE=irix-p12 ARES_MODES=U PI_CYCLES=188
+```
+
+## Reproducing the first ls failure
+
+With the preserved P0-8 pair the following control run should fail.
+
+```sh
+make native-ares-test ARES_IMAGE=irix-p08 ARES_MODES=R PI_CYCLES=188
+```
+
+In the first process, `/lib/rld` reads the `ls` GOT entry at 0x10006720 in the delay slot at 0x0fb63ea8. The file word is 0x10006d90 at offset 0x6720. In P0-8 the physical address was 0x003ba720. The other cache index had a dirty copy of that word, last written by the SPI reader's byte store at 0x80004c70. RDRAM still held zero. The user mapping missed, filled from RDRAM and returned zero. The load at 0x0fb73034 then dereferenced zero. The second invocation read the expected value.
+
+In GOT records each cache sample gives the tag hit, word, dirty mask and last store PC. Only interpret data on a tag hit. SAVE, RESTORE and LOOKUP track the P0-7 group pointer. VN records compare the P0-8 `vn_rele` call, `splhi` entry and return with the hardware register snapshot. No instruction or data is injected by these probes.
+
+P0-9 synchronizes the caches around [EFS reads](../ip64/romdisk.c). The first GOT load now sees 0x10006d90 in RDRAM and returns it in v0. Both listings, `uname -a` and `expr 40 + 2` passed in T, R and I at both latencies. The whole-cache operation is conservative and has a cost on every block read. The physical P0-8 kernel panic with EPC 0x83f00000 and the P0-7 address error did not occur in ares. Their causes remain unconfirmed.
+
+## Controlled reproduction of the P0-9 kernel panic
+
+Mode F is a separate fault injection test. It selects R and waits for the first `ls`. Only this mode alters a guest instruction, and only in the emulator's I-cache. The Z64, EFS and RDRAM copy of the instruction remain intact.
+
+```sh
+make native-ares-test ARES_IMAGE=irix-p09 ARES_MODES=F PI_CYCLES=188
+```
+
+At the matching `vn_rele` call with SP `ffffcba0` and A0 `8020a780`, the test changes `0c00384e` to `0c80384e` at `800c951c`. This redirects the call from `8000e138` to `8200e138`, beyond installed RAM. The emulated CPU reaches EPC `83f00000` with RA `800c9524`, Cause `00000008`, BadVAddr zero and SR `00008103`. The P0-9 general register dump matches the physical report. The stack PTE differs. Changing the same bit in a disposable ROM before boot instead caused an earlier panic, before the shell.
+
+This demonstrates one way to obtain the hardware trace. It does not identify the cause of the failure or prove that a bit flipped on the console. The test is specific to these kernel addresses and fails if the call site or register signature changes.

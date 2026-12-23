@@ -1,0 +1,36 @@
+#!/bin/bash
+# Start with a fresh working copy under ~/irix657m-o32.
+set -e
+cd "$HOME/irix657m-o32"
+. ./env
+test ! -e "$b" || { echo "Build directory already exists" >&2; exit 1; }
+bash patch-tree
+bash setup
+bash host-tools > "$logs/lboot-build" 2>&1
+cd "$b"
+smake -n -f ../ml/Makefile DEPTH=.. assym.h > "$logs/dryml"
+sed "/^---/d;s/-D_GENASSYM/-D_GENASSYM -O2/;s|-L$ROOT/usr/lib|-L/usr/lib|g" "$logs/dryml" > "$logs/gen.sh"
+sh -ex "$logs/gen.sh" > "$logs/gen" 2>&1
+test -s assym.h
+BWHEN_REL=6.5 sh ../master.d/bwhen.sh 6.5
+smake -n -f ../master.d/Makefile DEPTH=.. system.ship > "$logs/master.dry"
+sed -n '/\/usr\/bin\/cc /p' "$logs/master.dry" | sh -e
+bash "$base/plan" > "$logs/plan"
+smake -n -f ../os/Makefile DEPTH=.. MKDEPOPT= os.a > "$base/plans/os-core"
+bash "$base/compile" "$base"/plans/os-core "$base"/plans/[0-9]* > "$logs/compile" 2>&1
+if grep FAILED "$logs/plan" "$logs/compile"; then exit 1; fi
+cd "$k"
+smake -n ./IP20O32bootarea/kernel.o > "$logs/kernel.dry"
+sed -n '/cd .*\/usr\/bin\/ld/p' "$logs/kernel.dry" > "$logs/link-ml"
+bash "$base/relink" > "$logs/link-k" 2>&1
+test -s "$b/kernel.o"
+bash "$base/link" > "$logs/link" 2>&1
+elfdump -o "$base/unix.min"
+cd "$b"
+grep -h '/usr/bin/ar ' "$base"/plans/[0-9]* "$base/plans/os-core" | nawk '{for(i=4;i<=NF;i++) print $3,$i}' | sort > "$logs/want"
+(for f in *.a; do ar t "$f" | sed "s/^/$f /"; done) | sort > "$logs/got"
+diff "$logs/want" "$logs/got"
+cp "$boot/master.c" "$base/master.min.c"
+cp "$base/unix.min" "$base/unix.stripped"
+strip "$base/unix.stripped"
+elfdump -o "$base/unix.stripped"

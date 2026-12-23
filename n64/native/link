@@ -1,0 +1,34 @@
+#!/bin/bash
+set -e
+cd "$HOME/irix657m-o32"
+. ./env
+cd "$b"
+for f in kernel.o bwhen.h *.a cn.o mem.o zero.o sharena.o gentty.o clone.o ldterm.o ptem.o log.o sad.o ipc.o msg.o sem.o psema.o usync.o klog.o usema.o cdl.o scsi.o tpscutil.o dksc.o wd93.o stty_ld.o pipemod.o connld.o acl_hwg.o; do
+    [ "$f" != ml.a ] && [ -s "$f" ] && ln -sf "$b/$f" "$boot/$f"
+done
+[ ! -s ptc.a ] || ln -sf "$b/ptc.a" "$boot/pts.a"
+[ ! -s bsd.a ] || ln -sf "$b/bsd.a" "$boot/socket.a"
+cat > "$base/system.min" <<'END'
+VERSION: 3
+NOPROBE: 1
+KERNEL: kernel
+USE: capability, eag, acl, acl_hwg
+USE: uds, bsd, socket, ip_mroute, if_sw, ipfilter
+INCLUDE: nolocks, numa, os, disp, mem, zero, sharena, ksync, kmem
+INCLUDE: io, gentty, ptc, sduart, cn, stream
+INCLUDE: specfs, pipefs, proc, fifofs, hwgfs, efs, graph
+USE: fd, namefs, cdl, ipc, msg, sem, psema, usync, klog, usema
+USE: log, sad, ldterm, ptem, pipemod, connld
+USE: scsi, tpscutil, dksc
+USE: nfs, snfs, nfs3, svckudp, autofs
+USE: cprstubs
+VECTOR: module=wd93 unit=0 base=0xBFB00000
+ROOTDEV: /dev/root
+SWAPDEV: /dev/swap 0 0
+DUMPDEV: /dev/swap
+CC: /usr/bin/cc
+LD: /usr/bin/ld
+END
+sed -n '/^USE: .*stubs/p;/^LDOPTS:/p;/^TUNE-TAG:/p' system.ship >> "$base/system.min"
+sed -n "s|^CCOPTS: |CCOPTS: $k |p" system.ship >> "$base/system.min"
+exec "$base/lboot" -N -v -l -m "$k/master.d" -b "$boot" -s "$base/system.min" -c "$k/mtune/stune" -n "$k/mtune" -u "$base/unix.min"

@@ -1,0 +1,29 @@
+--- a/irix/kern/ml/spl.s
++++ b/irix/kern/ml/spl.s
+@@ -167,7 +167,7 @@
+  * check splx arg
+  */
+ #ifndef STKDEBUG
+-#define SPLX_CK(tmp)	# not turned on
++#define SPLX_CK(tmp)
+ #else
+ #define SPLX_MASK  0xCF000080	/* zeros and no coproc 2 or 3 */
+ 
+--- a/irix/kern/ml/ml.h
++++ b/irix/kern/ml/ml.h
+@@ -562,11 +562,11 @@
+ 	bnez	x,y
+ #endif	/* HEART_CHIP */
+ 
+-#define SAVECP1REG(reg)	swc1	$f/**/reg,PCB_FPREGS+4+reg*8(a3)
+-#define RESTCP1REG(reg)	lwc1	$f/**/reg,PCB_FPREGS+4+reg*8(a3)
++#define SAVECP1REG(reg)	swc1	$f##reg,PCB_FPREGS+4+reg*8(a3)
++#define RESTCP1REG(reg)	lwc1	$f##reg,PCB_FPREGS+4+reg*8(a3)
+ 
+-#define EXREG_SAVECP1REG(reg)	sdc1	$f/**/reg,PCB_FPREGS+reg*8(a3)
+-#define EXREG_RESTCP1REG(reg)	ldc1	$f/**/reg,PCB_FPREGS+reg*8(a3)
++#define EXREG_SAVECP1REG(reg)	sdc1	$f##reg,PCB_FPREGS+reg*8(a3)
++#define EXREG_RESTCP1REG(reg)	ldc1	$f##reg,PCB_FPREGS+reg*8(a3)
+ 
+ /* The text addresses needed by error.c to track EXL changing.  */
+ #if R4000 && (! _NO_R4000)

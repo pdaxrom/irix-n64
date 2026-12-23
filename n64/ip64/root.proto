@@ -1,0 +1,50 @@
+none
+8192 256
+d--755 0 0
+    hw d--755 0 0
+    $
+    dev d--755 0 0
+        console l--777 0 0 ../hw/console
+        syscon l--777 0 0 console
+        systty l--777 0 0 console
+        tty l--777 0 0 ../hw/tty
+        null l--777 0 0 ../hw/null
+        zero l--777 0 0 ../hw/zero
+    $
+    etc d--755 0 0
+        init l--777 0 0 ../sbin/init
+        inittab ---644 0 0 inittab
+        TIMEZONE ---644 0 0 TIMEZONE
+        ioctl.syscon ---644 0 0 /etc/ioctl.syscon
+    $
+    lib d--755 0 0
+        libc.so.1 ---755 0 0 /lib/libc.so.1
+        rld ---755 0 0 /lib/rld
+    $
+    usr d--755 0 0
+        lib l--777 0 0 ../lib
+        bin l--777 0 0 ../sbin
+    $
+    sbin d--755 0 0
+        init ---755 0 0 init
+        sh ---755 0 0 /sbin/sh
+        sulogin ---755 0 0 /sbin/sulogin
+        cat ---755 0 0 /sbin/cat
+        grep ---755 0 0 /sbin/grep
+        sed ---755 0 0 /sbin/sed
+        expr ---755 0 0 /sbin/expr
+        ls ---755 0 0 /sbin/ls
+        uname ---755 0 0 /sbin/uname
+        stty ---755 0 0 /sbin/stty
+        wc ---755 0 0 /sbin/wc
+        echo ---755 0 0 /sbin/echo
+        date ---755 0 0 /sbin/date
+    $
+    bin l--777 0 0 sbin
+    tmp d--777 0 0
+    $
+    var d--755 0 0
+        adm d--755 0 0
+        $
+    $
+$

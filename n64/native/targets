@@ -1,0 +1,40 @@
+ml ml.a nolocks.a
+ml/LOCORE ml.a
+ml/soft_fp ml.a
+btool btool_lib.o
+os prsgi.o suser.a capability.a eag.a acl.a
+os/ksync ksync.a
+os/scheduler disp.a
+os/numa numa.a
+os/as os.a
+os/file os.a
+os/host os.a
+os/pagg os.a
+os/proc os.a
+os/shm os.a
+os/vm os.a
+sgi sgi.a
+sgi/kmem kmem.a
+fs/efs efs.a
+fs/fifofs fifofs.a
+fs/specfs specfs.a
+fs/pipefs pipefs.a
+fs/hwgfs hwgfs.a
+fs/procfs proc.a
+fs/fdfs fd.a
+fs/namefs namefs.a
+io/graph graph.a
+io/streams stream.a
+io io.a sduart.a cn.o mem.o zero.o sharena.o gentty.o ptc.a clone.o ldterm.o ptem.o log.o sad.o ipc.o msg.o sem.o psema.o usync.o klog.o usema.o cdl.o
+stubs kdefault
+bsd/socket bsd.a
+bsd/vsock bsd.a
+bsd/misc bsd.a
+bsd/net bsd.a
+bsd/netinet bsd.a
+bsd/uds uds.a
+io scsi.o dksc.o wd93.o
+io stty_ld.o pipemod.o connld.o
+fs/hwgfs acl_hwg.o
+io/vme vmestubs.a
+io tpscutil.o

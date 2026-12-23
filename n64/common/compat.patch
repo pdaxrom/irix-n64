@@ -1,0 +1,93 @@
+--- a/irix/kern/ml/spl.s
++++ b/irix/kern/ml/spl.s
+@@ -34,7 +34,7 @@
+ #else /* !SPLDEBUG */
+ 	
+ #define SPLLEAF(x,y,x1,x2)	LEAF(x)
+-#define SPLXLEAF(x,y,x1,x2)	XLEAF(x)
++#define SPLXLEAF(x,y,x1,x2)
+ #define SPLEND(x,x2)	END(x)		
+ #endif /* !SPLDEBUG */			
+ 	
+--- a/irix/kern/os/ksync/sema.c
++++ b/irix/kern/os/ksync/sema.c
+@@ -1881,7 +1881,7 @@
+ 		mri_t **qp;
+ 
+ 		ASSERT(kpri >= 0 || kpri <= PWEIGHTLESS);
+-		qp = (kpri >= 0) ? &pq->pq_pq[0] : &pq->pq_pq[-PWEIGHTLESS];
++		qp = (kpri >= 0) ? &pq->pq_pq[0] : &pq->pq_pq[-(PWEIGHTLESS)];
+ 		fp = *qp;
+ 		if (!fp)
+ 			*qp = mrip;
+@@ -1942,7 +1942,7 @@
+ 		kthread_t **qp;
+ 
+ 		ASSERT(kpri >= 0 || kpri <= PWEIGHTLESS);
+-		qp = (kpri >= 0) ? &pq->pq_pq[0] : &pq->pq_pq[-PWEIGHTLESS];
++		qp = (kpri >= 0) ? &pq->pq_pq[0] : &pq->pq_pq[-(PWEIGHTLESS)];
+ 		fkt = *qp;
+ 		if (!fkt)
+ 			*qp = kt;
+@@ -2113,7 +2113,7 @@
+ 		kpri = 0;
+ 	else {
+ 		ASSERT(kpri <= PWEIGHTLESS);
+-		kpri = -PWEIGHTLESS;
++		kpri = -(PWEIGHTLESS);
+ 	}
+ 
+ 	fp = mrip->mri_flink;
+@@ -2848,7 +2848,7 @@
+ 		qp = &(mrp->mr_waiters.pq_pq[0]);
+ 	else {
+ 		ASSERT(kt->k_mrqpri <= PWEIGHTLESS);
+-		qp = &(mrp->mr_waiters.pq_pq[-PWEIGHTLESS]);
++		qp = &(mrp->mr_waiters.pq_pq[-(PWEIGHTLESS)]);
+ 	}
+ 
+ 	fkt = kt->k_flink;
+--- a/irix/kern/fs/procfs/prsubr.c
++++ b/irix/kern/fs/procfs/prsubr.c
+@@ -884,7 +884,7 @@
+ 		p_unlock(p, s);
+ 		if (vmap.v_number == 0)
+ 			pvp = NULL;
+-		if (pvp == NULL || vn_get(pvp, &vmap, 0) > 0) {
++		if (pvp == NULL || vn_get(pvp, &vmap, 0) != NULL) {
+ 			/* Remove traced process' reference */
+ 			if (is_procdir)
+ 				VN_RELE(vp);
+--- a/irix/kern/master.d/system.gen
++++ b/irix/kern/master.d/system.gen
+@@ -1434,7 +1434,7 @@
+ *   kmem     - kernel memory allocation 
+ *	or  kmem_debug     - memory allocation with debugging
+ *				kmem_debug is only available if eoe.sw.kdebug
+-*				has been installed.  It's usage is described
++*				has been installed.  Its usage is described
+ *				under the kmem_do_poison tunable in mtune/kernel
+ *   ksync    - kernel synchronization onjects (mutex_lock, sv_wait, psema...)
+ *	or  ksync_metered  - debug version of kernel synchronization objects 
+--- a/irix/kern/bsd/socket/uipc_socket.c
++++ b/irix/kern/bsd/socket/uipc_socket.c
+@@ -833,7 +833,7 @@
+ 
+ extern int soreceive_alt;
+ 
+-soreceive_old(bhv_desc_t *bdp,
++int soreceive_old(bhv_desc_t *bdp,
+ 	      struct mbuf **aname,
+ 	      register struct uio *uio,
+ 	      int *flagsp,
+--- a/irix/kern/stubs/cprstubs.c
++++ b/irix/kern/stubs/cprstubs.c
+@@ -11,8 +11,6 @@
+ void ckpt_vnode_free(){}
+ int ckpt_lookup_add() { return -1; }
+ void ckpt_lookup_free(){}
+-void pproc_ckpt_shmget(){}
+-int pproc_get_ckpt(){return -1;}
+ void pproc_ckpt_fork(){}
+ void pproc_ckpt_exit(){}
+ int ckpt_prioctl_attr(){ return (0); }

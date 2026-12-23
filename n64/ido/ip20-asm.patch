@@ -1,0 +1,38 @@
+--- a/irix/kern/ml/mcparasm.s
++++ b/irix/kern/ml/mcparasm.s
+@@ -381,7 +381,7 @@
+  * a0 - register number
+  * a1 - uncached memory address
+  */
+-#define	LOAD_WORD_FROM_COP1(reg)	jr ra; lwc1 $f/**/reg,0(a1)
++#define	LOAD_WORD_FROM_COP1(reg)	jr ra; lwc1 $f##reg,0(a1)
+ LEAF(emulate_lwc1)
+ 	.set	noreorder
+ 	LA	t0,1f
+@@ -431,7 +431,7 @@
+  * a0 - register number
+  * a1 - uncached memory address
+  */
+-#define	LOAD_DOUBLEWORD_FROM_COP1(reg)	jr ra; ldc1 $f/**/reg,0(a1)
++#define	LOAD_DOUBLEWORD_FROM_COP1(reg)	jr ra; ldc1 $f##reg,0(a1)
+ LEAF(emulate_ldc1)
+ 	.set	noreorder
+ 	LA	t0,1f
+@@ -465,7 +465,7 @@
+  * a0 - register number
+  * a1 - uncached memory address
+  */
+-#define	STORE_WORD_TO_COP1(reg)	jr ra; swc1 $f/**/reg,0(a1)
++#define	STORE_WORD_TO_COP1(reg)	jr ra; swc1 $f##reg,0(a1)
+ LEAF(emulate_swc1)
+ 	.set	noreorder
+ 	LA	t0,1f
+@@ -515,7 +515,7 @@
+  * a0 - register number
+  * a1 - uncached memory address
+  */
+-#define	STORE_DOUBLEWORD_TO_COP1(reg)	jr ra; sdc1 $f/**/reg,0(a1)
++#define	STORE_DOUBLEWORD_TO_COP1(reg)	jr ra; sdc1 $f##reg,0(a1)
+ LEAF(emulate_sdc1)
+ 	.set	noreorder
+ 	LA	t0,1f

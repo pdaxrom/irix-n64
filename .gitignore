@@ -1,0 +1,10 @@
+# Private SGI inputs
+/orig/
+/irix-root/
+
+# Entire local build trees
+/out/
+/build-indy/
+
+__pycache__/
+.DS_Store

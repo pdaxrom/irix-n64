@@ -1,0 +1,10 @@
+#!/bin/bash
+set -e
+cd "$HOME/irix657m-o32"
+. n64/ip64/env
+cd "$b"
+# IRIX ar can omit members without failing.
+grep -h '/usr/bin/ar ' "$base"/plans/[0-9]* "$base/plans/os-core" |
+    nawk '{for(i=4;i<=NF;i++) print $3,$i}' | sort > "$logs/want"
+(for f in *.a; do ar t "$f" | sed "s/^/$f /"; done) | sort > "$logs/got"
+diff "$logs/want" "$logs/got"

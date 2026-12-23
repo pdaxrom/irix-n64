@@ -1,0 +1,19 @@
+#!/bin/bash
+set -e
+cd "$HOME/irix657m-o32"
+. "${IRIX_ENV:-./env}"
+cd "$b"
+mkdir -p "$base/plans" ../sgi/kmem
+cp ../sgi/Makefile.kmem ../sgi/kmem/Makefile
+cp ../sgi/kern_heap.c ../sgi/kmem_zone.c ../sgi/kmem/
+echo 1 > btool_map.count
+cat assym.h ../ml/snolocks.s > asmnolocks.s
+n=0
+while read -r d targets; do
+    test -n "$d" || continue
+    n=$((n+1))
+    f=$base/plans/$(printf "%02d" "$n")-${d//\//-}
+    echo "$f"
+    smake -n -f ../$d/Makefile DEPTH=.. MKDEPOPT= $targets </dev/null >"$f.tmp" 2>&1 || echo "FAILED $f"
+    mv "$f.tmp" "$f"
+done < "$base/targets"

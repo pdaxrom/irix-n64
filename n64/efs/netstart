@@ -1,0 +1,12 @@
+#!/bin/sh
+if [ "$4" = replace ]; then
+    /usr/etc/route -n delete default
+fi
+if [ "$1" = 0.0.0.0 ]; then
+    exec /usr/etc/ifconfig usbn0 0.0.0.0 down
+fi
+/usr/etc/ifconfig usbn0 "$1" netmask "$3" up || exit 1
+if [ "$2" != 0.0.0.0 ]; then
+    /usr/etc/route -n add default "$2" || exit 1
+fi
+/usr/etc/ifconfig usbn0

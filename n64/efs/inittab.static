@@ -1,0 +1,2 @@
+is:s:initdefault:
+nt::sysinit:/sbin/cat /etc/resolv.static >/var/resolv.conf

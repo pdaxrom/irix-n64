@@ -1,0 +1,46 @@
+#!/bin/bash
+set -e
+cd "$HOME/irix657m-o32"
+export IRIX_ENV=./n64/ip64/env
+. "$IRIX_ENV"
+mkdir -p "$base" "$logs" "$TMPDIR"
+cp out/usbecm.c n64/
+# Board objects always use the latest sources. Rebuild the common kernel if
+# its ABI, product, patches, or module list changes. Preserve the old area.
+cksum "$cfg"/{configure,IP64.h,IP64_O32defs,targets,objects,env} "$cfg/platform.patch" patch-tree compat.patch host-tools lboot.patch setup plan compile > "$logs/inputs"
+if ! cmp -s "$logs/inputs" "$base/inputs"; then
+    if [ -d "$b" ]; then
+        mv "$b" "$base/previous-$$"
+        [ ! -d "$base/plans" ] || mv "$base/plans" "$base/previous-$$/plans"
+        [ ! -d "$boot" ] || mv "$boot" "$base/previous-$$/stage"
+        [ ! -d "$i" ] || mv "$i" "$base/previous-$$/include"
+        [ ! -d "$base/irix/cmd/lboot" ] || mv "$base/irix/cmd/lboot" "$base/previous-$$/lboot-src"
+    fi
+    mkdir -p "$k" "$base/eoe" "$base/irix/cmd" "$i/sys" "$i/make"
+    cp -r eoe/include "$base/eoe/"
+    cp -r irix/include "$base/irix/"
+    cp -r irix/cmd/lboot "$base/irix/cmd/"
+    (cd irix/kern && cp -r bsd btool fs io ksys master.d ml mtune os sgi stubs sys kcommondefs kcommonrules Makefile "$k/")
+    bash patch-tree
+    bash "$cfg/configure"
+    bash setup
+    bash host-tools > "$logs/lboot-build" 2>&1
+    bash "$cfg/objects"
+    cp "$logs/inputs" "$base/inputs"
+fi
+# Patch fresh copies of the native board inputs, leaving the common tree
+# intact for incremental builds. Keep directory names for include lookup.
+cd "$b"
+files=$(git apply -p3 --numstat "$cfg/board.patch")
+while read -r added deleted file; do
+    mkdir -p "overlay/${file%/*}"
+    cp "../$file" "overlay/$file"
+done <<< "$files"
+(cd overlay && git apply -p3 --whitespace=nowarn "$cfg/board.patch")
+smake -f "$src/Makefile.indy" CART_POLL="${1:-0}" CART_USB="${2:-1}" VAR_KB="${3:-128}" all > "$logs/native" 2>&1 || {
+    tail -25 "$logs/native"
+    exit 1
+}
+grep '^int nedt = 0;' "$boot/master.c" >/dev/null
+grep 'iprdstrategy' "$boot/master.c" >/dev/null
+elfdump -o unix.n64

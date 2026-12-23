@@ -1,0 +1,39 @@
+VERSION: 3
+NOPROBE: 1
+KERNEL: kernel
+USE: capability, eag, acl, acl_hwg
+USE: uds, bsd, socket, ip_mroute, if_sw, ipfilter
+INCLUDE: nolocks, numa, os, disp, mem, zero, sharena, ksync, kmem
+INCLUDE: io, gentty, ptc, sduart, cn, stream
+INCLUDE: specfs, pipefs, proc, fifofs, hwgfs, efs, graph
+USE: fd, namefs, cdl, ipc, msg, sem, psema, usync, klog, usema
+USE: log, sad, ldterm, ptem, pipemod, connld
+USE: scsi, tpscutil, dksc
+USE: nfs, snfs, nfs3, svckudp, autofs
+USE: cprstubs
+VECTOR: module=wd93 unit=0 base=0xBFB00000
+ROOTDEV: /dev/root
+SWAPDEV: /dev/swap 0 0
+DUMPDEV: /dev/swap
+CC: /usr/bin/cc
+LD: /usr/bin/ld
+USE: dnstubs, gfxstubs, prfstubs, quotasstubs, idbgstubs, nfsstubs
+USE: pipefsstubs, vidstubs, ng1stubs, gr2stubs, frsstubs, griostubs
+USE: efsstubs, xfsstubs, xfsquotasstubs, xlvstubs, tpisocketstubs, bpqueuestubs
+USE: dmistubs, xfsdmapistubs, umfsstubs
+USE: macstubs, aclstubs
+USE: satstubs, sesmgrstubs
+USE: xlvplexstubs
+USE: failoverstubs
+USE: cachefsstubs, nlmstubs, lockdstubs, mgrasstubs, crimestubs
+USE: xfsrtstubs, frustubs, cachefsidbgstubs, kaiostubs, devicestubs, mgvstubs
+USE: dfsstubs, postwaitstubs, klistiostubs, uncstubs
+USE: shareIIstubs
+USE: cxfsstubs
+USE: swipestubs
+USE: atmstubs
+USE: lofsstubs, autofsstubs
+USE: vmestubs
+TUNE-TAG:32
+TUNE-TAG:NOT_MINIROOT
+TUNE-TAG:NOT_NEED_LPAGES

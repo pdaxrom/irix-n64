@@ -1,0 +1,58 @@
+--- a/sys/mips/n64/n64cart_usbnet.c
++++ b/sys/mips/n64/n64cart_usbnet.c
+@@ -1,3 +1,7 @@
++#define N64USB_CDC_ECM 1
++#include <sys/types.h>
++#include "cart.h"
++#define N64_PI_STATUS_ADDR 0xa4600010u
+ /*
+  * N64cart USB transport for the generic usbn(4) interface.
+  *
+@@ -11,11 +15,6 @@
+ #include <sys/param.h>
+ #include <sys/errno.h>
+ #include <sys/systm.h>
+-#include <machine/io.h>
+-#include <machine/n64int.h>
+-#include <machine/n64cart_uart.h>
+-#include <machine/n64pi.h>
+-#include <mips/common/if_usbn.h>
+ #ifndef N64USB_CDC_ECM
+ #define N64USB_CDC_ECM 0
+ #endif
+@@ -369,9 +368,9 @@
+     volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);
+ 
+     n64usb_pi_wait();
+-    asm volatile ("" ::: "memory");
++    n64_pi_sync();
+     value = *addr;
+-    asm volatile ("" ::: "memory");
++    n64_pi_sync();
+     return value;
+ }
+ 
+@@ -381,9 +380,9 @@
+     volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);
+ 
+     n64usb_pi_wait();
+-    asm volatile ("" ::: "memory");
++    n64_pi_sync();
+     *addr = value;
+-    asm volatile ("" ::: "memory");
++    n64_pi_sync();
+     n64usb_pi_wait();
+ }
+ 
+@@ -427,10 +426,7 @@
+ static void
+ n64usb_enable_cart_interrupt(void)
+ {
+-    unsigned status;
+-
+-    status = mips_read_c0_register(C0_STATUS, 0);
+-    mips_write_c0_register(C0_STATUS, 0, status | ST_IM3);
++    n64_irq_mask = 0x0801;
+ }
+ 
+ static void

@@ -1,0 +1,110 @@
+/* A sparse, volatile EFS block device for IP64. The first two pages
+ * contain the superblock, bitmap, 32 inodes and root directory. */
+#include <sys/types.h>
+#include <sys/param.h>
+#include <sys/buf.h>
+#include <sys/cred.h>
+#include <sys/errno.h>
+#include <sys/hwgraph.h>
+#include <sys/kmem.h>
+#include <sys/mount.h>
+#include <sys/systm.h>
+#include <sys/uio.h>
+#include <sys/vfs.h>
+#include <sys/vnode.h>
+
+/* At most 4096 basic blocks, so the allocation bitmap fits in one block. */
+#if IP64_VAR_KB < 32 || IP64_VAR_KB > 2048 || IP64_VAR_KB % 4
+#error IP64_VAR_KB must be a multiple of 4 from 32 through 2048
+#endif
+#define VAR_BYTES (IP64_VAR_KB * 1024)
+static char *pages[VAR_BYTES / NBPC];
+dev_t ip64_vardev = NODEV;
+int ip64_var_blocks = VAR_BYTES / BBSIZE;
+unsigned ip64_var_pages;
+struct mounta ip64_var_mount;
+extern int efs_fstype;
+extern void ip64_efs_mkfs(char *, int);
+extern void flush_cache(void);
+
+int
+ip64_var_io(buf_t *bp)
+{
+    int mapped = BP_ISMAPPED(bp);
+    unsigned offset, remain = bp->b_bcount;
+    char *data;
+    if (bp->b_blkno < 0 || bp->b_blkno >= ip64_var_blocks)
+        return ENXIO;
+    offset = (unsigned)bp->b_blkno * BBSIZE;
+    if (remain > VAR_BYTES - offset) return ENXIO;
+
+    /* Never sleep for memory on the buffer writeback path. Allocate
+     * before copying so an allocation failure cannot split a write.
+     * The IP64 kernel is uniprocessor. Pages live until reset. */
+    if (!(bp->b_flags & B_READ) && remain) {
+        unsigned i;
+        for (i = offset / NBPC; i <= (offset + remain - 1) / NBPC; ++i) {
+            char *p;
+            if (pages[i]) continue;
+            p = kmem_zalloc(NBPC, KM_NOSLEEP);
+            if (!p) return ENOMEM;
+            if (!pages[i]) {
+                pages[i] = p;
+                ++ip64_var_pages;
+            } else kmem_free(p, NBPC);
+        }
+    }
+    data = (char *)bp_mapin(bp);
+    if (!data) return EIO;
+    /* As for the cartridge, bp_mapin can alias the other D-cache index. */
+    flush_cache();
+    while (remain) {
+        char *p = pages[offset / NBPC];
+        unsigned at = offset % NBPC, n = MIN(remain, NBPC - at);
+        if (!p) bzero(data, n);
+        else if (bp->b_flags & B_READ) bcopy(p + at, data, n);
+        else bcopy(data, p + at, n);
+        offset += n;
+        data += n;
+        remain -= n;
+    }
+    flush_cache();
+    if (!mapped) bp_mapout(bp);
+    return 0;
+}
+
+void
+ip64_mount_var(void)
+{
+    vertex_hdl_t disk;
+    vnode_t *vp;
+    struct vattr attr;
+    rval_t rv;
+    int error;
+
+    pages[0] = kmem_zalloc(2 * NBPC, KM_SLEEP);
+    pages[1] = pages[0] + NBPC;
+    ip64_var_pages = 2;
+    ip64_efs_mkfs(pages[0], ip64_var_blocks);
+    if (hwgraph_block_device_add(hwgraph_root, "disk/var", "iprd", &disk)
+        != GRAPH_SUCCESS) panic("IP64 cannot register /hw/disk/var");
+    hwgraph_chmod(disk, 0600);
+    ip64_vardev = vhdl_to_dev(disk);
+    ip64_var_mount.spec = "/hw/disk/var";
+    ip64_var_mount.dir = "/var";
+    ip64_var_mount.flags = MS_DATA | MS_NOSUID;
+    ip64_var_mount.fstype = (char *)(__psint_t)efs_fstype;
+    error = cmount(&ip64_var_mount, &rv, NULL, UIO_SYSSPACE);
+    if (error) panic("IP64 /var mount error %d", error);
+
+    bzero(&attr, sizeof(attr));
+    attr.va_mask = AT_TYPE | AT_MODE;
+    attr.va_type = VDIR;
+    attr.va_mode = 0755;
+    error = vn_create("/var/adm", UIO_SYSSPACE, &attr, VEXCL, 0,
+                      &vp, CRMKDIR, NULL);
+    if (error) panic("IP64 /var/adm error %d", error);
+    VN_RELE(vp);
+    printf("IP64 /var EFS limit=%d KiB allocated=%d pages\n",
+           IP64_VAR_KB, ip64_var_pages);
+}

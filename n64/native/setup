@@ -1,0 +1,23 @@
+#!/bin/bash
+set -e
+. "${IRIX_ENV:-./env}"
+cd "$base"
+mkdir -p "$logs" "$b" "$TMPDIR" "$boot" "$i/make" "$i/sys/fs" "$ROOT/usr/sysgen/master.d" "$ROOT/usr/sysgen/mtune"
+cp eoe/include/makerules/* irix/include/make/*defs "$i/make/"
+cp eoe/include/*.h irix/include/sgidefs.h "$i/"
+cp -r irix/include/rpc eoe/include/arpa "$i/"
+cp -r "$k"/bsd/net "$k"/bsd/netinet "$k"/bsd/netns "$i/"
+cp "$k"/bsd/sys/*.h "$k"/bsd/tcp-param.h "$k"/os/ksync/klstat.h "$k"/os/numa/{numa_stats,migr_parms,numa_tests}.h "$i/sys/"
+for d in efs xfs nfs procfs; do cp "$k"/fs/$d/*.h "$i/sys/fs/"; done
+mkdir -p "$i/ksys" "$i/arcs" "$i"/{procfs,fifofs,pipefs}
+cp "$k"/os/vm/*.h "$i/ksys/"
+cp "$k"/os/scheduler/*.h "$k"/os/cpr/*.h "$i/sys/"
+cp "$k"/sys/arcs/*.h "$i/arcs/"
+cp "$k"/fs/specfs/*.h "$i/sys/fs/"
+for d in procfs fifofs pipefs; do cp "$k"/fs/$d/*.h "$i/$d/"; done
+cat > "$k/klocaldefs" <<'END'
+OPTIMIZER=-O2
+GCINCS=-nostdinc -I$(INCLDIR) -I/usr/include
+END
+cd "$k"
+smake headers > "$logs/headers" 2>&1

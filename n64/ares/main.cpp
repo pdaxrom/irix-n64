@@ -1,0 +1,559 @@
+// Headless ares frontend. The guest sees a PI device, never host file calls.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <string>
+#include <vector>
+#include <n64/n64.hpp>
+#include <nall/encode/png.hpp>
+#include "../ip64/cart.h"
+
+namespace n = ares::Nintendo64;
+static_assert(n::Accuracy::CPU::Interpreter && n::Accuracy::RSP::Interpreter);
+
+static void fail(const char* message) {
+  std::fprintf(stderr, "%s\n", message);
+  std::exit(2);
+}
+
+// Read exactly what the VI is scanning from RDRAM. Debugger reads leave
+// both guest caches alone. This also checks that the VM kept the border.
+static void capture(const char* path) {
+  auto& vi = n::vi.io;
+  if (!n::vi.active() || vi.colorDepth != 2 || vi.dramAddress != 0x7da000 ||
+      vi.width != 320 || vi.xscale != 512 || vi.yscale != 1024 ||
+      vi.quarterLineDuration != 0xc15 || vi.halfLinesPerField != 525 ||
+      vi.hend - vi.hstart != 640 || vi.vend - vi.vstart != 480 ||
+      !(u32(n::ri.io.refresh) & (1 << 17))) fail("Missing VI timing or RDRAM refresh");
+  std::vector<u32> rgb(320 * 240);
+  unsigned lit = 0;
+  for (unsigned i = 0; i < rgb.size(); ++i) {
+    u32 p = n::rdram.ram.read<n::Half>(u32(vi.dramAddress) + i * 2, n::RBusDevice::ARES_DEBUGGER);
+    if ((i / 320 < 16 || i / 320 >= 224 || i % 320 < 16 || i % 320 >= 304) && p != 0x0847)
+      fail("Framebuffer border overwritten");
+    if (p == 0xffff) ++lit;
+    auto channel = [](u32 c) { return (c & 31) * 255 / 31; };
+    rgb[i] = channel(p >> 11) << 16 | channel(p >> 6) << 8 | channel(p >> 1);
+  }
+  if (lit < 1024 || !nall::Encode::PNG::RGB8(path, rgb.data(), 320 * 4, 320, 240))
+    fail("Missing framebuffer text or PNG output");
+  std::fprintf(stderr, "VI 320x240 RGBA16 foreground=%u\n", lit);
+}
+
+struct Host : ares::Platform {
+  ares::VFS::Pak files = std::make_shared<vfs::directory>();
+  auto pak(ares::Node::Object) -> ares::VFS::Pak override { return files; }
+
+  void add(const char* name, const char* path) {
+    if (!files->append(name, vfs::disk::open(path, vfs::read))) fail(path);
+  }
+};
+
+#include "usb.hpp"
+
+// N64cart fw/n64_pi.c transfers 32-bit registers as high then low halves.
+// The SSI engine accepts only identification and read commands.
+struct Cart : n::PIDevice {
+  std::vector<u8> flash;
+  std::string rx, input, line;
+  std::deque<char> tx;
+  // 115200 8N1, measured against emulated CPU time. The firmware reserves
+  // one slot in the TX ring and feeds a 32-byte PL011 FIFO.
+  static constexpr u64 charCycles = (93750000ull * 10 + 57600) / 115200;
+  static constexpr unsigned capacity = 4095 + 32;
+  u64 nextRx = 0, nextTx = 0;
+  unsigned peak = 0, irqs = 0;
+  unsigned reg = 0, word = 0, half = 0, control = 0, sys = 17;
+  unsigned pos = 0, cmd = 0, addr = 0, reply = 0, bytes = 0, transfers = 0;
+  bool ready = false, pending = false, panic = false, done = false;
+  unsigned prompts = 0;
+  char mode = 'P';
+  bool legacy = false;
+  bool network = false, routed = false, dhcp = false, sharedIRQ = false, rebind = false;
+  bool checkLease = false;
+  bool watchPage = false, faultArmed = false, stall = false, overlap = false;
+  unsigned stallLimit = 0, stalls = 0, stallAddress = 0;
+  unsigned ctrlLimit = 0, ctrlFaults = 0;
+  bool replay = false;
+  unsigned replayed = 0;
+  CartUSB usb;
+  unsigned usbWrites = 0;
+
+  void load(const char* path) {
+    auto file = vfs::disk::open(path, vfs::read);
+    if (!file || file->size() != 128 << 20) fail("Expected the 128 MiB ROMFS fixture");
+    flash.assign(file->data(), file->data() + file->size());
+  }
+
+  void irq() {
+    n::cpu.setInterruptPending(n::CPU::Interrupt::Cartridge, usb.pending() || (pending && (control & RX_IRQ)));
+  }
+
+  void receive(const char* s) {
+    if (input.empty()) nextRx = n::cpu.profile.cpuCycles + charCycles;
+    input += s;
+  }
+
+  void tick(u64 now) {
+    // Delay only the terminal input until the renewal ACK has reached
+    // the guest. Let Proclaim run and publish both files before reading.
+    if (checkLease && usb.peer.dhcp == 3 && usb.peer.reply.empty() &&
+        usb.stage == usb.serviced) {
+      checkLease = false;
+      receive("ls -1 /var /var/adm; cat /etc/resolv.conf /var/adm/proclaim.lease_info_ascii.usbn0\r");
+      nextRx += 93750000 / 2;
+    }
+    // Exercise the shared IP3 line on the first input byte. At sysinit
+    // the USB host must already be available for DHCP, so pair that byte
+    // with an ARP broadcast instead of delaying enumeration.
+    bool rxDue = !input.empty() && now >= nextRx;
+    if (dhcp && rxDue && !sharedIRQ && usb.stage >= CartUSB::enumeration &&
+        usb.stage == usb.serviced && usb.next == ~u64(0) && usb.peer.reply.empty()) {
+      usb.peer.probe();
+      usb.next = now;
+    }
+    if (now >= usb.next && (!network || dhcp || usb.stage != CartUSB::configured || rxDue)) {
+      usb.peer.dropRenewal = rebind;
+      usb.event();
+      irq();
+    }
+    if (!tx.empty() && now >= nextTx) {
+      output(tx.front());
+      tx.pop_front();
+      nextTx += charCycles;
+    }
+    if (rxDue) {
+      if (rx.size() == 32) fail("UART RX FIFO overrun");
+      rx += input.front();
+      input.erase(0, 1);
+      nextRx += charCycles;
+      if (!pending && (control & RX_IRQ)) {
+        pending = true;
+        if (usb.pending()) sharedIRQ = true;
+        ++irqs;
+        irq();
+      }
+    }
+  }
+
+  void output(char c) {
+    std::putchar((unsigned char)c);
+    if (c == '\r' || c == '\n') {
+      if (line.starts_with("P0 3s:") && mode != 'T') {
+        char key[] = {mode, 0};
+        receive(key);
+      }
+      // Drain the two lines of PID 1 registers after the panic banner.
+      if ((line.starts_with("PANIC:") && !line.starts_with("PANIC: init died")) ||
+          line.starts_with("IP64 PID 1 ra=") || line.starts_with("FAULT ") ||
+          line.starts_with("IP64 sample failed")) panic = true;
+      if (line == "ARES-DONE" || line == "# ARES-DONE") done = true;
+      line.clear();
+      std::fflush(stdout);
+    } else {
+      line += c;
+      if (line == "# ") {
+        switch (++prompts) {
+        case 1: receive("ls\r"); break;
+        case 2: receive("/sbin/ls\r"); break;
+        case 3: receive("/sbin/uname -a\r"); break;
+        case 4: receive("/sbin/expr 40 + 2\r"); break;
+        case 5: receive(legacy ? "echo ARES-DONE\r" : "ls -l /\r"); break;
+        case 6: receive("ls -l /dev\r"); break;
+        case 7: receive("ls /bin\r"); break;
+        case 8: receive("expr 2 / 3\r"); break;
+        case 9:
+          if (!network) receive("echo ARES-DONE\r");
+          else if (dhcp) checkLease = true;
+          else receive("/usr/etc/ifconfig usbn0 192.0.2.2 netmask 255.255.255.0 up\r");
+          break;
+        case 10:
+          if (!routed) receive("/usr/etc/ifconfig usbn0\r");
+          else {
+            if (!dhcp) receive("/usr/etc/route -n add default 192.0.2.1; /usr/etc/ifconfig usbn0; ");
+            receive("/usr/etc/route -n get 198.51.100.7\r");
+          }
+          break;
+        case 11: receive("/usr/etc/ping -n -c 1 192.0.2.1\r"); break;
+        case 12: receive("/usr/etc/ping -n -c 1 -s 86 192.0.2.1\r"); break;
+        case 13: receive("/usr/etc/ping -n -c 1 -s 1472 192.0.2.1\r"); break;
+        case 14: receive(routed ? "/usr/etc/ping -n -c 1 ip64.test.\r" : "echo ARES-DONE\r"); break;
+        case 15: receive("echo ARES-DONE\r"); break;
+        }
+      }
+    }
+  }
+
+  void spi(unsigned byte) {
+    if (sys & 17 || ready) fail("Invalid SSI transaction");
+    ready = true;
+    reply = 0;
+    if (!pos) {
+      cmd = byte;
+      addr = 0;
+      ++transfers;
+      if (cmd != 0x9f && cmd != 0x0c && cmd != 0x0b) fail("Unexpected flash opcode");
+    } else if (cmd == 0x9f) {
+      static constexpr u8 id[] = {0, 0xc2, 0x20, 0x1b};
+      if (pos < sizeof(id)) reply = id[pos];
+    } else {
+      unsigned width = cmd == 0x0c ? 4 : 3;
+      if (pos <= width) addr = (addr << 8) | byte;
+      else if (pos > width + 1) {
+        if (addr >= flash.size()) fail("Flash read out of bounds");
+        if (faultArmed && pos == width + 2 + 73) {
+          if (!stallLimit && !ctrlLimit && !overlap) {
+            if (usb.serviced != CartUSB::enumeration) fail("USB not configured before init");
+            usb.peer.probe();
+            usb.event();
+            irq();
+            overlap = true;
+            std::fprintf(stderr, "ECM OUT during SPI address=%08x gated=%d\n",
+                         addr, !(usb.ctl & CartUSB::irqEnable));
+          } else if (stalls < stallLimit && (!stalls || addr == stallAddress)) {
+            stallAddress = addr;
+            stall = true;
+            std::fprintf(stderr, "SSI stall %u address=%08x\n", ++stalls, addr);
+          }
+        }
+        reply = flash[addr++];
+        ++bytes;
+      }
+    }
+    ++pos;
+  }
+
+  unsigned read() {
+    if (reg == USB_CTRL || reg >= CartUSB::ramBase) {
+      auto result = usb.read(reg);
+      irq();
+      return result;
+    }
+    switch (reg) {
+    case CART_SIGNATURE: return CART_ID;
+    case CART_CAPS:
+      // Archived kernels gate the startup selector on USB capability.
+      return 2 | CAP_UART | CAP_TXBUF | CAP_QUIET | CAP_ADDR32 |
+             (legacy || mode == 'U' || mode == 'M' ? CAP_USB | CAP_IRQ : mode == 'I' ? CAP_IRQ : 0);
+    case UART_CTRL: return 0xf0 | control | (tx.size() < capacity ? TX_FREE : 0) |
+                           (rx.empty() ? 0 : RX_AVAIL) | (pending ? RX_PENDING : 0);
+    case UART_RXTX: {
+      if (rx.empty()) return 0;
+      unsigned c = (unsigned char)rx.front();
+      rx.erase(0, 1);
+      return c;
+    }
+    case 0x0c:
+      if (replay) {
+        // In the test ROMFS, the gap after the first sector moves the
+        // remaining EFS data to base 0x23000. The previous SPI command
+        // leaves addr at the start of the next 256-byte chunk.
+        static constexpr unsigned blocks[] = {0x125e, 0x1009, 0x178};
+        static constexpr unsigned offsets[] = {0xb00, 0x300, 0x300};
+        for (unsigned k = 0; k < 3; ++k) {
+          if (addr != 0x23000 + blocks[k] * 512 + offsets[k] || (replayed & (1u << k))) continue;
+          replayed |= 1u << k;
+          unsigned sample = k == 1 ? 0x100c0000 : 4;
+          std::fprintf(stderr, "P18 block=%04x SYS_CTRL=%08x actual=%08x\n", blocks[k], sample, sys);
+          return sample;
+        }
+      }
+      if (faultArmed && ctrlFaults < ctrlLimit) {
+        // The first two samples are from P18 hardware. The third would
+        // switch the SRAM bank mask if blindly used in a read-modify-write.
+        static constexpr unsigned samples[] = {4, 0x100c0000, 0x411};
+        unsigned sample = samples[ctrlFaults++ % 3];
+        std::fprintf(stderr, "SYS_CTRL sample=%08x actual=%08x\n", sample, sys);
+        return sample;
+      }
+      return sys;
+    case 0x10: return ready && !stall ? 3 : 1;
+    case 0x14: ready = false; return reply;
+    case 0x18: return 42444;
+    default: fail("Unsupported cart register read"); return 0;
+    }
+  }
+
+  void write(unsigned data) {
+    if (reg == USB_CTRL || reg >= CartUSB::ramBase) {
+      ++usbWrites;
+      usb.write(reg, data);
+      irq();
+      return;
+    }
+    switch (reg) {
+    case UART_CTRL:
+      control = data & (QUIET | RX_IRQ);
+      pending = (control & RX_IRQ) && !rx.empty();
+      if (pending) ++irqs;
+      irq();
+      break;
+    case UART_RXTX:
+      if (tx.size() == capacity) fail("UART TX overflow");
+      if (tx.empty()) nextTx = n::cpu.profile.cpuCycles + charCycles;
+      tx.push_back(data & 255);
+      peak = std::max(peak, unsigned(tx.size()));
+      break;
+    case 0x0c:
+      if ((data ^ sys) & ~17u) fail("Flash access changed the cartridge save mode");
+      sys = data;
+      if (sys & 1) pos = 0, ready = stall = false;
+      break;
+    case 0x14: spi(data & 255); break;
+    default: fail("Unsupported cart register write");
+    }
+  }
+
+  bool piAddress(u32 address, n::PIDeviceTiming) override {
+    if (address >= 0x1fd01000 && address < 0x1fd01038) reg = address & 0x3c;
+    else if ((mode == 'U' || mode == 'M') && usb.window(address)) reg = address;
+    else return false;
+    if (!(sys & 16) && (reg == USB_CTRL || reg >= CartUSB::ramBase))
+      fail("USB accessed the cartridge during an SPI transaction");
+    half = 0;
+    return true;
+  }
+  maybe<u16> piReadHalf(n::PIDeviceTiming) override {
+    if (!half++) { word = read(); return u16(word >> 16); }
+    return u16(word);
+  }
+  void piWriteHalf(u16 data, n::PIDeviceTiming) override {
+    if (!half++) word = unsigned(data) << 16;
+    else write(word | data);
+  }
+};
+
+// Observe the two MIPSpro frame instructions and the group lookup without
+// issuing bus reads, filling cache lines or modifying CP0 and guest time.
+struct Trace {
+  u32 locked = 0, copy = 0, stackPage = 0;
+  unsigned stackCopies = 0, wrongColor = 0;
+  void stackCopy(u32 pc) {
+    auto& r = n::cpu.ipu.r;
+    if (pc == locked) {
+      // copy_locked_page(..., cvaddr, ...). Follow the shell stack only.
+      u32 va = u32(r[7].u64);
+      stackPage = (va & 0xffff0000) == 0x7fff0000 ? va : 0;
+    }
+    if (stackPage && pc == copy) {
+      u32 color = stackPage >> 12 & 1;
+      u32 src = r[6].u64, dst = r[7].u64;
+      ++stackCopies;
+      if (src != color || dst != color) ++wrongColor;
+      std::fprintf(stderr, "COW va=%08x color=%x src=%x dst=%x\n", stackPage, color, src, dst);
+      stackPage = 0;
+    }
+  }
+
+  void got(unsigned prompt) {
+    auto& cpu = n::cpu;
+    const u32 va = 0x10006720;
+    for (auto& e : cpu.tlb.entry) {
+      if (!e.globals && e.addressSpaceID != cpu.scc.tlb.addressSpaceID) continue;
+      if ((va & e.addressMaskHi) != e.virtualAddress || e.region != 0) continue;
+      unsigned lo = (va & e.addressSelect) != 0;
+      if (!e.valid[lo]) return;
+      u32 pa = u32(e.physicalAddress[lo]) + (va & e.addressMaskLo);
+      auto& user = cpu.dcache.line(va);
+      auto& other = cpu.dcache.line(va ^ 4096);
+      std::fprintf(stderr, "GOT cmd=%u pc=%08x pa=%08x v0=%08x user=%d:%08x:%04x:%08x alias=%d:%08x:%04x:%08x ram=%08x\n",
+        prompt, u32(cpu.ipu.pc), pa, u32(cpu.ipu.r[2].u64),
+        user.hit(pa), user.words[0], user.dirty, u32(user.dirtyPc),
+        other.hit(pa), other.words[0], other.dirty, u32(other.dirtyPc),
+        u32(n::rdram.ram.read<n::Word>(pa, n::RBusDevice::ARES_DEBUGGER)));
+      return;
+    }
+  }
+  u32 save = 0, restore = 0, lookup = 0;
+  bool active = false;
+  u32 call = 0, target = 0;
+  unsigned calls = 0;
+  bool follow = false;
+  bool inject = false, injected = false;
+
+  void vnode(u32 pc) {
+    auto& cpu = n::cpu;
+    auto& r = cpu.ipu.r;
+    if (pc == call && u32(r[29].u64) == 0xffffcba0 && u32(r[4].u64) == 0x8020a780) {
+      ++calls;
+      follow = calls <= 4;
+    }
+    if (!follow) return;
+    if (pc != call && pc != target && pc != call + 8) return;
+    auto& line = cpu.icache.line(pc);
+    // F is an explicit negative control for the P0-9 hardware trace.
+    // Change just the cached JAL on the first matching ls call.
+    if (inject && !injected && pc == call) {
+      if (!line.hit(pc & 0x1fffffff) || line.read(pc) != (0x0c000000 | ((target >> 2) & 0x03ffffff)))
+        fail("Expected cached vn_rele call to splhi");
+      line.words[pc >> 2 & 7] ^= 0x00800000;
+      injected = true;
+      follow = false;
+      std::fprintf(stderr, "INJECT pc=%08x I=%08x\n", pc, line.read(pc));
+    }
+    std::fprintf(stderr, "VN pc=%08x ra=%08x sp=%08x a0=%08x v0=%08x t9=%08x stack=%08x I=%d:%08x ram=%08x\n",
+                 pc, u32(r[31].u64), u32(r[29].u64), u32(r[4].u64), u32(r[2].u64), u32(r[25].u64),
+                 u32(cpu.tlb.entry[1].physicalAddress[0]), line.hit(pc & 0x1fffffff), line.read(pc),
+                 u32(n::rdram.ram.read<n::Word>(pc & 0x1fffffff, n::RBusDevice::ARES_DEBUGGER)));
+    if (pc == call + 8) follow = false;
+  }
+
+  void step(u32 pc) {
+    auto& cpu = n::cpu;
+    auto& r = cpu.ipu.r;
+    u32 sp = r[29].u64;
+    if (pc == save && sp == 0xffffcce0 && r[17].u64 == 2) active = true;
+    if (!active || (pc != save && pc != restore && pc != lookup)) return;
+    u32 pa = u32(cpu.tlb.entry[1].physicalAddress[0]) | 0xd00;
+    auto& va = cpu.dcache.line(0xffffcd00);
+    auto& k0 = cpu.dcache.line(pa);
+    if (pa >= n::rdram.ram.size) fail("Bad wired stack PFN");
+    std::fprintf(stderr, "%s pc=%08x sp=%08x a0=%08x s2=%08x slot=%08x "
+                 "wired=%d:%08x dirty=%04x k0=%d:%08x ram=%08x\n",
+                 pc == save ? "SAVE" : pc == restore ? "RESTORE" : "LOOKUP",
+                 pc, sp, unsigned(r[4].u64), unsigned(r[18].u64), pa,
+                 va.hit(pa), va.words[0], va.dirty, k0.hit(pa), k0.words[0],
+                 unsigned(n::rdram.ram.read<n::Word>(pa, n::RBusDevice::ARES_DEBUGGER)));
+    if (pc == lookup) active = false, save = 0;
+  }
+};
+
+int main(int argc, char** argv) {
+  if ((argc != 6 && argc != 13) || std::strlen(argv[4]) != 1 || !std::strchr("PRICTFUM", *argv[4]))
+    fail("usage: ip64 pif.ntsc.rom irix.z64 cart.bin P|R|I|C|T|F|U|M read_cycles [save restore lookup vn_call splhi copy_locked_page page_copy]");
+  n::cartReadCycles = std::strtoul(argv[5], nullptr, 10);
+  if (!n::cartReadCycles || n::cartReadCycles > 1000) fail("Invalid PI read latency");
+  Trace trace;
+  if (argc == 13) {
+    trace.save = std::strtoul(argv[6], nullptr, 16);
+    trace.restore = std::strtoul(argv[7], nullptr, 16);
+    trace.lookup = std::strtoul(argv[8], nullptr, 16);
+    trace.call = std::strtoul(argv[9], nullptr, 16);
+    trace.target = std::strtoul(argv[10], nullptr, 16);
+    trace.locked = std::strtoul(argv[11], nullptr, 16);
+    trace.copy = std::strtoul(argv[12], nullptr, 16);
+  }
+  Host host;
+  ares::platform = &host;
+  host.add("pif.ntsc.rom", argv[1]);
+  host.add("program.rom", argv[2]);
+  host.files->setAttribute("title", "IRIX IP64");
+  host.files->setAttribute("region", "NTSC");
+  host.files->setAttribute("cic", "CIC-NUS-6102");
+  Cart cart;
+  trace.inject = *argv[4] == 'F';
+  cart.mode = trace.inject ? 'R' : *argv[4];
+  auto rom = host.files->read("program.rom");
+  if (!rom || rom->size() < 64) fail("Missing ROM header");
+  cart.legacy = !std::memcmp(rom->data() + 32, "IRIX IP64 P0-", 13);
+  if (auto fault = std::getenv("IP64_BOOT_IO"); fault && *fault) {
+    if (cart.mode != 'U' || cart.legacy) fail("Boot I/O test requires mode U");
+    if (!std::strcmp(fault, "replay")) cart.replay = true;
+    else if (!std::strcmp(fault, "once")) cart.stallLimit = 1;
+    else if (!std::strcmp(fault, "persistent")) cart.stallLimit = ~0u;
+    else if (!std::strcmp(fault, "ctrl")) cart.ctrlLimit = 3;
+    else if (!std::strcmp(fault, "stuck")) cart.ctrlLimit = ~0u;
+    else if (std::strcmp(fault, "overlap")) fail("Unknown IP64_BOOT_IO test");
+    cart.watchPage = !cart.replay;
+  }
+  if (auto net = std::getenv("IP64_NET"); net && !std::strcmp(net, "1")) {
+    if (cart.mode != 'U' || cart.legacy) fail("Network test requires mode U on the normal kernel");
+    cart.network = true;
+    if (auto route = std::getenv("IP64_ROUTE")) cart.routed = !std::strcmp(route, "1");
+    if (auto dhcp = std::getenv("IP64_DHCP")) cart.dhcp = !std::strcmp(dhcp, "1");
+    if (auto rebind = std::getenv("IP64_REBIND")) cart.rebind = !std::strcmp(rebind, "1");
+    if (cart.rebind && !cart.dhcp) fail("Rebinding requires DHCP");
+    if (cart.dhcp && !cart.routed) fail("DHCP requires the routed network test");
+  }
+  if (!cart.legacy && !std::strchr("PIUM", *argv[4])) fail("Select P, I, U or M for the normal kernel");
+  cart.load(argv[3]);
+  ares::Node::System node;
+  if (!n::load(node, "[Nintendo] Nintendo 64 (NTSC)")) fail("Failed to load N64");
+  n::system.expansionPak = true;
+  n::cartridgeSlot.port->allocate();
+  n::cartridgeSlot.port->connect();
+  n::pi.attach(cart, 0);
+  node->power();
+  // With no Vulkan backend the frontend owns the extra bits of RDRAM.
+  std::vector<u8> hidden(n::rdram.ram.size / 2);
+  n::rdram.hidden.data = hidden.data();
+  // Waiting for T2 without terminal traffic adds idle-loop instructions.
+  auto budget = cart.rebind ? 1000000000ull : 600000000ull;
+  for (unsigned long long i = 0; i < budget; ++i) {
+    // The Indy's static init calls .init from 0x405628. Exercise the
+    // first partial SPI read for the resulting instruction TLB miss.
+    if (cart.watchPage && !cart.faultArmed && u32(n::cpu.scc.epc) == 0x43956c &&
+        n::cpu.scc.cause.exceptionCode == 2 && u32(n::cpu.scc.badVirtualAddress) == 0x43956c)
+      cart.faultArmed = true;
+    if (trace.save) trace.step(n::cpu.ipu.pc);
+    if (trace.call && cart.prompts == 1) trace.vnode(n::cpu.ipu.pc);
+    if (cart.prompts && (u32(n::cpu.ipu.pc) == 0xfb63ea8 || u32(n::cpu.ipu.pc) == 0xfb63eb8)
+        && u32(n::cpu.ipu.r[3].u64) == 0x10006720) trace.got(cart.prompts);
+    if (cart.prompts && (u32(n::cpu.ipu.pc) & ~0x180u) == 0x80000000) {
+      auto& s = n::cpu.scc;
+      auto& r = n::cpu.ipu.r;
+      if (u32(s.epc) < 0x80000000 && s.cause.exceptionCode == 2 && u32(s.badVirtualAddress) < 4096)
+        std::fprintf(stderr, "USER %u exc=%u pc=%08x badva=%08x ra=%08x v0=%u a0=%08x sp=%08x\n",
+                     cart.prompts, unsigned(s.cause.exceptionCode), u32(s.epc), u32(s.badVirtualAddress),
+                     u32(r[31].u64), u32(r[2].u64), u32(r[4].u64), u32(r[29].u64));
+    }
+    if (trace.copy && cart.prompts) trace.stackCopy(n::cpu.ipu.pc);
+    if (n::cpu.instruction()) n::cpu.synchronize();
+    cart.tick(n::cpu.profile.cpuCycles);
+    if ((i & 0x1ffffff) == 0 || cart.panic || cart.done) {
+      std::fprintf(stderr, "insn=%llu pc=%08x count=%08x spi=%u bytes=%u\n", i,
+                   unsigned(n::cpu.ipu.pc), unsigned(n::cpu.scc.count), cart.transfers, cart.bytes);
+      if (cart.panic || cart.done) break;
+    }
+  }
+  std::fprintf(stderr, "PI read=%u TX peak=%u IRQ requests=%u\n", n::cartReadCycles, cart.peak, cart.irqs);
+  std::fprintf(stderr, "VI active=%u h=%03x v=%03x origin=%08x RI=%08x\n",
+               unsigned(n::vi.active()), unsigned(n::vi.io.quarterLineDuration),
+               unsigned(n::vi.io.halfLinesPerField), unsigned(n::vi.io.dramAddress),
+               unsigned(n::ri.io.refresh));
+  if (auto path = std::getenv("IP64_FRAME"); path && cart.done && n::vi.active()) capture(path);
+  if (!cart.legacy && n::pi.bsd1.pulseWidth != 0x12) fail("Unexpected DOM1 pulse width");
+  if (trace.copy && !cart.legacy)
+    std::fprintf(stderr, "COW checked=%u wrong=%u\n", trace.stackCopies, trace.wrongColor);
+  // Keep the complete U hardware model active even when the kernel masks USB.
+  const char* usb = std::getenv("IP64_CART_USB");
+  if (cart.mode == 'M' && (cart.control & RX_IRQ))
+    fail("Polling configuration armed RX interrupts");
+  if (cart.mode == 'M' || (cart.mode == 'U' && usb && !std::strcmp(usb, "0"))) {
+    std::fprintf(stderr, "USB writes=%u events=%u\n", cart.usbWrites, cart.usb.stage);
+    if (cart.usbWrites || cart.usb.stage || cart.usb.pending()) fail("Masked USB controller was used");
+  } else if (cart.mode == 'U') {
+    std::fprintf(stderr, "USB events=%u serviced=%u\n", cart.usb.stage, cart.usb.serviced);
+    if (cart.usb.serviced < CartUSB::enumeration || cart.usb.serviced != cart.usb.stage ||
+        cart.usb.pending() || cart.usb.causes() || !cart.usb.peer.packet.empty() ||
+        !cart.usb.peer.reply.empty()) fail("Incomplete USB transfers");
+    if (cart.network) {
+      auto& u = cart.usb;
+      std::fprintf(stderr, "ECM shared=%d ARP=%u echo=%u ZLP in=%u out=%u\n",
+                   cart.sharedIRQ, u.peer.arp, u.peer.echo, u.inZlp, u.outZlp);
+      if (!cart.sharedIRQ || !u.peer.arp || u.peer.echo != 3 || u.inZlp != 1 || u.outZlp != 1 ||
+          u.peer.dns != unsigned(cart.routed) || u.peer.remote != unsigned(cart.routed) ||
+          u.peer.dhcp != (cart.dhcp ? 3u : 0u) || u.peer.dropped != cart.rebind)
+        fail("Incomplete ECM exchange");
+    }
+  }
+  node->unload();
+  if (cart.replay && cart.replayed != 7) fail("Missed P18 EFS reads");
+  if (cart.watchPage) {
+    if (!cart.faultArmed || cart.sys != 17 || cart.ready || cart.stall ||
+        !(cart.usb.ctl & CartUSB::irqEnable))
+      fail("Missed page fault or incomplete SPI cleanup");
+    if (cart.overlap && !cart.usb.deferred) fail("USB interrupt was not deferred");
+    if (cart.ctrlLimit == ~0u)
+      return cart.panic && cart.ctrlFaults == 4 && !cart.done ? 0 : 1;
+    if (cart.ctrlFaults != cart.ctrlLimit) fail("Missing SYS_CTRL faults");
+    if (cart.stallLimit == ~0u)
+      return cart.panic && cart.stalls == 2 && !cart.done ? 0 : 1;
+    if (cart.stalls != cart.stallLimit || (!cart.stallLimit && !cart.ctrlLimit && !cart.overlap))
+      fail("Missing SPI fault or concurrent USB transfer");
+  }
+  if (trace.inject) return trace.injected && cart.panic ? 0 : 1;
+  bool expectIrq = cart.mode == 'I' || cart.mode == 'U';
+  return cart.done && expectIrq == (cart.irqs != 0) ? 0 : 1;
+}

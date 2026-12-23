@@ -1,0 +1,46 @@
+#ifndef IP64_CART_H
+#define IP64_CART_H
+#define CART_ID 0x4e363443u
+#define CAP_UART 0x0400u
+#define CAP_USB 0x0800u
+#define CAP_ADDR32 0x1000u
+#define CAP_QUIET 0x10000u
+#define CAP_IRQ 0x20000u
+#define CAP_TXBUF 0x40000u
+#define UART_CTRL 0x00
+#define UART_RXTX 0x04
+#define USB_CTRL 0x20
+#define CART_SIGNATURE 0x30
+#define CART_CAPS 0x34
+#define RX_AVAIL 1u
+#define TX_FREE 2u
+#define QUIET 0x100u
+#define RX_IRQ 0x200u
+#define RX_PENDING 0x8000u
+#define USB_ACTIVE 0x8010u
+extern unsigned n64_caps, n64_irq_mask;
+extern void n64_cart_init(void), n64_cart_arm(void);
+extern unsigned n64_write(const char *, unsigned);
+extern void ipcu_rx_ready(void);
+extern int n64_readable(void);
+extern unsigned n64_try_write(const unsigned char *, unsigned);
+extern int n64_getc(void), n64_cart_irq(void);
+extern unsigned n64_pi_lock(void);
+extern void n64_pi_unlock(unsigned), n64_pi_sync(void);
+extern void ip64_io_report(const char *, unsigned, unsigned, unsigned);
+extern int n64pi_bus_enter(char *);
+extern void n64pi_bus_leave(char *);
+extern void n64_usb_start(void);
+extern void usbn_input(int, const unsigned char *, unsigned);
+extern void usbn_input_error(int), usbn_link_reset(int), usbn_tx_done(int, int);
+extern int usbn_hw_init(int, unsigned char *);
+extern int usbn_hw_send(int, const unsigned char *, unsigned);
+extern void usbn_hw_poll(void);
+extern void usbnattach(int);
+extern int n64_usb_active;
+extern unsigned ip64_flash_info(unsigned *);
+extern int ip64_flash_read(unsigned, unsigned char *, unsigned);
+extern unsigned ip64_root_bytes;
+extern int ip64_root_probe(void);
+extern int ip64_root_read(unsigned, unsigned char *, unsigned);
+#endif

@@ -1,0 +1,2 @@
+# Unified diff context includes the original whitespace after its prefix.
+*.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof

@@ -1,0 +1,167 @@
+# Native IRIX smake. All kernel objects belong to the IP64 boot area.
+BASE=$(WORKAREA)
+SRC=$(BASE)/../n64
+CFG=$(SRC)/ip64
+KERN=$(BASE)/irix/kern
+WORK=$(KERN)/IP64O32bootarea
+STAGE=$(ROOT)/usr/sysgen/IP64O32boot
+RULES=$(SRC)/Makefile.indy
+KCFLAGS=-D_PAGESZ=4096 -D_KERNEL -DSTATIC=static -D_MP_NETLOCKS -DMP_STREAMS=1 -DSP -DIP64 -DR4000 -I.. -I. -I$(CFG) -G 8 -Wc,-pic0 -non_shared -nostdinc -I$(ROOT)/usr/include -I/usr/include -mips2 -o32 -O2
+KAFLAGS=-non_shared -mips3 -32 -Wb,-pic0
+MLFLAGS=$(KAFLAGS) -D_PAGESZ=4096 -D_KERNEL -DSTATIC=static -D_MP_NETLOCKS -DMP_STREAMS=1 -DSP -DIP64 -DR4000 -I. -I.. -nostdinc -I$(ROOT)/usr/include -I/usr/include -G 8 -O2
+TLBOBJS=csu.o spl.o tlb.o process.o utlbmiss.o fullfault.o backtouser.o kmiss.o systrap.o intrnorm.o
+CART_POLL=0
+CART_USB=1
+VAR_KB=128
+BOARD=romfs.o flash.o usbecm.o usbn.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o
+VAROBJS=vardisk.o ram.o
+VECTORS=-u utlbmiss -u first_address -u VEC_tlbmiss -u VEC_tlbmod -u VEC_addrerr -u VEC_ibe -u VEC_dbe -u VEC_trap -u VEC_cpfault -u VEC_int -u VEC_unexp -u VEC_nofault -u VEC_breakpoint -u VEC_fpe -u _physmem_start
+CPU=-u icode -u resume -u _hook_exceptions -u getrand -u dumptlb -u invaltlb -u atomicAddInt -u __ll_div -u __ll_mul -u __ll_bit_extract -u __ll_bit_insert -u ust_init -u in_cksum_sub -u hwperf_init -u bcopy -u bitlock_set -u tlbdropin -u otherprda -u tlbwired -u baerror -u cause_desc -u startrtclock
+
+all: unix.n64
+	elfdump -o unix.n64
+
+# The native build prepares overlay/ from board.patch before invoking smake.
+ml/ml.h: overlay/ml/ml.h
+	mkdir -p ml
+	cp overlay/ml/ml.h $@
+
+csu.o: overlay/ml/csu.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ overlay/ml/csu.s
+
+spl.o: overlay/ml/spl.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ overlay/ml/spl.s
+
+tlb.o: overlay/ml/tlb.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ overlay/ml/tlb.s
+
+process.o: overlay/ml/process.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ overlay/ml/process.s
+
+utlbmiss.o: ../ml/utlbmiss.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ ../ml/utlbmiss.s
+
+fullfault.o: ../ml/LOCORE/fullfault.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ ../ml/LOCORE/fullfault.s
+
+backtouser.o: ../ml/LOCORE/backtouser.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ ../ml/LOCORE/backtouser.s
+
+kmiss.o: ../ml/LOCORE/kmiss.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ ../ml/LOCORE/kmiss.s
+
+systrap.o: ../ml/LOCORE/systrap.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ ../ml/LOCORE/systrap.s
+
+intrnorm.o: ../ml/LOCORE/intrnorm.s ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ ../ml/LOCORE/intrnorm.s
+
+ml.a: $(TLBOBJS)
+	ar cr $@ $(TLBOBJS)
+
+entry.o: $(SRC)/entry.s $(RULES) assym.h ml/ml.h
+	/usr/bin/as $(MLFLAGS) -o $@ $(SRC)/entry.s
+
+cache.o: $(CFG)/cache.s $(RULES)
+	/usr/bin/as $(KAFLAGS) -o $@ $(CFG)/cache.s
+
+sync_o32.o: $(BASE)/../sync_o32.s
+	/usr/bin/as $(KAFLAGS) -o $@ $(BASE)/../sync_o32.s
+
+cart.o: $(CFG)/cart.c $(CFG)/cart.h $(CFG)/video.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -DIP64_CART_POLL=$(CART_POLL) -DIP64_CART_USB=$(CART_USB) -c $(CFG)/cart.c -o $@
+
+video.o: $(CFG)/video.c $(CFG)/video.h $(BASE)/../font.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -I$(BASE)/.. -c $(CFG)/video.c -o $@
+
+early.o: $(SRC)/early.c $(CFG)/cart.h $(CFG)/video.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(SRC)/early.c -o $@
+
+IP64.o: $(CFG)/IP64.c $(CFG)/IP64.h $(CFG)/video.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(CFG)/IP64.c -o $@
+
+startup.o: overlay/os/startup.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c overlay/os/startup.c -o $@
+
+main.o: overlay/os/main.c $(CFG)/rootcheck.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c overlay/os/main.c -o $@
+
+subr.o: overlay/os/subr.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c overlay/os/subr.c -o $@
+
+# Previous diagnostic builds replaced these members in the cached archives.
+# Compile from the configured tree, ignoring any generated .c files in the boot area.
+vfs.o: ../os/vfs.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c ../os/vfs.c -o $@
+
+lookup.o: ../os/lookup.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c ../os/lookup.c -o $@
+
+printf.o: ../os/printf.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c ../os/printf.c -o $@
+
+page.o: ../os/page.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c ../os/page.c -o $@
+
+uthread.o: ../os/uthread.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c ../os/uthread.c -o $@
+
+strmon.o: ../io/streams/strmon.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c ../io/streams/strmon.c -o $@
+
+stream.a: strmon.o
+	ar cr $@ strmon.o
+
+exit.o: overlay/os/exit.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c overlay/os/exit.c -o $@
+
+region.o: overlay/os/as/region.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -I../os/as -c overlay/os/as/region.c -o $@
+
+os.a: startup.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o
+	ar cr $@ startup.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o
+
+FORCE:
+
+vardisk.o: $(CFG)/vardisk.c $(RULES) FORCE
+	/usr/bin/cc $(KCFLAGS) -DIP64_VAR_KB=$(VAR_KB) -c $(CFG)/vardisk.c -o $@
+
+ram.o: overlay/io/ram.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c overlay/io/ram.c -o $@
+
+efs_vfsops.o: overlay/fs/efs/efs_vfsops.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -I../fs/efs -c overlay/fs/efs/efs_vfsops.c -o $@
+
+efs.a: efs_vfsops.o
+	ar cr $@ efs_vfsops.o
+
+kernel.o: $(BOARD) $(VAROBJS) ml.a btool_lib.o prsgi.o
+	/usr/bin/ld -G 8 -woff 84,47,39,17 -mips3 -o32 -nostdlib -r -o $@ $(BOARD) $(VAROBJS) $(VECTORS) $(CPU) ml.a btool_lib.o prsgi.o
+
+system.ip64: $(CFG)/system
+	sed 's|@KERN@|$(KERN)|g;s|@CFG@|$(CFG)|g' $(CFG)/system > $@
+
+# These lboot master files are inputs. Suppress smake's .c executable rule.
+$(CFG)/cartuart $(CFG)/romdisk:
+	test -s $@
+
+unix.n64: cartuart.o $(CFG)/cartuart $(CFG)/romdisk romdisk.o kernel.o os.a stream.a efs.a system.ip64 $(CFG)/link $(CFG)/cc-master $(CFG)/empty-edt.patch
+	bash $(CFG)/link
+
+usbecm.o: $(SRC)/usbecm.c $(CFG)/cart.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(SRC)/usbecm.c -o $@
+
+usbn.o: $(CFG)/usbn.c $(CFG)/cart.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(CFG)/usbn.c -o $@
+
+flash.o: $(CFG)/flash.c $(CFG)/cart.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(CFG)/flash.c -o $@
+
+romfs.o: $(CFG)/romfs.c $(CFG)/cart.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(CFG)/romfs.c -o $@
+
+romdisk.o: $(CFG)/romdisk.c $(CFG)/cart.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(CFG)/romdisk.c -o $@
+
+cartuart.o: $(CFG)/cartuart.c $(CFG)/cart.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(CFG)/cartuart.c -o $@

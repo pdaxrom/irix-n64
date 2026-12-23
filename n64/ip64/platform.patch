@@ -1,0 +1,1230 @@
+--- a/irix/kern/kcommondefs
++++ b/irix/kern/kcommondefs
+@@ -22,6 +22,9 @@
+ # EVEREST
+ OBJECT_STYLE=64_M3
+ 
++#elif $(CPUBOARD) == "IP64"
++OBJECT_STYLE=32_M2
++ASTYLE=-mips3 -32 -Wb,-diag
+ #elif $(CPUBOARD) == "IP20"
+ #if $(COMPILATION_MODEL) == "N32"
+ OBJECT_STYLE=N32_M3
+--- a/irix/kern/sys/cpu.h
++++ b/irix/kern/sys/cpu.h
+@@ -20,6 +20,10 @@
+ 
+ /* CPU type definitions for cputype */
+ 
++#define CPU_IP64 64
++#if IP64
++#include <sys/IP64.h>
++#endif
+ #define CPU_IP19	19	/* R4400 multiprocessor */
+ #define CPU_IP20	20	/* Indigo with 50/75 Mhz R4000 */
+ #define CPU_IP21	21	/* R8000 multiprocessor */
+--- a/irix/kern/sys/loaddrs.h
++++ b/irix/kern/sys/loaddrs.h
+@@ -1,5 +1,8 @@
+ #ident "$Revision: 1.26 $"
+ 
++#ifdef IP64
++#include <sys/IP64.h>
++#endif
+ #ifdef IP19
+ #include <sys/EVEREST/IP19addrs.h>
+ #endif
+--- a/irix/kern/sys/sbd.h
++++ b/irix/kern/sys/sbd.h
+@@ -145,7 +145,11 @@
+ #define	NTLBENTRIES	64
+ #endif
+ #if R4000
+-#define	NTLBENTRIES	48
++#if IP64
++#define NTLBENTRIES 32
++#else
++#define NTLBENTRIES 48
++#endif
+ #endif
+ #define MAX_NTLBENTRIES NTLBENTRIES
+ #endif /* R10000 && R4000 */
+@@ -420,7 +424,7 @@
+ #define SR_CRIME_INT_ON		0x00000400
+ #endif
+ 
+-#if IP20 || IP22 || IP28 || IP32 || IPMHSIM
++#if IP20 || IP22 || IP28 || IP32 || IPMHSIM || IP64
+ /*
+  * The following value is used as a flag to indicate whether
+  * a status register value is saved in the pda.  This is for
+--- a/irix/kern/sys/immu.h
++++ b/irix/kern/sys/immu.h
+@@ -169,7 +169,7 @@
+ #endif
+ 
+ #if R4000 || IP28 || IP32
+-#if defined(IP20) || defined(IP22) || defined(IP28) || defined(IPMHSIM)
++#if defined(IP20) || defined(IP22) || defined(IP28) || defined(IPMHSIM) || defined(IP64)
+ typedef struct pte {
+         uint    pte_dirty : 1,  /* SW: page dirty bit */
+                 pte_sv : 1,     /* SW: page valid bit */
+@@ -834,7 +834,7 @@
+ 
+ /* Page descriptor (table) entry field masks */
+ 
+-#if defined(IP20) || defined(IP22) || defined(IP28) || defined(IP32) || defined(IPMHSIM)
++#if defined(IP20) || defined(IP22) || defined(IP28) || defined(IP32) || defined(IPMHSIM) || defined(IP64)
+ 
+ #define	PG_CACHMASK	0x00000038	/* cache coherency algorithm */
+ #define	PG_CACHSHFT	3		/* position in pte_t */
+@@ -1808,7 +1808,11 @@
+ #define	SMALLMEM_K1_PFNMAX	((0x10000000 >> PNUMSHFT) - 1)
+ #define	SMALLMEM_PFNMAX		SMALLMEM_K1_PFNMAX
+ #else
+-#if IP20 || IP22 || IP26 || IP28 || IP30 || SN0
++#if IP64
++#define SMALLMEM_PFNMAX 2047
++#define SMALLMEM_K0_PFNMAX SMALLMEM_PFNMAX
++#define SMALLMEM_K1_PFNMAX SMALLMEM_PFNMAX
++#elif IP20 || IP22 || IP26 || IP28 || IP30 || SN0
+ #define SMALLMEM_PFNMAX		((K0SEG_SIZE >> PNUMSHFT) - 1)
+ #define SMALLMEM_K0_PFNMAX	SMALLMEM_PFNMAX
+ #define SMALLMEM_K1_PFNMAX	SMALLMEM_PFNMAX
+--- a/irix/kern/ml/Makefile
++++ b/irix/kern/ml/Makefile
+@@ -71,6 +71,10 @@
+ #endif
+ #endif
+ 
++#if $(CPUBOARD) == "IP64"
++MACHDEP_CSRCS+=timer.c timer_r4000.c ip64_desc.c
++MACHDEP_ASRCS+=tlb.s spl.s
++#endif
+ #if $(CPUBOARD) == "IP20"
+ MACHDEP_CSRCS+=IP20.c arcs.c delay.c error.c timer.c \
+ 	timer_8254.c pio.c mcparity.c upgraph.c
+@@ -186,7 +190,6 @@
+ 	  in_cksum_sub.s addrprobe.s asmsubr.s checkfp.s \
+ 	  $(MACHDEP_ASRCS) $(ARCHDEP_ASRCS)
+ #if $(CPUARCH) != "BEAST"
+-ML_ASRCS+=cacheops.s
+ #endif
+ ML_OBJS=${ML_CSRCS:.c=.o} ${ML_ASRCS:.s=.o}
+ $(ML_NAME):$(ML_NAME)($(ML_OBJS)) MAKELIB
+--- a/irix/kern/io/Makefile
++++ b/irix/kern/io/Makefile
+@@ -45,6 +45,10 @@
+ 	vme.c vdma.c \
+ 	dbg.c idbgentry.c idbgactlog.c
+ IO_ASRCS=hwcopy.s
++#if $(CPUBOARD) == "IP64"
++IO_CSRCS=alenlist.c dma.c ddi.c devsupport.c sgset.c idbgentry.c idbgactlog.c
++IO_ASRCS=
++#endif
+ IO_OBJS=${IO_CSRCS:.c=.o} ${IO_ASRCS:.s=.o} 
+ $(IO_NAME):$(IO_NAME)($(IO_OBJS)) MAKELIB
+ 
+--- a/irix/kern/ml/genassym.c
++++ b/irix/kern/ml/genassym.c
+@@ -880,7 +880,7 @@
+ 
+ #endif /* BEAST */
+ 
+-#if R4000
++#if R4000 && !IP64
+ 	/* Some stuff for the Ecc handler */
+ 	PHEX("CACHE_ERR_EFRAME", CACHE_ERR_EFRAME)
+ 	PHEX("CACHE_ERR_ECCFRAME", CACHE_ERR_ECCFRAME)
+--- a/irix/kern/ml/LOCORE/Makefile
++++ b/irix/kern/ml/LOCORE/Makefile
+@@ -24,9 +24,7 @@
+ #if $(CPUARCH) == "R4000"
+ ARCHDEP_ASRCS=vec_fpe.s
+ #if (! defined(_NO_R4000))
+-ARCHDEP_ASRCS+=R4Kvce.s
+ #endif
+-ARCHDEP_ASRCS+=ecc_exc.s ecc_vec.s
+ #endif
+ 
+ #if $(CPUARCH) == "R10000"
+--- a/irix/kern/ml/spl.s
++++ b/irix/kern/ml/spl.s
+@@ -62,6 +62,13 @@
+  * These definitions should go into a per platform header file
+  * when I have time to do some more cleaning up.
+  */
++#if IP64
++#define SR_HI_MASK SR_IMASK8
++#define SR_PROF_MASK SR_IMASK8
++#define SR_ALL_MASK SR_IMASK8
++#define SR_IBIT_HI SR_IBIT8
++#define SR_IBIT_PROF SR_IBIT8
++#endif
+ #if IP20 || IP22 || IP28
+ #define SR_HI_MASK	SR_IMASK5
+ #define SR_PROF_MASK	SR_IBIT7
+@@ -197,7 +204,7 @@
+ #endif			
+ 
+ 
+-#if IP20 || IP22 || IP27 || IP28 || IP30 || IPMHSIM || IP33
++#if IP20 || IP22 || IP27 || IP28 || IP30 || IPMHSIM || IP33 || IP64
+ /* IP20/IP22/IP28 spls
+  *
+  * The IP20/IP22/IP28 have two sets of local interrupts: high and low priority.
+--- a/irix/kern/ml/csu.s
++++ b/irix/kern/ml/csu.s
+@@ -43,396 +43,7 @@
+ RAOFF=		STARTFRM-(1*SZREG)
+ FPOFF=		STARTFRM-(2*SZREG)
+ 
+-NESTED(start, STARTFRM, zero)
+-	/*
+-	 * Kernel initialization
+-	 *
+-	 * Now on prom stack; a0, a1, and a2 contain argc, argv, and environ
+-	 * from boot.
+-	 */
+-	LA	gp,_gp			# don't forget gp!
+-
+-#ifdef MAPPED_KERNEL
+-#ifdef SN0
+-	.set noreorder
+-	move	s0, a0			# Save a0 value
+-	move	s1, a1			# Save a1 value
+-	GET_NASID_ASM(a0)		# Get master NASID
+-	move	a1, a0			# Map both text and data to our NASID
+-
+-	jal	mapped_kernel_setup_tlb	# Set up kernel text and data TLB
+-					# entries.
+-	move	t0, zero	
+-	LA	t0, 1f			# Load the link address for label 1f
+-	jr	t0			# Jump to our link (mapped) address
+-	nop
+-1:
+-	nop
+-	move	a0, s0			# Restore a0 value
+-	move	a1, s1			# Restore a1 value
+-	.set reorder
+-#else /* !SN0 */
+-#if defined(IP19) || defined(IP25)
+-	/* This is for EVMK kernels intended for testing multi-kernel IP19 */
+-
+-	.set noreorder
+-	move	s0, a0			# Save a0 value
+-	move	s1, a1			# Save a1 value
+-	move	s2, a2			# Save a2 value
+-	
+-	move	a0, zero		# Get master NASID (actually physaddr)
+-	move	a1, a0			# Map both text and data to our NASID
+-
+-	jal	mapped_kernel_setup_tlb	# Set up kernel text and data TLB
+-					# entries.
+-	move	t0, zero	
+-	LA	t0, 1f			# Load the link address for label 1f
+-	jr	t0			# Jump to our link (mapped) address
+-	nop
+-1:
+-	nop
+-	move	a0, s0			# Restore a0 value
+-	move	a1, s1			# Restore a1 value
+-	move	a2, s2
+-	.set reorder
+-#else /* !IP19 */	
+-	Bomb!	Mapped kernels are currently only supported on SN0.
+-#endif /* !IP19 */	
+-#endif /* !SN0 */
+-#endif /* MAPPED_KERNEL */
+-
+-#if defined(EVEREST) && defined(MULTIKERNEL)
+-	jal	evmk_multicell_start
+-#endif /* EVEREST && MULTIKERNEL */	
+-#if TFP
+-	/* Initialize wired register so HW can check valid bits on first
+-	 * ktlbmiss (RTL simulator didn't like uninitialized values --
+-	 * not a bad idea to init it anyway).
+-	 */
+-	.set	noreorder
+-	DMFC0(k0, C0_CONFIG)
+-	and	k0, ~CONFIG_ICE	# Turn off "Inhibit Count during Exception" bit
+-	DMTC0(k0, C0_CONFIG)
+-
+-	DMTC0( zero, C0_WIRED )
+-	DMTC0( zero, C0_COUNT )
+-	DMTC0( zero, C0_CAUSE )	/* clear potential left-over VCI/BE */
+-#if EVEREST
+-	LI	k0,EV_CERTOIP
+-	li	k1,0x3fff	/* clear pending timeouts */
+-	sd	k1,0(k0)
+-	
+-	/* mdeneroff says we should run IP21 at low3v */
+-	
+-	li	t0, EV_VCR_LOW3V
+-	LI	t1, EV_VOLTAGE_CTRL
+-	sd	t0, (t1)
+-#endif
+-	LI	k0,SR_DEFAULT
+-	MTC0(k0,C0_SR)		/* set pg size, clear EXL so ktlbmiss works */
+-#if IP26
+-	lw	k0,ip26_sr_mask
+-	DMTC0( k0, C0_WORK1 )	/* IP26 spl mask */
+-#endif
+-	.set	reorder
+-#elif _MIPS_SIM == _ABI64 /* and !TFP */
+-	.set	noreorder
+-	/* Make sure the KX bit is on. */
+-	MFC0(k0,C0_SR)
+-	LI	k1, SR_KERN_SET
+-	or	k0, k1
+-	MTC0(k0,C0_SR)
+-	NOP_1_4
+-
+-	/* Now modify PC so we're running out of K0 space */
+-	LA	k1, 1f		/* We may have been loaded from a
+-				 * 32-bit prom.  If so, we're running in
+-				 * compatibility space (0x80000000).
+-				 */
+-	nop
+-	j	k1
+-	NOP_1_2
+-1:
+-	NOP_0_4
+-	.set	reorder
+-#endif /* TFP */
+-#if defined(_RUN_UNCACHED) && !defined(TFP) 
+-	.set	noreorder
+-	mfc0	a0,C0_CONFIG
+-	NOP_0_4
+-	and	a0,~CONFIG_K0
+-	ori	a0,CONFIG_UNCACHED
+-	mtc0	a0,C0_CONFIG
+-	NOP_0_4
+-	.set	reorder
+-#endif /* _RUN_UNCACHED */
+-
+-#if defined(SABLE) && defined(SN)
+-	.set	noreorder
+-	# Only let one processor run the master code.
+-	LA	k0, sable_mastercounter
+-
+-XLEAF(sable_increment_counter)
+-
+-	# Increment the counter
+-2:	ll	a0, (k0)
+-        add     k1, a0, 1
+-        sc      k1, (k0)
+-        beqz    k1, 2b;
+-        nop
+-
+-	beqz	a0, 3f
+-	nop
+-
+-	# We're a slave.
+-	LA	k0, slave_loop
+-	jr	k0
+-	nop
+-	.set	reorder
+-3:
+-
+-#endif
+-
+-	.globl eintstack		/* end of interrupt stack  */
+-	PTR_L	sp,eintstack
+-#if SABLE_RTL
+-	/* RTL simulator does not init the register file.
+-	 * Init a0 through a3 for environment info from "prom".
+-	 * Init "saved" registers in case they're accessed before we
+-	 * actually use them.
+-	 */
+-	move	a0,zero
+-	move	a1,zero
+-	move	a2,zero
+-	move	a3,zero
+-	move	s0,zero
+-	move	s1,zero
+-	move	s2,zero
+-	move	s3,zero
+-	move	s4,zero
+-	move	s5,zero
+-	move	s6,zero
+-	move	s7,zero
+-	move	s8,zero
+-	PTR_L	sp,eintstack		# make sure stack set up
+-#endif	/* SABLE_RTL */
+-	sw	a0,_argc
+-
+-	PTR_S	a1,_argv
+-	PTR_S	a2,_envirn
+-
+-#if !SABLE_RTL || SABLE_SYMMON
+-#if _K64PROM32
+-	#transform the SPB to 64-bit;  this must be done
+-	#very early, so that exception vector can be stored in SPB
+-	jal	swizzle_SPB
+-#endif
+-#if IP19
+-	jal	ip19_cache_init
+-#endif
+-#ifdef IP28
+-	/* Ensure K0 compat is cached (for now?).
+-	 */
+-#if !defined(_RUN_UNCACHED)
+-	.set	noreorder
+-	mfc0	a0,C0_CONFIG
+-	and	a0,~CONFIG_K0
+-	or	a0,CONFIG_NONCOHRNT
+-	mtc0	a0,C0_CONFIG
+-	.set	reorder
+-#endif
+-
+-	/* Initialize IP28 ECC springboard.
+-	 */
+-	LA	a0,ecc_springboard
+-	LI	a1,K0_RAMBASE|ECC_SPRING_BOARD
+-	li	a2,0x400		# max size (much less now)
+-	jal	bcopy
+-	LI	a1,K0_RAMBASE|ECC_SPRING_BOARD
+-	.set	noreorder
+-	cache	CACH_SD|C_HWBINV,0*CACHE_SLINE_SIZE(a1)
+-	cache	CACH_SD|C_HWBINV,1*CACHE_SLINE_SIZE(a1)
+-	cache	CACH_SD|C_HWBINV,2*CACHE_SLINE_SIZE(a1)
+-	cache	CACH_SD|C_HWBINV,3*CACHE_SLINE_SIZE(a1)
+-	cache	CACH_SD|C_HWBINV,4*CACHE_SLINE_SIZE(a1)
+-	cache	CACH_SD|C_HWBINV,5*CACHE_SLINE_SIZE(a1)
+-	cache	CACH_SD|C_HWBINV,6*CACHE_SLINE_SIZE(a1)
+-	cache	CACH_SD|C_HWBINV,7*CACHE_SLINE_SIZE(a1)
+-	.set	reorder
+-#endif	/* IP28 */
+-
+-	lw	a0,_argc
+-	PTR_L	a1,_argv
+-	PTR_L	a2,_envirn
+-	LA	a3,dbg_start		# location dbgmon will jump to
+-
+-
+-	jal	_check_dbg
+-	/*
+-	 * return here after possibly going to dbgmon and back.
+-	 */
+-dbg_start:
+-	
+-#if (EVEREST && !SABLE) || (IP30 && MP)
+-	/*
+-	 * Start the slaves in the kernel slave loop(stackless) as
+-	 * soon as possible.
+-	 */
+-	jal	start_slave_loop
+-#endif /* EVEREST */
+-	LA	gp,_gp			# bug in symmon? need to do this again!
+-	
+-	PTR_L	a1,_argv
+-	PTR_L	a2,_envirn
+-	PTR_L	sp,eintstack		# make sure stack set up
+-	lw	v0,dbgmon_loadstop	# check for stopping if dbgmon
+-	beq	zero,v0,dont_stop	# really loaded
+-	LA	a0,_quiet
+-	jal	debug
+-#endif /* !SABLE_RTL || SABLE_SYMMON */
+-dont_stop:
+-	lw	a0,_argc
+-	REG_S	zero,RAOFF(sp)		# zero old ra for debuggers
+-	REG_S	zero,FPOFF(sp)		# zero old fp for debuggers (???)
+-	.set 	noreorder
+-#if TFP
+-	DMTC0(zero,C0_TLBHI)
+-	NOINTS(a3,C0_SR)		# paranoid
+-	DMTC0(zero,C0_ICACHE)		# init IASID
+-	/* Here we load a value into C0_WIRED which will allow us to wire
+-	 * the PDA, U area, and kernel stack.  Assumes that they are all
+-	 * in distinct congruence classes.
+-	 */
+-	LI	a3,(((PDAPAGE>>PNUMSHFT)&WIRED_MASK)|WIRED_VMASK)<<WIRED_SHIFT0
+-	LI	v0,((((KSTACKPAGE)>>PNUMSHFT)&WIRED_MASK)|WIRED_VMASK)<<WIRED_SHIFT2
+-	or	a3,v0
+-	DMTC0(a3,C0_WIRED)
+-
+-	LI	a3,KPTEBASE
+-	DMTC0(a3,C0_KPTEBASE)		# For quick reference by utlbmiss
+-
+-#if EVEREST
+-	LI	a3,EV_CEL
+-	DMTC0(a3,C0_CEL)		# For quick reference by exception code
+-#endif
+-#endif	/* TFP */
+-#if R4000 || R10000
+-	MTC0(zero, C0_CAUSE)
+-	DMTC0_NO_HAZ(zero,C0_TLBHI)
+-	NOINTS(a3,C0_SR)		# paranoid
+-
+-#ifdef SN0
+-	MFC0(k0,C0_SR)
+-	LI	k1, SR_BEV
+-	or	k0, k1
+-	MTC0(k0,C0_SR)
+-#endif
+-
+-#ifdef R4600
+-	nop
+-	mfc0	a3,C0_PRID
+-	NOP_0_4
+-	.set	reorder
+-	and	a3,C0_IMPMASK
+-	subu	a3,(C0_IMP_R4600 << C0_IMPSHIFT)
+-	beqz	a3,98f
+-	subu	a3,((C0_IMP_R4700 << C0_IMPSHIFT) - (C0_IMP_R4600 << C0_IMPSHIFT))
+-	beqz	a3,98f
+-#ifdef TRITON	
+-	subu	a3,((C0_IMP_TRITON << C0_IMPSHIFT) - (C0_IMP_R4700 << C0_IMPSHIFT))
+-	beqz	a3,98f
+-	subu	a3,((C0_IMP_RM5271 << C0_IMPSHIFT) - (C0_IMP_TRITON << C0_IMPSHIFT))
+-	beqz	a3,98f
+-	nop
+-#endif /* TRITON */
+-	.set	noreorder
+-#endif
+-	mtc0	zero,C0_WATCHLO		# No watch point exceptions.
+-	mtc0	zero,C0_WATCHHI
+-#ifdef R4600
+-98:
+-#endif
+-	li	a3,TLBPGMASK_MASK
+-	mtc0	a3,C0_PGMASK
+-	li	a3,NWIREDENTRIES
+-	mtc0	a3,C0_TLBWIRED		# Number of wired tlb entries
+-#if _MIPS_SIM == _ABI64
+-	# pairs of 4-byte ptes
+-	LI	v0,KPTEBASE<<(KPTE_TLBPRESHIFT+PGSHFTFCTR)
+-#if R10000
+-	DMTC0(v0,C0_EXTCTXT)
+-	LI	v0,FRAMEMASK_MASK
+-	DMTC0(v0,C0_FMMASK)
+-#else
+-	DMTC0(v0,C0_CTXT)
+-#endif /* R10000 */
+-#else
+-	# pairs of 4-byte ptes (use dli so ragnarok assembler doesn't complain)
+-	dli	v0,-((-KPTEBASE)<<(KPTE_TLBPRESHIFT+PGSHFTFCTR))
+-	mtc0	v0,C0_CTXT
+-#endif
+-#endif	/* R4000 || R10000 */
+-
+-/* BEAST */
+-
+-#if defined (BEAST)
+-	NOINTS( a3, C0_SR )			# paranoid
+-	DMTC0( zero, C0_ICACHE )		# init IASID
+-	DMTC0( zero, C0_TLBHI )
+-	DMTC0( zero, C0_COUNT )
+-	DMTC0( zero, C0_CAUSE )
+-	DMTC0( zero, C0_ECC )
+-
+-	LI	v0, DEFAULT_PAGE_SIZE		# default tlb page size
+-	DMTC0( v0, C0_KPS)			# per set.
+-	DMTC0( v0, C0_UPS)
+-#endif /* BEAST */
+-
+-	
+-#if EVEREST && TFP
+-	jal	init_interrupts
+-	nop
+-#endif
+-#if IP19
+-	/* On second-NMI we're supposed to enter POD mode.  But the IP19
+-	 * cpu proms assume that FP register 3 points to the epcuart.
+-	 * In order to make this work, we save the prom's FP register 3
+-	 * so that it can be reloaded on NMI.
+-	 */
+-	mfc0	v0, C0_SR
+-	li	v1, (SR_CU1|SR_FR)
+-	or	v1,v0
+-	mtc0	v1, C0_SR
+-	nop
+-	nop
+-	nop
+-	nop
+-	mfc1	v1, $f3
+-	nop
+-	nop
+-	nop
+-	nop
+-	sd	v1, pod_nmi_fp3
+-	mtc0	v0, C0_SR
+-#endif		
+-	.set 	reorder
+-	LA	gp,_gp
+-	jal	mlsetup			# called mlsetup(argc, argv, environ)
+-
+-	move	sp,v0
+-	li	v0,PDA_CURKERSTK
+-	sb	v0,VPDA_KSTACK(zero)	# running on kernel stack
+-	jal	main
+-	/* NOTREACHED */
+-	/*
+-	 * We return here from proc1 and
+-	 * should be set up and running as tlbpid 1.  The
+-	 * icode should already be copied into the user data space starting
+-	 * at USRDATA.  Initial register values don't matter, the GP won't
+-	 * be referenced.  The following should enter user mode for the first
+-	 * time.
+-	 */
+-EXPORT(proc1)
++LEAF(proc1)
+ #if IP32
+ 	# Set the spl subsystem to level 0
+ 	# load CRIME interrupt mask register with mask for level 0
+@@ -469,7 +80,7 @@
+ 	NOP_1_4
+ 	eret
+ 	.set	reorder
+-	END(start)
++	END(proc1)
+ 
+ /*
+  * create refs for symbols needed by final ld.
+--- a/irix/kern/ml/LOCORE/gen_exc.s
++++ b/irix/kern/ml/LOCORE/gen_exc.s
+@@ -61,7 +61,7 @@
+ 	and	k0,CAUSE_EXCMASK	# isolate exception cause
+ 	beq	k0,zero,is_intr
+ 	xori	k0,EXC_SYSCALL		# BDSLOT
+-#if R4000 && (! defined(_NO_R4000))
++#if 0
+ 	bne	k0,zero,1f
+ 	xori	k0,EXC_VCED^EXC_SYSCALL	# BDSLOT - restore k0
+ 	
+--- a/irix/kern/ml/LOCORE/kmiss.s
++++ b/irix/kern/ml/LOCORE/kmiss.s
+@@ -1254,7 +1254,7 @@
+ #endif
+ #if IP32
+ 	ori	k1, (PG_G|PG_VR|PG_M|PG_NONCOHRNT)
+-#elif MCCHIP || IPMHSIM
++#elif MCCHIP || IPMHSIM || IP64
+ #if IP20_MC_VIRTUAL_DMA
+ 	ori	k1, (PG_G|PG_VR|PG_M|PG_COHRNT_EXLWR)
+ #else
+--- a/irix/kern/ml/asmsubr.s
++++ b/irix/kern/ml/asmsubr.s
+@@ -431,7 +431,7 @@
+  * guarantee that the write really went out
+  */
+ LEAF(flushbus)
+-	wbflushm
++	sync
+ 	.set noreorder
+ 	nop	# 2.10 assembler says it is needed....
+ 	j	ra
+--- a/irix/kern/ml/timer.c
++++ b/irix/kern/ml/timer.c
+@@ -139,7 +139,7 @@
+ extern void ackrtclock_8254();
+ #endif /* IPMHSIM */
+ 
+-#if IP22 || IP32 || IPMHSIM
++#if IP22 || IP32 || IPMHSIM || IP64
+ static void (*__startrtclock)(void);
+ static void (*__stopclocks)(void);
+ #ifdef DEBUG
+@@ -147,7 +147,7 @@
+ #endif
+ static void (*__startkgclock)(void);
+ static void (*__slowkgclock)(void);
+-static void (*__r4kcount_intr)(void);
++static void (*__r4kcount_intr)(struct eframe_s *);
+ static void (*__ackkgclock)(void);
+ static void (*__ackrtclock)(void);
+ 
+@@ -159,7 +159,7 @@
+ 	if (!first_timer) {
+ 		return;
+ 	}
+-#if !defined(IP32) && !defined(IPMHSIM)
++#if !defined(IP32) && !defined(IPMHSIM) && !defined(IP64)
+ 	if (is_ioc1 ()) {	/* The 8254 timer is broken on ioc1 */
+ 		__startrtclock = startrtclock_r4000;
+ 		__stopclocks = stopclocks_r4000;
+@@ -263,7 +263,7 @@
+ 		}
+ 	}
+ #endif
+-	(*__r4kcount_intr) ();
++	(*__r4kcount_intr) (ep);
+ 	LOG_TSTAMP_EVENT(RTMON_INTR, TSTAMP_EV_INTREXIT,
+ 			 TSTAMP_EV_CPUCOUNTER_INTR, NULL, NULL, NULL);
+ }
+@@ -715,7 +715,7 @@
+ 	return(callout_time);
+ }
+ 
+-#ifdef R4000
++#if R4000 && !IP64
+ extern volatile uint call_cleanup;
+ extern volatile uint in_cleanup;
+ extern void ecc_cleanup(void);
+@@ -779,7 +779,7 @@
+ void
+ timein(void)
+ {
+-#ifdef R4000
++#if R4000 && !IP64
+ 	uint ospl;
+ #endif
+ 
+@@ -795,7 +795,7 @@
+ 		private.p_timein &= ~PDA_TIMEIN;
+ 		timein_body(&CALLTODO(cpuid()));
+ 	}
+-#ifdef R4000
++#if R4000 && !IP64
+ 	ospl = splecc();
+ 	if (call_cleanup && !in_cleanup) {
+ 		splxecc(ospl);
+@@ -1095,7 +1095,7 @@
+ }
+ 
+ 
+-#if defined(MCCHIP) || defined(IP32) || defined(IPMHSIM)
++#if defined(MCCHIP) || defined(IP32) || defined(IPMHSIM) || defined(IP64)
+ /*
+  * This function returns the size of the cycle counter
+  */
+--- a/irix/kern/ml/timer_r4000.c
++++ b/irix/kern/ml/timer_r4000.c
+@@ -347,7 +347,7 @@
+ void
+ ackkgclock_r4000(void)
+ {
+-#ifndef IP32
++#if !IP32 && !IP64
+ 	if (first_call)
+ #ifdef IPMHSIM
+ 		if (! use_sableio)
+@@ -359,7 +359,7 @@
+ void
+ ackrtclock_r4000(void)
+ {
+-#ifndef IP32
++#if !IP32 && !IP64
+ 	if (first_call)
+ #ifdef IPMHSIM
+ 		if (! use_sableio)
+--- a/irix/kern/ml/R4Kasm.s
++++ b/irix/kern/ml/R4Kasm.s
+@@ -38,7 +38,7 @@
+ 	j	ra
+ 	END(set_r4k_compare)
+ 
+-#if IP22 || IP32 || IPMHSIM
++#if IP22 || IP32 || IPMHSIM || IP64
+ LEAF(_get_r4k_counter)
+ 	.set	noreorder
+ 	mfc0	v0,C0_COUNT		/* Read the Count register. */
+--- a/irix/kern/os/main.c
++++ b/irix/kern/os/main.c
+@@ -244,7 +244,6 @@
+ 	device_driver_init,	/* initialize device driver infrastructure */
+ 	calloutinit,		/* callout tables */
+ 	inventinit,		/* inventory */
+-	vme_init,		/* vme ACK init - BEFORE spl lowers */
+ #if EVEREST || IP20 || IP22 || IP26 || IP28
+ 	wd93_init,		/* to quiet interrupts before enabled */
+ #endif
+--- a/irix/kern/os/mload.c
++++ b/irix/kern/os/mload.c
+@@ -2690,7 +2690,6 @@
+ 
+ 			}
+ 			/* Initialize adap and io interrupt level. */
+-			if (!vme_init_adap (edtp))
+ 				return MERR_BADADAP;
+ 
+ 		} else if ((edtp->e_bus_type == ADAP_GIO) || (edtp->e_bus_type == ADAP_EISA)) {
+--- a/irix/kern/io/spty.c
++++ b/irix/kern/io/spty.c
+@@ -1682,3 +1682,10 @@
+ 	putq(WR(srq)->q_next, bp);
+ 	return(0);
+ }
++tcgeta(queue_t *wq, mblk_t *bp, struct termio *p)
++{
++	*STERMIO(bp) = *p;
++
++	bp->b_datap->db_type = M_IOCACK;
++	qreply(wq, bp);
++}
+--- a/irix/kern/ml/hook_exc.c
++++ b/irix/kern/ml/hook_exc.c
+@@ -434,48 +434,6 @@
+ 	 * Since this will be read uncached, there's no need to use the
+ 	 * UALIAS_FLIP_ADDR() macro.
+ 	 */
+-	p1 = (int *)COMPAT_K0_TO_K1(ECC_VEC);
+-
+-#if defined (SN) 
+-
+-        {
+-#if 0
+-	/*
+-	 * temporary disable
+-	 */
+-	extern int cerr_flags;		/* system tuneable to switch to */
+-					/* new cache error handler	*/
+-#endif
+-	int cerr_flags = 0;
+-	extern int cache_error_exception_vec    [];
+-	extern int cache_error_exception_vec_end[];
+-
+-	p2 = (int *) (cerr_flags & 0x0001         ?
+-			cache_error_exception_vec :
+-			_ecc_errorvec);
+-	while (p2 < (int *) (cerr_flags & 0x0001               ?
+-				 cache_error_exception_vec_end :
+-				 _ecc_end))
+-		*p1++ = *p2++;
+-
+-	}
+-
+-#else /* SN */
+-
+-	p2 = (int *)_ecc_errorvec;
+-	while (p2 < (int *)_ecc_end)
+-		*p1++ = *p2++;
+-
+-#endif /* SN */
+-
+-#if R4000 && R10000
+-	if (IS_R10000()) {
+-		p1 = (int *)COMPAT_K0_TO_K1(ECC_VEC);
+-		p2 = (int *)K0_TO_K1(_r10k_ecc_errorvec);
+-		while (p2 < (int *)K0_TO_K1(_r10k_ecc_end))
+-			*p1++ = *p2++;
+-	}
+-#endif /* R4000 && R10000 */
+ #endif /* R4000 || R10000 */
+ 
+ 	/*
+--- a/irix/kern/ml/LOCORE/vec_breakpt.s
++++ b/irix/kern/ml/LOCORE/vec_breakpt.s
+@@ -37,8 +37,6 @@
+ 	break	BRK_KERNELBP
+ 	END(VEC_breakpoint)
+ 
+-	.globl kbdstate
+-	.globl kbdcntrlstate
+ 
+ #define DEBUGFRM	FRAMESZ(1*SZREG)	/* save ra */
+ #define RA_OFFSET	DEBUGFRM-(1*SZREG)
+@@ -59,8 +57,6 @@
+ 	break	BRK_KERNELBP
+ 	REG_L	ra,RA_OFFSET(sp)
+ 	PTR_ADDU sp,DEBUGFRM
+-	sh	zero,kbdstate		# reinitialize these since we really
+-	sb	zero,kbdcntrlstate	# don't know where we are after return
+ 1:
+ 	j	ra
+ 	END(debug)
+--- a/irix/kern/ml/addrprobe.s
++++ b/irix/kern/ml/addrprobe.s
+@@ -43,7 +43,6 @@
+ 	NOINTS(t1,C0_SR)
+ 	NOP_0_4
+ 	.set	reorder
+-	clearbuserrm			/* clear bus error */
+ 	.set	noreorder
+ 	AUTO_CACHE_BARRIERS_DISABLE	# t2 is dependent
+         PTR_L   t2,VPDA_CURKTHREAD(zero)
+@@ -82,7 +81,7 @@
+ 	/* NOTREACHED */
+ 
+ 5:
+-	wbflushm			/* wait for any bus errors */
++	sync			/* wait for any bus errors */
+ 	.set	noreorder
+ #if IP32
+ 	ld	t1,CRM_HARDINT|K1BASE
+@@ -90,11 +89,7 @@
+ 	MFC0_NO_HAZ(t1,C0_CAUSE)
+ 	NOP_1_1
+ #endif
+-	and	t1,CAUSE_BERRINTR
+-	bne	t1,zero,baerror
+-	nop				# BDSLOT
+ 	.set	reorder
+-	checkbuserrm(t1,baerror)
+ 	.set	noreorder
+ 	AUTO_CACHE_BARRIERS_DISABLE	# t2 is dependent
+         PTR_L   t2,VPDA_CURKTHREAD(zero)
+@@ -133,7 +128,6 @@
+ 	NOINTS(t1,C0_SR)
+ 	NOP_0_4
+ 	.set	reorder
+-	clearbuserrm			/* clear bus error */
+ 	.set	noreorder
+ 	AUTO_CACHE_BARRIERS_DISABLE	# t2 is dependent
+         PTR_L   t2,VPDA_CURKTHREAD(zero)
+@@ -189,7 +183,7 @@
+ 	/* NOTREACHED */
+ 
+ 5:
+-	wbflushm			/* wait for any bus errors */
++	sync			/* wait for any bus errors */
+ 	.set	noreorder
+ #if IP32
+ 	ld	t1,CRM_HARDINT|K1BASE
+@@ -197,11 +191,7 @@
+ 	MFC0(t1,C0_CAUSE)
+ 	NOP_1_1
+ #endif
+-	and	t1,CAUSE_BERRINTR
+-	bne	t1,zero,baerror
+-	nop				# BDSLOT
+ 	.set	reorder
+-	checkbuserrm(t1,baerror)
+ 	.set	noreorder
+ 	AUTO_CACHE_BARRIERS_DISABLE		# t2 is dependent
+         PTR_L   t2,VPDA_CURKTHREAD(zero)
+@@ -243,7 +233,6 @@
+ 	NOINTS(t1,C0_SR)
+ 	NOP_0_4
+ 	.set 	reorder
+-	clearbuserrm			/* clear bus error */
+ 	.set	noreorder
+ 	AUTO_CACHE_BARRIERS_DISABLE	# t2 is dependent
+         PTR_L   t2,VPDA_CURKTHREAD(zero)
+@@ -286,8 +275,8 @@
+ 	/* NOTREACHED */
+ 
+ 5:
+-	wbflushm			/* wait for any bus errors */
+-	wbflushm			/* MC systems need more on write */
++	sync			/* wait for any bus errors */
++	sync			/* MC systems need more on write */
+ 	/* since we're doing a write, the VMEbus could time out after
+ 	 * some LONG time. It appears that practically though, we need
+ 	 * only wait for a few mem references (needed on IP4)
+@@ -301,11 +290,7 @@
+ 	MFC0_NO_HAZ(t1,C0_CAUSE)
+ 	NOP_1_1
+ #endif
+-	and	t1,CAUSE_BERRINTR
+-	bne	t1,zero,baerror
+-	nop				# BDSLOT
+ 	.set	reorder
+-	checkbuserrm(t1,baerror)
+ 	.set	noreorder
+ 	AUTO_CACHE_BARRIERS_DISABLE	# t2 is dependent
+         PTR_L   t2,VPDA_CURKTHREAD(zero)
+@@ -340,7 +325,6 @@
+ 	NOINTS(t1,C0_SR)
+ 	NOP_0_4
+ 	.set 	reorder
+-	clearbuserrm			/* clear bus error */
+ 	.set	noreorder
+ 	AUTO_CACHE_BARRIERS_DISABLE	# t2 is dependent
+         PTR_L   t2,VPDA_CURKTHREAD(zero)
+@@ -405,8 +389,8 @@
+ 	/* NOTREACHED */
+ 
+ 5:
+-	wbflushm			/* wait for any bus errors */
+-	wbflushm			/* MC systems need more on write */
++	sync			/* wait for any bus errors */
++	sync			/* MC systems need more on write */
+ 	/* since we're doing a write, the VMEbus could time out after
+ 	 * some LONG time. It appears that practically though, we need
+ 	 * only wait for a few mem references (needed on IP4)
+@@ -419,11 +403,7 @@
+ 	MFC0(t1,C0_CAUSE)
+ 	NOP_1_1
+ #endif
+-	and	t1,CAUSE_BERRINTR
+-	bne	t1,zero,baerror
+-	nop				# BDSLOT
+ 	.set	reorder
+-	checkbuserrm(t1,baerror)
+ 	.set	noreorder
+ 	AUTO_CACHE_BARRIERS_DISABLE	# t2 is dependent
+         PTR_L   t2,VPDA_CURKTHREAD(zero)
+@@ -476,7 +456,6 @@
+ 	NOINTS(t1,C0_SR)
+ 	NOP_0_4
+ 	.set	reorder
+-	clearbuserrm			/* clear bus error */
+ 	.set	noreorder
+ 	CACHE_BARRIER			# protect nofault store
+ 	li	v0,NF_EARLYBADADDR
+@@ -506,7 +485,7 @@
+ 	/* NOTREACHED */
+ 
+ 4:
+-	wbflushm			/* wait for any bus errors */
++	sync			/* wait for any bus errors */
+ 	.set	noreorder
+ #if IP32
+ 	ld	t1,CRM_HARDINT|K1BASE
+@@ -514,11 +493,7 @@
+ 	MFC0(t1,C0_CAUSE)
+ 	NOP_1_1
+ #endif
+-	and	t1,CAUSE_BERRINTR
+-	bne	t1,zero,earlybaerror
+-	nop				# BDSLOT
+ 	.set	reorder
+-	checkbuserrm(t1,earlybaerror)
+ 	.set	noreorder
+ 	CACHE_BARRIER			# protect nofault store
+ 	sw	zero,nofault
+@@ -558,7 +533,6 @@
+ 	sw	zero,0(a0)		# store first to generate ECC
+ 	lw	v0,0(a0)		# load can cause sync DBE
+ 	.set	reorder
+-	checkbuserrm(t1,baerror)
+ 	.set	noreorder
+ 	CACHE_BARRIER			# protect nofault store
+ 	sw	zero,nofault
+@@ -578,7 +552,6 @@
+  * trap() nofault code comes here on bus errors when nofault == NF_BADADDR
+  */
+ NESTED(baerror, BADADDRFRM, zero)
+-	clearbuserrm			/* clear bus error */
+ 	.set 	noreorder
+ 	MTC0(t0,C0_SR)
+ 	NOP_0_4
+@@ -607,7 +580,6 @@
+  * used before u area is set up
+  */
+ NESTED(earlybaerror, BADADDRFRM, zero)
+-	clearbuserrm			/* clear bus error */
+ 	.set noreorder
+ 	MTC0(t0,C0_SR)
+ 	NOP_0_4
+--- a/irix/kern/os/syssgi.c
++++ b/irix/kern/os/syssgi.c
+@@ -1277,93 +1277,9 @@
+ 		break;
+ 	}
+ 
+-        case SGI_IOPROBE:
+-		/* XXX The detailed impl should be moved to io subsystem */
+-		/* XXX Old IO infrastructures should be replaced later */
+-		{
+-		iospace_t iospace;
+-		int 	  rvalue;
+-
+-#if SN0
+-		char provider_name[30];
+-#else
+-		piomap_t *piomap;
+-		int	  err;
+-#endif
+-
+-		/* Get the content of the IO space */
+-		if (COPYIN_XLATE((void*)uap->arg3, &iospace, sizeof(iospace),
+-				 irix5_to_iospace, abi, 1)) {
+-			error = EFAULT;
+-			break;
+-		}
+-
+-		/*
+-		 * Make a check that [w]badaddr_val will not panic
+-		 * down the road.
+-		 */
+-		if ((iospace.ios_size != 1) && (iospace.ios_size != 2) &&
+-			(iospace.ios_size != 4) && (iospace.ios_size != 8)) {
+-			error = EINVAL;
+-			break;
+-		}
+-
+-#if SN0
+-		if (uap->arg1 == ADAP_VME) {
+-			if (copyin((char *)uap->arg2, provider_name, 30)) {
+-				return(EFAULT);
+-			}
+-			error = vmeio_probe(provider_name, &iospace, &rvalue);
+-			if (error) {
+-				break;
+-			}
+-		}
+-		else {
+-			/*
+-			 * Probing of non-VME devices on SN0 is not
+-			 * supported now.
+-			 */
+-			error = ENODEV;
+-			break;
+-		}
+-#else /* !SN0 */
+-
+-		piomap = pio_mapalloc(uap->arg1, uap->arg2, &iospace, 0,
+-			"IOPROBE");
+-
+-		if (piomap == 0) {
+-			error = ENODEV;
+-			break;
+-		}
+-
+-		if( uap->arg4 == IOPROBE_WRITE ) {
+-			err = pio_wbadaddr_val(piomap, iospace.ios_iopaddr, 
+-					       iospace.ios_size, uap->arg5);
+-		}
+-		else {
+-			err = pio_badaddr_val(piomap, iospace.ios_iopaddr,
+-					      iospace.ios_size, &rvalue); 
+-		}
+-
+-		if (err) {
+-			pio_mapfree(piomap);
+-			error = ENODEV;
+-			break;
+-		}
+-
+-		pio_mapfree(piomap);
+-
+-#endif	/* SN0 */
+-
+-		if ((uap->arg4 == IOPROBE_READ) && (uap->arg5 != 0) &&
+-		    (copyout((void *)&rvalue, (void *)uap->arg5, 
+-			     iospace.ios_size) < 0) ) {
+-			error = EFAULT;
+-		}
+-
++	case SGI_IOPROBE:
++		error = ENODEV;
+ 		break;
+-		}
+-
+ 	case SGI_NFSNOTIFY:
+ 		error = nfs_notify((caddr_t)uap->arg1, (int)uap->arg2, rvp);
+ 		break;
+--- a/irix/kern/bsd/misc/Makefile
++++ b/irix/kern/bsd/misc/Makefile
+@@ -13,7 +13,7 @@
+ KCOPTS	=-signed -common
+ 
+ BSD_NAME=bsd.a
+-BSD_CSRCS=bitswap.c ether.c in_cksum.c kern_mbuf.c lance.c mclance.c \
++BSD_CSRCS=bitswap.c ether.c in_cksum.c kern_mbuf.c \
+ 	remque.c hashing.c bsd_icrash.c md5.c
+ BSD_OBJS=$(BSD_CSRCS:.c=.o)
+ $(BSD_NAME):$(BSD_NAME)($(BSD_OBJS)) MAKELIB
+--- a/irix/kern/os/vfs.c
++++ b/irix/kern/os/vfs.c
+@@ -875,76 +875,11 @@
+ 	struct vfssw *vsw;
+ 	vfs_t *rp = &rootvfs_data;
+ 	int s;
+-	extern int diskless;
+-
+-	/*
+-	 * There are 3 root file system styles keyed from the "diskless="
+-	 * kernel arg (cracked in devinit()):
+-	 *
+-	 * 0	not diskless, root is local rw disk
+-	 * 1	normal diskless, root is private rw NFS (clinst, etc)
+-	 * 2	bootable read-only distribution media, root is ro CD-ROM or
+-	 *	ro NFS as determined by tapedevice
+-	 */
+-
+-	if (diskless == 2) {	/* bootable CD-ROM or remote (NFS) */
+-		char *td = kopt_find("tapedevice");
+-
+-		if (!td)
+-			cmn_err(CE_PANIC,
+-			"vfs_mountroot: diskless=2, but no tapedevice= arg");
+-		
+-		if (strncmp(td, "dksc", 4) == 0)	/* CD-ROM */
+-			vsw = vfs_getvfssw("efs");
+-		else if (strncmp(td, "bootp", 5) == 0)	/* remote CD-ROM */
+-			vsw = vfs_getvfssw("nfs");
+-		else if (strncmp(td, "network", 7) == 0) /* ARCS */
+-			vsw = vfs_getvfssw("nfs");
+-		else {
+-			cmn_err(CE_PANIC,
+-			    "vfs_mountroot diskless=2 unknown tapedevice: %s\n",
+-			    td);
+-		}
+-		rp->vfs_flag |= VFS_RDONLY;
+-		VFS_INIT(rp);
+-		VFSOPS_ROOTINIT(vsw->vsw_vfsops, rp, error);
+-	} else if (vsw = vfs_getvfssw(rootfstype)) {
+-		/*
+-		 * "rootfstype" will ordinarily have been initialized to
+-		 * contain the name of the fstype of the root file system
+-		 * (this is user-configurable). Use the name to find the
+-		 * vfssw table entry.
+-		 */
+-
+-		VFS_INIT(rp);
+-		VFSOPS_ROOTINIT(vsw->vsw_vfsops, rp, error);
+-	} else {
+-		/*
+-		 * If rootfstype is not set or not found, step through
+-		 * all the fstypes until we find one that will accept
+-		 * a mountroot() request.
+-		 */
+-		VFS_INIT(rp);
+-		s = vfssw_spinlock();
+-		for (vsw = &vfssw[1]; vsw < &vfssw[nfstype]; vsw++) {
+-			if (vsw->vsw_vfsops) {
+-				/* releasing and re-aquiring the lock here   */
+-				/* is safe because mountroot is only ever    */
+-				/* called under circumstances which prohibit */
+-				/* change to the vfssw anyway. The locks     */
+-				/* could be removed from here entirely; but  */
+-				/* since the world may change someday, this  */
+-				/* seemed safer (and faster than changing it */
+-				/* into a mutex)                             */
+-				vfssw_spinunlock(s);
+-				VFSOPS_ROOTINIT(vsw->vsw_vfsops, rp, error);
+-				s = vfssw_spinlock();
+-				if (error == 0)
+-					break;
+-			}
+-		}
+-		vfssw_spinunlock(s);
+-	}
++    vsw = vfs_getvfssw("efs");
++    if (!vsw) panic("IP64 requires EFS");
++    rp->vfs_flag |= VFS_RDONLY;
++    VFS_INIT(rp);
++    VFSOPS_ROOTINIT(vsw->vsw_vfsops, rp, error);
+ 
+ 	if (error == EROFS) {	/* won't happen if diskless=2 */
+ 		cmn_err(CE_PANIC,
+--- a/irix/kern/os/kopt.c
++++ b/irix/kern/os/kopt.c
+@@ -128,7 +128,6 @@
+ #endif
+ #endif
+ 
+-char arg_wd93_syncenable[6];
+ 
+ #ifdef _SYSTEM_SIMULATION
+ char arg_sablediskpart[10]; 
+@@ -284,7 +283,6 @@
+ #if IP20 || IP22 || IP26 || IP28 || IP30 || IP32 || IPMHSIM || IP27
+ 	{ "volume",       arg_volume,       sizeof(arg_volume), 1, },
+ #endif
+-	{ "scsi_syncenable", arg_wd93_syncenable, sizeof(arg_wd93_syncenable), 1},
+ 
+ 	{ "SystemPartition", arg_syspart, sizeof(arg_syspart),  1, },
+ 	{ "OSLoadPartition", arg_oslpart, sizeof(arg_oslpart),	1, },
+--- a/irix/kern/ml/error.c
++++ b/irix/kern/ml/error.c
+@@ -350,6 +350,7 @@
+ 	{ 0,		0,	NULL,	NULL,	NULL },
+ };
+ 
++#if !IP64 /* No workstation cache or memory error hardware. */
+ #if !defined (TFP) && !defined (BEAST)
+ #if ((!defined(R10000)) || defined(R4000))
+ struct reg_desc cache_err_desc[] = {
+@@ -5562,6 +5563,7 @@
+ }
+ 
+ 
++#endif /* !IP64 */
+ /*
+  * machine dependent code for error handling. Mark a page inaccessible and
+  * later clean and put it back in VM circulation if possible.

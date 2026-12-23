@@ -1,0 +1,52 @@
+--- a/usbecm.c
++++ b/usbecm.c
+@@ -14,7 +14,6 @@
+  */
+ #include <sys/param.h>
+ #include <sys/errno.h>
+-#include <sys/systm.h>
+ #ifndef N64USB_CDC_ECM
+ #define N64USB_CDC_ECM 0
+ #endif
+@@ -353,38 +352,13 @@
+ }
+ 
+ static void
+-n64usb_pi_wait(void)
+-{
+-    volatile unsigned *status = (volatile unsigned *)N64_PI_STATUS_ADDR;
+-
+-    while (*status & N64_PI_STATUS_BUSY)
+-        ;
+-}
++n64usb_pi_wait(void) {}
+ 
+ static unsigned
+-n64usb_read_phys(unsigned phys)
+-{
+-    unsigned value;
+-    volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);
+-
+-    n64usb_pi_wait();
+-    n64_pi_sync();
+-    value = *addr;
+-    n64_pi_sync();
+-    return value;
+-}
++n64usb_read_phys(unsigned phys) { return *reg_at(phys); }
+ 
+ static void
+-n64usb_write_phys(unsigned phys, unsigned value)
+-{
+-    volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);
+-
+-    n64usb_pi_wait();
+-    n64_pi_sync();
+-    *addr = value;
+-    n64_pi_sync();
+-    n64usb_pi_wait();
+-}
++n64usb_write_phys(unsigned phys, unsigned value) { *reg_at(phys) = value; }
+ 
+ static unsigned
+ n64usb_reg_read(unsigned offset)

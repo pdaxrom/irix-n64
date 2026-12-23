@@ -1,0 +1,788 @@
+--- a/admin.c
++++ b/admin.c
+@@ -24,8 +24,8 @@
+ #include "lboot.h"
+ #include "boothdr.h"
+ 
+-char	tmp_dev_admin_dot_c[100];
+-char	tmp_drv_admin_dot_c[100];
++char tmp_dev_admin_dot_c[PATH_MAX];
++char tmp_drv_admin_dot_c[PATH_MAX];
+ 
+ /*
+  * print out the { <name> , <parameter-name> , <parameter-value>  } 
+@@ -132,13 +132,10 @@
+ void
+ init_dev_admin(void)
+ {
+-	char *tmpdir=getenv("TMPDIR");
+-	pid_t mypid=getpid();
+-
+-	if (!tmpdir)
+-		tmpdir="/tmp";
+-	sprintf(tmp_dev_admin_dot_c, "%s/dev_admin%d.c", tmpdir, mypid);
+-	sprintf(tmp_drv_admin_dot_c, "%s/drv_admin%d.c", tmpdir, mypid);
++	/* A private boot directory is the entire lifetime of a local run. */
++	if (snprintf(tmp_dev_admin_dot_c, PATH_MAX, "%s/dev_admin.c", slash_runtime) >= PATH_MAX ||
++	    snprintf(tmp_drv_admin_dot_c, PATH_MAX, "%s/drv_admin.c", slash_runtime) >= PATH_MAX)
++		myexit(2);
+ }
+ 
+ /*
+@@ -155,15 +152,15 @@
+ 	int	i;
+ 
+ 	if ((fp = fopen(tmp_drv_admin_dot_c,"r+")) == NULL)
+-		return;
++		error(ER2, tmp_drv_admin_dot_c);
+ 
+-	fseek64(fp,0,SEEK_END);	/* skip over all the previous
++	fseek(fp,0,SEEK_END);	/* skip over all the previous
+ 				 * material in temporary drv_admin.c
+ 				 * file
+ 				 */
+ 
+ 	/* Back up by length equal to the tail of the table */
+-	fseek64(fp,-(long)DAT_DRV_TAILLEN,SEEK_END);
++	fseek(fp,-(long)DAT_DRV_TAILLEN,SEEK_END);
+ 
+ 
+ 	/* Handle the driver admin hints specified thru 
+@@ -213,7 +210,10 @@
+ void
+ print_dev_admin(void)
+ {
+-	char		cmd[2048];
++	FILE *out, *in;
++	char path[PATH_MAX];
++	char *files[] = { tmp_dev_admin_dot_c, tmp_drv_admin_dot_c };
++	int i, c;
+ 	struct stat	buf;
+ 
+ 
+@@ -225,7 +225,7 @@
+ 		 */
+ 		FILE *fp;
+ 		if ((fp = fopen(tmp_dev_admin_dot_c,"w")) == NULL)
+-			return;
++			error(ER2, tmp_dev_admin_dot_c);
+ 		generate_dev_admin_table_head(fp);
+ 		generate_dev_admin_table_tail(fp);
+  		fflush(fp);
+@@ -239,7 +239,7 @@
+ 		 */
+ 		FILE *fp;
+ 		if ((fp = fopen(tmp_drv_admin_dot_c,"w")) == NULL)
+-			return;
++			error(ER2, tmp_drv_admin_dot_c);
+ 		generate_drv_admin_table_head(fp);
+ 		generate_drv_admin_table_tail(fp);
+  		fflush(fp);
+@@ -250,20 +250,19 @@
+ 	 */
+ 	drv_admin_table_add();
+ 	/* append the temporary file to the end of master.c */
+-	sprintf(cmd,"cat %s >> %s/master.c\n",
+-		tmp_dev_admin_dot_c,
+-		slash_runtime);
+-	system(cmd);
+-
+-	/* remove the temporary file */
+-	sprintf(cmd,"/bin/rm %s\n",tmp_dev_admin_dot_c);
+-	system(cmd);
+-	sprintf(cmd,"cat %s >> %s/master.c\n",
+-		tmp_drv_admin_dot_c,
+-		slash_runtime);
+-	system(cmd);
+-
+-	/* remove the temporary file */
+-	sprintf(cmd,"/bin/rm %s\n",tmp_drv_admin_dot_c);
+-	system(cmd);
++	if (snprintf(path, sizeof path, "%s/master.c", slash_runtime) >= sizeof path)
++		myexit(2);
++	if (!(out = fopen(path, "a")))
++		error(ER2, path);
++	for (i = 0; i < 2; i++) {
++		if (!(in = fopen(files[i], "r")))
++			error(ER2, files[i]);
++		while ((c = getc(in)) != EOF)
++			putc(c, out);
++		if (ferror(in) || fclose(in))
++			error(ER2, files[i]);
++		unlink(files[i]);
++	}
++	if (ferror(out) || fclose(out))
++		error(ER2, path);
+ }
+--- a/drivers.c
++++ b/drivers.c
+@@ -4,23 +4,12 @@
+ #ident "$Revision: 2.129 $"
+ 
+ #include "tune.h"
+-#include <a.out.h>
+ #include <ar.h>
+-#include <elf.h>
++#include <libelf.h>
+ #include <sys/types.h>
+ #include <sys/param.h>
+ #include <syslog.h>
+-#include <sys/sysmacros.h>
+-#define vme_intrs kernel_vme_intrs
+-#define iospace kernel_iospace
+-#define edt kernel_edt
+-#include <sys/edt.h>
+-#include <sys/vmereg.h>
+-#include <sys/conf.h>
+ #include <limits.h>
+-#undef vme_intrs 
+-#undef iospace 
+-#undef edt
+ #include "lboot.h"
+ #include "boothdr.h"
+ 
+@@ -219,7 +208,7 @@
+ 	dp = NULL;
+ 	mp = NULL;
+ 
+-	dp = (struct driver*)mymalloc(sizeof(struct driver));
++	dp = (struct driver*)mycalloc(1, sizeof(struct driver));
+ 
+ 	dp->flag = 0;
+ 	dp->nctl = 0;
+@@ -656,7 +645,6 @@
+ 	register FILE *stream;
+ 	int b_major, c_major, bc_major;
+ 	union commonhdr {
+-		FILHDR fhdr;
+ 		Elf32_Ehdr elfhdr;
+ 		char armag[SARMAG];
+ 	} commonhdr;
+@@ -688,11 +676,13 @@
+ 	 * through parse_system(), enable switch to print some
+ 	 * warnings to user about possible incomplete autoregistration.
+ 	 */
+-	do_mreg_diags = 1;
+ 	if (0 != parse_system()) {
+ 		myexit(1);
+ 	}
+-	do_mreg_diags = 0;
++	if (!noprobe || !Dolink) {
++		fprintf(stderr, "Offline lboot requires NOPROBE and static linking (-l)\n");
++		myexit(2);
++	}
+ 
+ 	for (i=0; i< NMAJORS; ++i)
+ 		Major[i] = DONTCARE;
+@@ -708,6 +698,7 @@
+ 		exit(0);
+ 	}
+ 
++#ifndef LBOOT_OFFLINE
+ 	/*
+ 	 * save EDT structures
+ 	 */
+@@ -948,6 +939,7 @@
+ 		}
+ 	}
+ 
++#endif
+ 	/*
+ 	 * open the kernel object file, and do sanity checks
+ 	 */
+@@ -966,11 +958,8 @@
+ 	read_and_check(fd, kernel_object, (char*)&commonhdr, sizeof(commonhdr));
+ 	(void)close(fd);
+ 
+-	if (!IS_ELF(commonhdr.elfhdr) &&
+-	    !IS_MIPSEBMAGIC(commonhdr.fhdr.f_magic) &&
+-	    !IS_MIPSELMAGIC(commonhdr.fhdr.f_magic) &&
+-	    !IS_SMIPSEBMAGIC(commonhdr.fhdr.f_magic) &&
+-	    !IS_SMIPSELMAGIC(commonhdr.fhdr.f_magic)) {
++	if (!IS_ELF(commonhdr.elfhdr) || commonhdr.elfhdr.e_ident[EI_CLASS] != ELFCLASS32 ||
++	    (ntohl(commonhdr.elfhdr.e_flags) & EF_MIPS_ABI2)) {
+ 		/* <kernel_object>: not an object file */
+ 		error(ER32, kernel_object);
+ 	}
+@@ -980,7 +969,7 @@
+ 		if (commonhdr.elfhdr.e_ident[EI_CLASS] == ELFCLASS64)
+ 			kernel.magic = ELF64_FMT;
+ 		else if (commonhdr.elfhdr.e_ident[EI_CLASS] == ELFCLASS32) {
+-			if (commonhdr.elfhdr.e_flags & EF_MIPS_ABI2)
++			if (ntohl(commonhdr.elfhdr.e_flags) & EF_MIPS_ABI2)
+ 				kernel.magic = ELFN32_FMT;
+ 			else
+ 				kernel.magic = ELFO32_FMT;
+@@ -1043,10 +1032,6 @@
+ 				       sizeof (commonhdr));
+ 
+ 			if (!IS_ELF(commonhdr.elfhdr) &&
+-			    !IS_MIPSEBMAGIC(commonhdr.fhdr.f_magic) &&
+-			    !IS_MIPSELMAGIC(commonhdr.fhdr.f_magic) &&
+-			    !IS_SMIPSEBMAGIC(commonhdr.fhdr.f_magic) &&
+-			    !IS_SMIPSELMAGIC(commonhdr.fhdr.f_magic) &&
+ 			    (memcmp(&commonhdr.armag, ARMAG, SARMAG))) {
+ 				/* Driver <name>: not a valid object file */
+ 				error(ER15, dp->dname);
+@@ -1070,7 +1055,7 @@
+ 				if (commonhdr.elfhdr.e_ident[EI_CLASS] == ELFCLASS64)
+ 					dp->magic = ELF64_FMT;
+ 				else if (commonhdr.elfhdr.e_ident[EI_CLASS] == ELFCLASS32) {
+-					if (commonhdr.elfhdr.e_flags & EF_MIPS_ABI2)
++					if (ntohl(commonhdr.elfhdr.e_flags) & EF_MIPS_ABI2)
+ 						dp->magic = ELFN32_FMT;
+ 					else
+ 						dp->magic = ELFO32_FMT;
+@@ -1260,16 +1245,18 @@
+ 	 */
+ 
+ 	(void) sprintf(master_dot_c, "%s/master.c", slash_runtime);
++#ifndef LBOOT_OFFLINE
+ 	if (tmpdir = getenv("TMPDIR"))
+ 		(void) sprintf(master_dot_o, "%s/master%d.o", tmpdir,
+ 			getpid());
+ 	else
+ 		(void) sprintf(master_dot_o, "/tmp/master%d.o", getpid());
+-
++#endif
+ 	(void)unlink(master_dot_c);
+ 	if ((nfdot=fopen(master_dot_c,"w")) == (FILE *)NULL)
+ 		error(ER2, master_dot_c);
+ 
++#ifndef LBOOT_OFFLINE
+ 	/* if -Iroot/usr/include, doesn't come last, then people working
+ 	 *	with their own trees (like many developers) can get mucked up
+ 	 *	because their changed .h files haven't yet (if they ever will
+@@ -1289,6 +1276,7 @@
+ 	sprintf(cc_cmd, "%s -c -I %s -I%s/usr/include -I%s %s -o %s",
+ 		cc, ccopts, root, slash_boot,master_dot_c, master_dot_o);
+ 
++#endif
+ 
+ 	fprintf(nfdot,"\n\n/*** DO NOT EDIT THIS FILE - THIS FILE IS GENERATED BY LBOOT ***/\n\n");
+ 	dump_source((struct driver *)&kernel, nfdot);
+@@ -1302,6 +1290,10 @@
+ 	}
+ 	rdstune();
+ 
++#ifdef LBOOT_OFFLINE
++	/* Record module selection without running the system file's tools. */
++	ld_cmd = concat(kernel.dname, " master.o ");
++#else
+ 	if (0 == ld)
+ 		ld = concat(toolpath, "ld");
+ 	if (0 == ldopts)
+@@ -1318,6 +1310,7 @@
+ 		ld_cmd = concat_free(ld_cmd, ".install");
+ 	ld_cmd = concat_free(ld_cmd, " ");
+ 
++#endif
+ 	/*
+ 	 * Put .o's before .a's ("except after ``c''...")
+ 	 */
+@@ -1376,15 +1369,17 @@
+ 
+ 	print_tune(nfdot);
+ 
+-	fprintf(nfdot,"\n\n/* cc %s */\n", cc_cmd);
+-	fprintf(nfdot,"/* ld %s */\n", ld_cmd);
+-	(void)fclose(nfdot);
++	if (ferror(nfdot) || fclose(nfdot))
++		error(ER2, master_dot_c);
++	if (Verbose)
++		printf("%s\n", ld_cmd);
+ 
+ 	/* print the device / driver administration support info table
+ 	 * in the master.c file
+ 	 */
+ 	print_dev_admin();
+ 
++#ifndef LBOOT_OFFLINE
+ 	fflush(stderr);
+ 
+ 	/*
+@@ -1459,6 +1454,7 @@
+ 	(void)unlink(master_dot_o);
+ 
+ 	exit(0);
++#endif
+ }
+ 
+ 
+@@ -1647,7 +1643,7 @@
+ 	register struct Bdevsw *b;
+ 	register struct Cdevsw *c;
+ 	register struct Vfssw *vfsp;
+-	register struct Fmodsw *fp;
++	register struct Fmodsw *fp = NULL;
+ 	int cpulock;
+ 
+ 	got_init = got_halt = got_start = got_reg = got_unreg = 0;
+@@ -2470,23 +2466,9 @@
+ 		fprintf(f, "char *bootswapfile = \"%s\";\n", bootswapfile);
+ 	else
+ 		fprintf(f, "char *bootswapfile = NULL;\n");
+-	fprintf( f, "daddr_t swplo = %ld;\n", swplo);
++	fprintf( f, "daddr_t swplo = %d;\n", swplo);
+ 	fprintf( f, "int nswap = %d;\n\n", nswap);
+ 
+-	/* Dump ibus adapter table */
+-	if (ibus_numadaps > 0) {
+-		fprintf(f, "\nint ibus_numadaps = %d;\n", ibus_numadaps);
+-		fprintf(f, "ibus_t ibus_adapters[] = {\n");
+-
+-		for (i = 0; i < ibus_numadaps; i++) {
+-			ibus_t *ib = &ibus_adapters[i];
+-			fprintf(f, "\t{ %d, %d,    %d, %d,   %d },\n",
+-				ib->ibus_module, ib->ibus_unit,
+-				ib->ibus_adap, ib->ibus_ctlr, ib->ibus_proc);
+-		}
+-		fprintf(f, "\t{ 0, 0,   0, 0,   0}\n};\n\n");
+-	}
+-
+ 	/* map interrupt req. level to cpu */
+ 	fprintf( f, "char cpuipl[] = {");
+ 	for (i=0; i<MAXIPL-1; i++)
+@@ -2581,6 +2563,7 @@
+ {
+ 	__int64_t offset = SARMAG;
+ 	struct ar_hdr arhdr;
++	char size[sizeof arhdr.ar_size + 1];
+ 	int rc = UNKNOWN_FMT;
+ 	Elf32_Ehdr elfhdr;
+ 	
+@@ -2593,13 +2576,16 @@
+ 		if (read(fd, (void *)&arhdr, sizeof (arhdr)) != sizeof (arhdr))
+ 			break;
+ 
+-		(void) sscanf(arhdr.ar_size, "%lld", &offset);
++		memcpy(size, arhdr.ar_size, sizeof arhdr.ar_size);
++		size[sizeof arhdr.ar_size] = 0;
++		if (sscanf(size, "%lld", &offset) != 1 || offset < 0)
++			break;
+ 		
+ 		/* skip optional symtab/strtab member */
+ 		if (IS_ELF_AR_SYMTAB(arhdr.ar_name) ||
+ 		    IS_ELF_AR64_SYMTAB(arhdr.ar_name) ||
+ 		    IS_ELF_AR_STRTAB(arhdr.ar_name)) {
+-			(void) lseek(fd, offset, 1);
++			(void) lseek(fd, (offset + 1) & ~1LL, 1);
+ 			continue;
+ 		}
+ 
+@@ -2613,7 +2599,7 @@
+ 			if (elfhdr.e_ident[EI_CLASS] == ELFCLASS64)
+ 				rc = ELF64_FMT;
+ 			else if (elfhdr.e_ident[EI_CLASS] == ELFCLASS32) {
+-				if (elfhdr.e_flags & EF_MIPS_ABI2)
++				if (ntohl(elfhdr.e_flags) & EF_MIPS_ABI2)
+ 					rc = ELFN32_FMT;
+ 				else
+ 					rc = ELFO32_FMT;
+@@ -2640,7 +2626,6 @@
+ {
+ 	int fd;
+ 	union commonhdr {
+-		FILHDR fhdr;
+ 		Elf32_Ehdr elfhdr;
+ 		char armag[SARMAG];
+ 	} commonhdr;
+@@ -2658,10 +2643,6 @@
+ 	               sizeof (commonhdr));
+ 
+ 	if (!IS_ELF(commonhdr.elfhdr) &&
+-        !IS_MIPSEBMAGIC(commonhdr.fhdr.f_magic) &&
+-	    !IS_MIPSELMAGIC(commonhdr.fhdr.f_magic) &&
+-	    !IS_SMIPSEBMAGIC(commonhdr.fhdr.f_magic) &&
+-	    !IS_SMIPSELMAGIC(commonhdr.fhdr.f_magic) &&
+ 	    (memcmp(&commonhdr.armag, ARMAG, SARMAG))) {
+ 		/* Driver <name>: not a valid object file */
+ 		error(ER15, dp->dname);
+@@ -2677,7 +2658,7 @@
+ 		if (commonhdr.elfhdr.e_ident[EI_CLASS] == ELFCLASS64)
+ 			dp->magic = ELF64_FMT;
+ 		else if (commonhdr.elfhdr.e_ident[EI_CLASS] == ELFCLASS32) {
+-			if (commonhdr.elfhdr.e_flags & EF_MIPS_ABI2)
++			if (ntohl(commonhdr.elfhdr.e_flags) & EF_MIPS_ABI2)
+ 				dp->magic = ELFN32_FMT;
+ 			else
+ 				dp->magic = ELFO32_FMT;
+--- a/lboot.h
++++ b/lboot.h
+@@ -10,7 +10,7 @@
+ #include <fcntl.h>
+ #include <setjmp.h>
+ #include <string.h>
+-#include <bstring.h>
++#include "darwin.h"
+ #include <unistd.h>
+ #include <stdlib.h>
+ #include <dirent.h>
+@@ -217,7 +217,6 @@
+ extern char *ccopts;		/* cc options */
+ extern char *ld;		/* ld */
+ extern char *ldopts;		/* ln options */
+-extern int errno;		/* C library error number */
+ extern char *cwd_slash;		/* current working directory */
+ 
+ extern int interrupts;		/* number of interrupt routines required */
+@@ -283,7 +282,7 @@
+ extern struct tune	*tunefind(char *);
+ extern struct		tunemodule *gfind(char *);
+ extern void		find_kernel_sanity(char *, void *, void *, void *);
+-extern int		sys_select(struct dirent *);
++extern int		sys_select(const struct dirent *);
+ extern int		parse_system(void);
+ extern void		do_mregister(void);
+ extern void		gen_tune(struct driver *, char *);
+--- a/main.c
++++ b/main.c
+@@ -4,14 +4,9 @@
+ #ident "$Revision: 2.44 $"
+ 
+ #include <sys/types.h>
+-#include <a.out.h>
+ #include <sys/param.h>
+ #include "lboot.h"
+ 
+-#include <sys/syssgi.h>
+-#include <sys/conf.h>
+-#include <sys/fstyp.h>
+-#include <sys/mload.h>
+ #include <getopt.h>
+ 
+ /*
+@@ -281,6 +276,11 @@
+ 			exit(2);
+ 		}
+ 
++	if (Smart || Autoreg || modloadc || modregc || modunldc || modunregc ||
++	    !bspec || !mspec || !esspec || !mtspec || !stspec || optind != argc) {
++		fprintf(stderr, "Offline lboot needs -l -b boot -m master.d -s system -n mtune -c stune\n");
++		return 2;
++	}
+ 	if (!unix_name)
+ 		unix_name = "unix.new";
+ 	if (unix_name[0] != '/')
+--- a/master.c
++++ b/master.c
+@@ -174,7 +174,7 @@
+ 		}
+ 	}
+ 	else
+-		Opthdr->o_depend = NULL;
++		Opthdr->o_depend = 0;
+ 
+ 	
+ 	/*
+@@ -193,7 +193,7 @@
+ 			rp[i] = routine[i];
+ 	}
+ 	else
+-		Opthdr->o_routine = NULL;
++		Opthdr->o_routine = 0;
+ 
+ 	/*
+ 	 * SARAH: See comments in mkboot.y. We currently parse the alias
+@@ -218,7 +218,7 @@
+ 		}
+ 	}
+ 	else
+-		Opthdr->o_alias = NULL;
++		Opthdr->o_alias = 0;
+ 
+ 	/*
+ 	 * copy admin information
+@@ -237,7 +237,7 @@
+ 		}
+ 	}
+ 	else
+-		Opthdr->o_admin = NULL;
++		Opthdr->o_admin = 0;
+ 
+ 	/*
+ 	 * xp points to memory beyond the last admin structure
+--- a/mkboot.y
++++ b/mkboot.y
+@@ -9,6 +9,7 @@
+ 
+ # include "lboot.h"
+ # include "mkboot.h"
++int yylex(void);
+ 
+ struct	flag {
+ 	int	bits;
+@@ -48,9 +49,6 @@
+ 
+ %%
+ 
+-%{
+-%}
+-
+ master		:	header admin data
+ 				{
+ 				/* master.magic = MMAGIC; */
+@@ -602,7 +600,5 @@
+ lexinit(void)
+ 	{
+ 	BEGIN INITIAL;
+-	NLSTATE;
+-	yymorfg = 0;
+-	yysptr = yysbuf;
++	yyrestart(yyin);
+ 	}
+--- a/subr.c
++++ b/subr.c
+@@ -7,21 +7,9 @@
+ #ident "$Revision: 2.77 $"
+ 
+ #include <sys/types.h>
+-#include <a.out.h>
+-#define edt kernel_edt
+-#define vme_intrs kernel_vme_intrs
+-#define iospace kernel_iospace
+-#include <sys/edt.h>
+-#include <sys/vmereg.h>
+-#undef edt
+-#undef vme_intrs
+-#undef iospace
+-#include <sys/sysmacros.h>
+ #include <errno.h>
+ #include <ctype.h>
+ #include <sys/stat.h>
+-#include <sys/syssgi.h>
+-#include <sys/pio.h>
+ #include <limits.h>
+ #include <stdio.h>
+ #include <paths.h>
+@@ -87,14 +75,6 @@
+ void		epc_module(char *, struct t_edt *);
+ 
+ /*
+- * IBUS data structure 
+- */
+-
+-#define MAX_IBUS_ADAPS		60
+-int ibus_numadaps;
+-ibus_t ibus_adapters[MAX_IBUS_ADAPS];
+-
+-/*
+  * Process system files.  If etcsystem is a directory, then read and parse
+  * all files in that directory.
+  */
+@@ -138,7 +118,7 @@
+  * Select files that look like system files
+  */
+ int
+-sys_select(struct dirent *d)
++sys_select(const struct dirent *d)
+ {
+ 	struct stat stb;
+ 	char system_path[PATH_MAX];
+@@ -179,7 +159,7 @@
+ 	 * files, RCS ",v" files, etc.
+ 	 */
+ 
+-	if (!suffix(d->d_name, "sm"))
++	if (!suffix((char *)d->d_name, "sm"))
+ 		return 0;
+ 	return 1;
+ }
+@@ -544,7 +524,6 @@
+ 	register char *p;
+ 	int n;
+ 	register struct driver *dp;
+-	int incr = 0;
+ 
+ 	while (argc > 0) {
+ 
+@@ -574,28 +553,14 @@
+ 		--argc;
+ 		++argv;
+ 
+-		if (argc > 0 && EQUAL("exprobe", argv[0])) {
+-			if (argc == 1 || !EQUAL("=", argv[1]))
+-				return ("USE: exprobe: syntax error");
+-			if (incr = exprobe_parse(argc, argv)) {
+-				argc -= incr;
+-				argv += incr;
+-			} else
+-				return ("USE: exprobe: syntax error");
+-		}
++		if (argc > 0 && EQUAL("exprobe", argv[0]))
++			return "Offline lboot cannot probe hardware";
+ 		dp = searchdriver(p);
+ 		if (!dp || !dp->dname) {
+ 			exclude(p);
+-		} else if (incr) {
+-			if (exprobe())
+-				include(p, n);
+ 		} else {
+ 			include(p, n);
+ 		}
+-		if (incr) {
+-			free_Vtuple_list();
+-			incr = 0;
+-		}
+ 	}
+ 
+ 	return(NULL);
+@@ -852,6 +817,10 @@
+ static char *
+ do_vector(int argc, char **argv, dev_t *dummyvar)
+ {
++#ifdef LBOOT_OFFLINE
++	return "Offline lboot does not support VECTOR";
++}
++#else
+ 	paddr_t probe_addr = 0;
+ 	int probe_size = 4;
+ 	int probe_iospace = 0;
+@@ -1575,6 +1544,8 @@
+ 	return(0);
+ }
+ 
++#endif
++
+ /* 
+  * recombine parts of "parsed" string
+  */
+@@ -1957,10 +1928,7 @@
+ void
+ cleanup_dev_admin(void)
+ {
+-	char cmd[1024];
+-
+-	sprintf(cmd, "rm -f %s\n", tmp_dev_admin_dot_c);
+-	system(cmd);
++	unlink(tmp_dev_admin_dot_c);
+ }
+ 
+ /*
+@@ -1969,10 +1937,7 @@
+ void
+ cleanup_drv_admin(void)
+ {
+-	char cmd[1024];
+-
+-	sprintf(cmd, "rm -f %s\n", tmp_drv_admin_dot_c);
+-	system(cmd);
++	unlink(tmp_drv_admin_dot_c);
+ }
+ 
+ /*
+@@ -2012,7 +1977,7 @@
+ 	} else {
+ 		if ((fp = fopen(tmp_dev_admin_dot_c,"r+")) == NULL)
+ 			return NULL;
+-		fseek64(fp,0,SEEK_END);	/* skip over all the previous
++		fseek(fp,0,SEEK_END);	/* skip over all the previous
+ 					 * material in temporary dev_admin.c
+ 					 * file
+ 					 */
+@@ -2027,7 +1992,7 @@
+ 	argc--;
+ 
+ 	
+-	fseek64(fp,-(long)DAT_DEV_TAILLEN,SEEK_END);
++	fseek(fp,-(long)DAT_DEV_TAILLEN,SEEK_END);
+ 
+ 	/* for each <parameter> = < value> sequence iterate */
+ 	while (argc) {
+@@ -2076,7 +2041,7 @@
+ 	} else {
+ 		if ((fp = fopen(tmp_drv_admin_dot_c,"r+")) == NULL)
+ 			return NULL;
+-		fseek64(fp,0,SEEK_END);	/* skip over all the previous
++		fseek(fp,0,SEEK_END);	/* skip over all the previous
+ 					 * material in temporary drv_admin.c
+ 					 * file
+ 					 */
+@@ -2091,7 +2056,7 @@
+ 	argc--;
+ 
+ 	
+-	fseek64(fp,-(long)DAT_DRV_TAILLEN,SEEK_END);
++	fseek(fp,-(long)DAT_DRV_TAILLEN,SEEK_END);
+ 
+ 	/* for each <parameter> = < value> sequence iterate */
+ 	while (argc) {
+--- a/tune.c
++++ b/tune.c
+@@ -9,7 +9,7 @@
+ #include "errno.h"
+ #include <sys/types.h>
+ #include <stdio.h>
+-#include <sys/conf.h>
++
+ 
+ extern struct kernel kernel;
+ extern struct driver *driver;
+@@ -23,7 +23,7 @@
+ struct tunemodule *group_info = NULL;
+ int group_num;
+ 
+-static int getline(FILE *fp, int *);
++static int tune_getline(FILE *fp, int *);
+ static char *parse_mtune(char *mname, int *groups);
+ static char *parse_stune(struct stune *sp);
+ 
+@@ -51,7 +51,7 @@
+ 	if ((mtune = fopen(mtune_file,"r")) == NULL)
+ 		return;
+ 
+-	while (getline(mtune, &linenum) != 0) {
++	while (tune_getline(mtune, &linenum) != 0) {
+ 		if ((msg = parse_mtune(dp->mname, &groups)) != NULL) 
+ 			error(ER55, mtune_file, linenum, msg);
+ 	}
+@@ -75,7 +75,7 @@
+  * Return 0 if EOF. Return 1 otherwise.
+  */
+ static int
+-getline(FILE *fp, int *ln)
++tune_getline(FILE *fp, int *ln)
+ {
+ 	int linenum = *ln;
+ 
+@@ -121,7 +121,11 @@
+ 	static char ebuf[80];
+ 
+ 	errno = 0;
++	/* strtoul on the o32 host accepts only a 32-bit magnitude. */
+ 	v = strtoul(str, &chkp, 0);
++	if ((*str == '-' ? 0UL - v : v) > UINT32_MAX)
++		errno = ERANGE;
++	v = (uint32_t)v;
+ 	if (errno == ERANGE) {
+ 		sprintf(ebuf, "number out of range for %s value:%s", desc, str);
+ 		return ebuf;
+@@ -227,7 +231,7 @@
+ 				/* don't check for valid 'max' - some folks
+ 				 * like to put words in as comments ...
+ 				 */
+-				tp->tmax = (long long)strtoul(argvp[2], 0, 0);
++				tp->tmax = (uint32_t)strtoul(argvp[2], 0, 0);
+ 			}
+ 		}
+ 
+@@ -279,7 +283,7 @@
+ 	if ((stunep = fopen(stune_file, "r")) == NULL)
+ 		return;
+ 	
+-	while (getline(stunep, &linenum) != 0) {
++	while (tune_getline(stunep, &linenum) != 0) {
+ 		if ((msg = parse_stune(&stune)) != NULL) {
+ 			error(ER110, stune_file, linenum, msg);
+ 			continue;
+--- a/util.c
++++ b/util.c
+@@ -189,7 +189,7 @@
+ 	/* return the entire name if no '/'s are found */
+ 	retval = path;
+ 
+-	while (*path != NULL)
++	while (*path)
+ 		if (*path++ == '/')
+ 			retval = path;	/* now path points past the '/' */
+ 		

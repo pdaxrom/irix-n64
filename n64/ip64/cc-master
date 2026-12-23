@@ -1,0 +1,12 @@
+#!/bin/sh
+# IRIX 6.2 cfe rejects lboot's empty initializer for a board with no EDT.
+# Allocate a single unused slot while keeping the exported count at zero.
+set -e
+# lboot passes absolute paths for the compiler wrapper and master.c.
+patch=`dirname "$0"`/empty-edt.patch
+for f in "$@"; do
+    case "$f" in
+        */master.c) (cd "`dirname "$f"`" && git apply "$patch") ;;
+    esac
+done
+exec /usr/bin/cc "$@"

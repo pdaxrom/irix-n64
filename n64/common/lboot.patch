@@ -1,0 +1,55 @@
+--- a/irix/cmd/lboot/main.c
++++ b/irix/cmd/lboot/main.c
+@@ -273,7 +273,7 @@
+ 			break;
+ 
+ 		case 'V': /* list loaded/registered modules */
+-			do_mlist();
++			exit(2);
+ 			break;
+ 
+ 		case '?':
+@@ -346,13 +346,13 @@
+ 
+ 	if (modloadc || modregc || modunldc || modunregc) {
+ 		if (modloadc)
+-			do_mloadreg(modloadc,modloadv,CF_LOAD);
++			exit(2);
+ 		if (modregc)
+-			do_mloadreg(modregc,modregv,CF_REGISTER);
++			exit(2);
+ 		if (modunldc)
+-			do_munloadreg(modunldc,modunldv,CF_UNLOAD);
++			exit(2);
+ 		if (modunregc)
+-			do_munloadreg(modunregc,modunregv,CF_UNREGISTER);
++			exit(2);
+ 	} else
+ 		loadunix();			/* do the work */
+ 	return 0;
+--- a/irix/cmd/lboot/drivers.c
++++ b/irix/cmd/lboot/drivers.c
+@@ -701,10 +701,10 @@
+ 	 * Register all loadable modules requested for pre-registration.
+ 	 */
+ 	if (Smart & !Noautoreg)
+-		do_mregister ();
++		exit(2);
+ 	if (Autoreg) {
+ 		printf ("Warning: lboot using -a - performing auto-register only\n");
+-		do_mregister ();
++		exit(2);
+ 		exit(0);
+ 	}
+ 
+--- a/irix/cmd/lboot/error.c
++++ b/irix/cmd/lboot/error.c
+@@ -83,7 +83,7 @@
+ 				 * Attempt to register loadable modules if 
+ 				 * possible.
+ 				 */
+-				do_mregister();
++				exit(2);
+ 				myexit(2);
+ 			case _RETURN_:
+ 				fprintf(stderr, "lboot:WARNING:");

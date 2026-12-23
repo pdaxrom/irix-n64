@@ -1,0 +1,13 @@
+#!/bin/bash
+set -e
+cd "$HOME/irix657m-o32"
+. "${IRIX_ENV:-./env}"
+cd "$base/irix/cmd/lboot"
+lex -t xmkboot.l >xmkboot.c
+yacc mkboot.y
+# Use the running host's ctype ABI. This copy of lboot only builds offline.
+mkdir -p host
+cp -f /usr/include/ctype.h host/
+cp main.c drivers.c error.c host/
+(cd host && git apply -p4 --whitespace=nowarn "$HOME/irix657m-o32/lboot.patch")
+cc -o32 -mips2 -D__my_yyerror -Ihost -I. -I"$k" -I"$i" -o "$base/lboot" y.tab.c host/drivers.c host/error.c host/main.c master.c subr.c util.c exprobe.c tune.c exprspace.c elfsym.c admin.c -lelf -ll

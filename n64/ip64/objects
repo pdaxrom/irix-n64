@@ -1,0 +1,20 @@
+#!/bin/bash
+set -e
+cd "$HOME/irix657m-o32"
+export IRIX_ENV=./n64/ip64/env
+. "$IRIX_ENV"
+cp "$cfg/targets" "$base/targets"
+cd "$b"
+if [ ! -s assym.h ]; then
+    smake -n -f ../ml/Makefile DEPTH=.. assym.h > "$logs/dryml"
+    sed "/^---/d;s/-D_GENASSYM/-D_GENASSYM -O2/;s|-L$ROOT/usr/lib|-L/usr/lib|g" "$logs/dryml" > "$logs/gen.sh"
+    sh -ex "$logs/gen.sh" > "$logs/gen" 2>&1
+    test -s assym.h
+fi
+BWHEN_REL=6.5 sh ../master.d/bwhen.sh 6.5
+bash "$base/../plan" > "$logs/plan"
+if grep FAILED "$logs/plan"; then exit 1; fi
+smake -n -f ../os/Makefile DEPTH=.. MKDEPOPT= os.a > "$base/plans/os-core"
+bash "$base/../compile" "$base/plans/os-core" "$base"/plans/[0-9]* > "$logs/objects" 2>&1
+if grep FAILED "$logs/objects"; then exit 1; fi
+bash "$cfg/check-archives"

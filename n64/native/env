@@ -1,0 +1,12 @@
+base=$HOME/irix657m-o32
+WORKAREA=$base
+ROOT=$base/root
+TMPDIR=$base/tmp
+PRODUCT=4D40_O32
+export WORKAREA ROOT TMPDIR PRODUCT
+k=$base/irix/kern
+b=$k/IP20O32bootarea
+i=$ROOT/usr/include
+logs=$base/logs
+boot=$ROOT/usr/sysgen/IP20O32boot
+umask 022

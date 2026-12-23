@@ -1,0 +1,14 @@
+base=$HOME/irix657m-o32/ip64
+WORKAREA=$base
+ROOT=$base/root
+TMPDIR=$base/tmp
+PRODUCT=IP64_O32
+export WORKAREA ROOT TMPDIR PRODUCT
+k=$base/irix/kern
+b=$k/IP64O32bootarea
+i=$ROOT/usr/include
+logs=$base/logs
+boot=$ROOT/usr/sysgen/IP64O32boot
+src=$base/../n64
+cfg=$src/ip64
+umask 022

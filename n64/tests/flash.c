@@ -1,0 +1,135 @@
+/* Exercise the kernel's actual command loop with scripted PI replies. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "cart.h"
+
+static unsigned read_reg(unsigned);
+static void write_reg(unsigned, unsigned);
+#define CART_TEST
+#define PI_STATUS 0u
+#define READ read_reg
+#define WRITE write_reg
+#include "../ip64/flash.c"
+
+unsigned n64_caps = CAP_ADDR32 | CAP_USB;
+int n64_usb_active;
+static unsigned sys = 0x411, irq, owned, masks, rearms, commands;
+static unsigned pos, addr, cmd, ready, samples, sample_count;
+static unsigned faults[4], lose_byte, failures, recovered, reports;
+static const unsigned base = 0x0561f700;
+
+int n64pi_bus_enter(char *owner)
+{
+    assert(!owned && owner == &flash_owner);
+    owned = 1;
+    return 0;
+}
+
+void n64pi_bus_leave(char *owner)
+{
+    assert(owned && owner == &flash_owner && sys == 0x411);
+    assert(irq == (n64_usb_active ? USB_IRQ_ENABLE : 0));
+    owned = 0;
+}
+
+void n64_pi_sync(void) {}
+void ip64_io_report(const char *reason, unsigned a, unsigned count, unsigned state)
+{
+    assert(!owned && a == base);
+    if (!strcmp(reason, "SYS_CTRL invalid")) {
+        assert(!count && state == faults[3]);
+        failures++;
+    } else if (!strcmp(reason, "recovered")) {
+        assert(count == 256 && !state);
+        recovered++;
+    } else if (!strcmp(reason, "SSI data invalid")) {
+        assert(count == 6 + 73 && state == 0x10140000);
+    } else {
+        assert(!strcmp(reason, "SYS_CTRL resampled") && count == 0x411 && state == 0x11);
+        reports++;
+    }
+}
+
+static unsigned read_reg(unsigned reg)
+{
+    static const unsigned char id[] = {0, 0xc2, 0x20, 0x1b};
+    if (reg == FW_SIZE) return 42444;
+    assert(owned && !irq);
+    if (reg == SYS_CTRL) return samples < sample_count ? faults[samples++] : sys;
+    assert(!(sys & IDLE));
+    if (reg == SSI_SR) return ready ? 3 : 1;
+    assert(reg == SSI_DR && ready);
+    ready = 0;
+    if (cmd == 0x9f) return id[pos - 1];
+    if (pos <= 6) return 0;
+    if (lose_byte && pos == 6 + 74) {
+        lose_byte--;
+        return 0x10140000;
+    }
+    return (addr + pos - 7) & 255;
+}
+
+static void write_reg(unsigned reg, unsigned value)
+{
+    assert(owned);
+    if (reg == USB_CTRL) {
+        assert(n64_usb_active && sys == 0x411 && value == (irq ^ USB_IRQ_ENABLE));
+        irq = value;
+        if (irq) rearms++;
+        else masks++;
+        return;
+    }
+    assert(!irq);
+    if (reg == SYS_CTRL) {
+        assert((value & ~IDLE) == 0x400);
+        sys = value;
+        if (sys & CS_HIGH) pos = ready = 0;
+        return;
+    }
+    assert(reg == SSI_DR && !(sys & IDLE) && !ready && value <= 255);
+    ready = 1;
+    if (!pos) {
+        cmd = value;
+        assert(cmd == 0x0c || cmd == 0x9f);
+        addr = 0;
+        commands++;
+    } else if (pos <= 4) addr = addr << 8 | value;
+    pos++;
+}
+
+int main(void)
+{
+    unsigned fw, before;
+    unsigned char buf[512];
+    assert(ip64_flash_info(&fw) == 128u << 20 && fw == 42444);
+    assert(idle_ctrl == 0x411 && !masks && !rearms);
+    n64_usb_active = 1;
+    irq = USB_IRQ_ENABLE;
+    faults[0] = 4;
+    faults[1] = 0x100c0000;
+    faults[2] = 0x11; /* Valid mode bits but wrong SRAM size. */
+    sample_count = 3;
+    assert(ip64_flash_read(base, buf, sizeof(buf)));
+    assert(reports == 1 && samples == 3 && masks == 2 && rearms == 2 && commands == 3);
+    for (unsigned i = 0; i < sizeof(buf); i++) assert(buf[i] == (i & 255));
+
+    before = commands;
+    for (unsigned i = 0; i < 4; i++) faults[i] = 0x100c0000;
+    samples = 0;
+    sample_count = 4;
+    assert(!ip64_flash_read(base, buf, sizeof(buf)));
+    assert(samples == 4 && failures == 1 && commands == before && masks == rearms);
+
+    lose_byte = 1;
+    memset(buf, 0, sizeof(buf));
+    assert(ip64_flash_read(base, buf, sizeof(buf)));
+    assert(recovered == 1 && commands == before + 3 && masks == rearms);
+    for (unsigned i = 0; i < sizeof(buf); i++) assert(buf[i] == (i & 255));
+    faults[0] = 0;
+    samples = 0;
+    sample_count = 1;
+    assert(ip64_flash_read(base, buf, 1));
+    assert(reports == 1 && samples == 1 && masks == rearms);
+    puts("PASS flash control samples, save settings, USB IRQ rearm and partial read restart");
+}

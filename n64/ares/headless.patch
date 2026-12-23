@@ -1,0 +1,68 @@
+--- a/ares/n64/accuracy.hpp
++++ b/ares/n64/accuracy.hpp
+@@ -1,6 +1,6 @@
+ struct Accuracy {
+   //enable all accuracy flags
+-  static constexpr bool Reference = 0;
++  static constexpr bool Reference = 1;
+ 
+   struct CPU {
+     static constexpr bool Interpreter = 0 | Reference | !recompiler::generic::supported;
+--- a/ares/n64/system/system.cpp
++++ b/ares/n64/system/system.cpp
+@@ -66,7 +66,7 @@
+ System system;
+ Queue queue;
+ Random random;
+-#include "serialization.cpp"
++#include <n64/system/serialization.cpp>
+ 
+ auto System::game() -> string {
+   if(dd.node && !cartridge.node) {
+@@ -81,10 +81,6 @@
+ }
+ 
+ auto System::run() -> void {
+-  if(_vulkanNeedsLoad) {
+-    vulkan.load(node);
+-    _vulkanNeedsLoad = false;
+-  }
+   cpu.main();
+ }
+ 
+--- a/ares/n64/pi/bus.hpp
++++ b/ares/n64/pi/bus.hpp
+@@ -1,3 +1,4 @@
++inline unsigned cartReadCycles = 250;
+ inline auto PI::attach(PIDevice& device, u32 priority) -> void {
+   auto it = devices.begin();
+   while(it != devices.end() && it->priority <= priority) ++it;
+@@ -60,7 +61,7 @@
+     thread.step(writeForceFinish() * 2);
+     return io.busLatch;
+   }
+-  thread.step(250 * 2);
++  thread.step(((address & 0xffffffc0) == 0x1fd01000 ? cartReadCycles : 250) * 2);
+   busAddress(address);
+   u32 data = busReadHalf() << 16;
+   io.busLatch = data | busReadHalf();
+--- a/ares/ares/ares.cpp.in
++++ b/ares/ares/ares.cpp.in
+@@ -2,15 +2,14 @@
+ #include <ares/debug/debug.cpp>
+ #include <nall/gdb/server.cpp>
+ #include <ares/node/node.cpp>
+-#include <ares/resource/resource.cpp>
+ 
+ namespace ares {
+ 
+ Platform* platform = nullptr;
+ atomic<bool> _runAhead = false;
+ 
+-const string Name       = "@ARES_NAME@";
+-const string Version    = "@ARES_VERSION@";
++const string Name       = "ares";
++const string Version    = "99a40a48677075c4b6b120ef69c656fe48fbed98";
+ const string Copyright  = "@ARES_LEGAL_COPYRIGHT_SHORT@";
+ const string License    = "ISC";
+ const string LicenseURI = "https://opensource.org/licenses/ISC";

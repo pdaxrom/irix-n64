@@ -1,0 +1,152 @@
+# Host-only EFS tools. Always patch a private copy of the SGI sources.
+EFS_DIR = $(OUT)/macos-efs
+DHCP ?= $(if $(filter 0,$(ARES_DHCP) $(ARES_ROUTE)),0,1)
+NET_INIT = n64/efs/inittab.$(if $(filter 0,$(DHCP)),static,net)
+NET_CONFIG = n64/efs/netstart n64/efs/resolv.static
+NET_TOOLS = out/ip64-user/route out/ip64-user/proclaim
+EFS_SRC = $(EFS_DIR)/src
+EFS_ORIG = orig/eoe/cmd/efs
+EFS_LIB = $(addprefix efs_,aino.c bget.c bmap.c cksum.c enter.c extend.c iget.c iput.c mklost.c mknod.c write.c)
+EFS_FILES = $(EFS_ORIG)/mkfs/mkfs.c $(addprefix $(EFS_ORIG)/lib/,efs.h $(EFS_LIB))
+EFS_HEADERS = $(addprefix orig/irix/kern/fs/efs/,efs.h efs_fs.h efs_dir.h efs_ino.h efs_sb.h)
+EFS_CFLAGS ?= -O2
+EFS_CC = $(CC) -std=gnu11 -Wall -Wextra -Wno-parentheses $(EFS_CFLAGS) -I$(EFS_SRC) -In64/efs
+EFS_COMMON = $(EFS_SRC)/.patched n64/efs/darwin.h n64/efs/disk.c
+MKFS_EFS = $(EFS_DIR)/mkfs_efs
+EFSCAT = $(EFS_DIR)/efscat
+
+.PHONY: mkfs_efs efs-import efs-import-min ido-rootfs ido-net-rootfs ido-probe
+mkfs_efs: $(MKFS_EFS) $(EFSCAT)
+
+$(EFS_SRC)/.patched: n64/efs/darwin.patch n64/efs/host.mk $(EFS_FILES) $(EFS_HEADERS)
+	mkdir -p $(EFS_SRC)/sys/fs
+	cp $(EFS_FILES) $(EFS_SRC)/
+	cp $(EFS_HEADERS) $(EFS_SRC)/sys/fs/
+	chmod -R u+w $(EFS_SRC)
+	git apply --directory=$(EFS_SRC) --whitespace=error $<
+	touch $@
+
+$(MKFS_EFS): n64/efs/image.c $(EFS_COMMON)
+	$(EFS_CC) -o $@ $< n64/efs/disk.c $(addprefix $(EFS_SRC)/,mkfs.c $(EFS_LIB))
+
+$(EFSCAT): n64/efs/efscat.c $(EFS_COMMON)
+	$(EFS_CC) -o $@ $< n64/efs/disk.c $(EFS_SRC)/efs_cksum.c
+
+# Import once from a saved EFS image. Destination names come exclusively
+# from the local prototype. Each subsequent build reads just the source tree.
+IRIX_ROOT ?= irix-root
+EFS_PATHS = awk '$$2 ~ /^-/ && $$5 ~ /^\// {print substr($$5,2)}'
+.PHONY: native-efs-import native-efs-import-min
+efs-import: IMPORT_EFS ?= $(EFS_DIR)/net.efs
+efs-import-min: IMPORT_EFS ?= $(EFS_DIR)/irix.efs
+native-efs-import: IMPORT_EFS ?= $(OUT)/net.efs
+native-efs-import-min: IMPORT_EFS ?= $(OUT)/irix.efs
+efs-import native-efs-import: $(OUT)/net-root/root.proto
+efs-import-min native-efs-import-min: n64/ip64/root.proto
+efs-import efs-import-min native-efs-import native-efs-import-min: $(EFSCAT)
+	@set -eu; umask 077; \
+	test ! -e irix-root && test ! -L irix-root || { echo 'irix-root already exists' >&2; exit 1; }; \
+	test -s "$(IMPORT_EFS)" || { echo 'Supply IMPORT_EFS=/path/to/an/existing/image (see n64/efs/README.md)' >&2; exit 1; }; \
+	tmp=$$(mktemp -d $(EFS_DIR)/import.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	mkdir -p "$$tmp/etc" "$$tmp/lib" "$$tmp/sbin" "$$tmp/usr/etc"; \
+	files=$$($(EFS_PATHS) $(filter %.proto,$^)); \
+	for path in sbin/init $$files; do \
+	    case "/$$path/" in */../*) exit 1;; esac; \
+	    $(EFSCAT) "$(IMPORT_EFS)" "/$$path" > "$$tmp/$$path"; \
+	done; \
+	mv "$$tmp" irix-root; echo "Imported IRIX files from $(IMPORT_EFS) into irix-root/"
+
+ido-rootfs: $(EFS_DIR)/irix.efs
+ido-net-rootfs: $(EFS_DIR)/net.efs
+ido-probe: $(EFS_DIR)/probe.efs
+
+# Re-evaluate the prototype and file contents even when changing IRIX_ROOT
+# or SOURCE_DATE_EPOCH. Publish only complete, changed files.
+EFS_EPOCH = $(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),946684800)
+EFS_GEOMETRY = 8192 256 1 32 512 1 1
+# Fit sixteen cylinder groups after the superblock and bitmap in 4 MiB.
+NET_GEOMETRY = 8192 256 1 32 511 1 1
+$(EFS_DIR)/net.efs: EFS_GEOMETRY = $(NET_GEOMETRY)
+.PHONY: efs-force
+efs-force:
+
+$(EFS_DIR)/init: efs-force | $(MKFS_EFS)
+	@test -f "$(IRIX_ROOT)/sbin/init" || { echo 'Set IRIX_ROOT or run make efs-import first (see n64/efs/README.md)' >&2; exit 1; }
+	install -m 600 "$(IRIX_ROOT)/sbin/init" $@
+
+$(EFS_DIR)/probe.efs: EFS_GEOMETRY = 2048 128 1 32 512 1 1
+$(EFS_DIR)/probe.efs: n64/tests/efs.proto
+$(EFS_DIR)/irix.efs: n64/ip64/root.proto $(EFS_DIR)/init
+$(EFS_DIR)/net.efs: $(OUT)/net-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(NET_INIT) route proclaim
+$(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs: $(MKFS_EFS) efs-force
+	@set -eu; umask 077; \
+	tmp=$$(mktemp -d $(EFS_DIR)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	echo IP64 > "$$tmp/stamp"; echo 'is:s:initdefault:' > "$$tmp/inittab"; echo TZ=UTC0 > "$$tmp/TIMEZONE"; \
+	root=.; $(if $(filter %/init,$^),root=$$(cd "$(IRIX_ROOT)" && pwd -P); cp $(EFS_DIR)/init "$$tmp/init";) \
+	$(if $(filter route,$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
+	(cd "$$tmp" && SOURCE_DATE_EPOCH="$(EFS_EPOCH)" ../mkfs_efs -q -R "$$root" \
+	    image $(EFS_GEOMETRY) "$(CURDIR)/$(filter %.proto,$^)"); \
+	cmp -s "$$tmp/image" $@ || mv "$$tmp/image" $@; \
+	shasum -a 256 $@
+
+$(EFS_DIR)/flash.bin: $(EFS_DIR)/probe.efs
+$(EFS_DIR)/user.bin: $(EFS_DIR)/irix.efs
+$(EFS_DIR)/flash.bin $(EFS_DIR)/user.bin: $(OUT)/test-root
+	umask 077; $(OUT)/test-root $(filter %.efs,$^) $@
+
+# The original Indy probe was built at epoch 953258053. Its digest tests
+# the full disk format independently of the host reader.
+.PHONY: check-efs check-rootfs
+check-efs: mkfs_efs n64/tests/efs.proto $(EFS_ORIG)/mkfs/testproto
+	@set -eu; umask 077; \
+	tmp=$$(mktemp -d $(EFS_DIR)/test.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	(cd "$$tmp"; \
+	    export SOURCE_DATE_EPOCH=953258053; \
+	    echo IP64 >stamp; \
+	    ../mkfs_efs -q probe 2048 128 1 32 512 1 1 "$(abspath n64/tests/efs.proto)"; \
+	    echo '7a1b4424d416068fdae41e2390cda73d6316b120abb612ff49a428380de7d57a  probe' | shasum -a 256 -c -; \
+	    ../efscat probe /probe >read; cmp read stamp; \
+	    ../mkfs_efs -q special 2048 128 1 32 512 1 1 "$(abspath $(EFS_ORIG)/mkfs/testproto)"; \
+	    cat probe probe >large; echo tail >>large; \
+	    echo 'none 8192 256 d--755 0 0 a d--755 0 0 b d--755 0 0 $$' >proto; \
+	    echo 'data ---600 1 2 /large' >>proto; \
+	    awk 'BEGIN { for(i=1;i<=80;i++) print "link"i, "l--777 0 0 ../data" }' >>proto; \
+	    echo '$$ $$' >>proto; \
+	    for name in one two; do ../mkfs_efs -q -R . $$name $(EFS_GEOMETRY) proto; done; \
+	    cmp one two; ../efscat one /a/b/../data >read; cmp read large; \
+	    ../efscat one /a/link80 >read; printf %s ../data | cmp - read; \
+	    echo 'none 128 16 d--755 0 0 : truncated' >bad; \
+	    if ../mkfs_efs -q partial 128 16 1 32 32 1 1 bad 2>err; then exit 1; fi; \
+	    grep -q 'premature EOF' err; test ! -e partial; \
+	    if ../mkfs_efs -q -R . partial 128 16 1 32 32 1 1 proto 2>err; then exit 1; fi; \
+	    grep -q 'cannot allocate space' err; test ! -e partial; \
+	    if ../mkfs_efs -q one $(EFS_GEOMETRY) 2>err; then exit 1; fi; cmp one two; \
+	    printf X | dd of=two bs=1 seek=512 conv=notrunc 2>/dev/null; \
+	    if ../efscat two /a/data >read 2>err; then exit 1; fi; grep -q 'bad EFS checksum' err; \
+	); echo 'PASS mkfs_efs disk format, prototypes, round trip and failure handling'
+
+check-rootfs: check-efs ido-rootfs ido-net-rootfs
+	@set -eu; umask 077; \
+	tmp=$$(mktemp $(EFS_DIR)/read.XXXXXX); trap 'rm -f "$$tmp"' EXIT; \
+	for image in irix net; do \
+	    case $$image in irix) proto=n64/ip64/root.proto;; net) proto=$(OUT)/net-root/root.proto;; esac; \
+	    files=$$($(EFS_PATHS) "$$proto"); \
+	    disk=$(EFS_DIR)/$$image.efs; test "$$(wc -c < "$$disk")" -eq 4194304; \
+	    for path in sbin/init $$files; do \
+	        $(EFSCAT) "$$disk" "/$$path" >"$$tmp"; cmp "$$tmp" "$(IRIX_ROOT)/$$path"; \
+	    done; \
+	    $(EFSCAT) "$$disk" /etc/init >"$$tmp"; printf %s ../sbin/init | cmp - "$$tmp"; \
+	    $(EFSCAT) "$$disk" /etc/inittab >"$$tmp"; \
+	    if test "$$image" = net; then cmp $(NET_INIT) "$$tmp"; else echo 'is:s:initdefault:' | cmp - "$$tmp"; fi; \
+	    $(EFSCAT) "$$disk" /etc/TIMEZONE >"$$tmp"; echo TZ=UTC0 | cmp - "$$tmp"; \
+	    if test "$$image" = net; then \
+	        $(EFSCAT) "$$disk" /etc/resolv.conf >"$$tmp"; printf %s ../var/resolv.conf | cmp - "$$tmp"; \
+	        for file in $(NET_CONFIG); do \
+	            $(EFSCAT) "$$disk" "/etc/$${file##*/}" >"$$tmp"; cmp "$$tmp" "$$file"; \
+	        done; \
+	        for file in $(NET_TOOLS); do \
+	            $(EFSCAT) "$$disk" "/usr/etc/$${file##*/}" >"$$tmp"; cmp "$$tmp" "$$file"; \
+	        done; \
+	    fi; \
+	    echo "PASS $$image.efs file contents"; \
+	done
