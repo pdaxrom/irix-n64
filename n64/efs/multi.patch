@@ -1,6 +1,6 @@
 --- a/root.proto
 +++ b/root.proto
-@@ -1,9 +1,27 @@
+@@ -1,9 +1,30 @@
  none
 -8192 256
 +16384 256
@@ -12,6 +12,9 @@
      hw d--755 0 0
      $
      dev d--755 0 0
++        log l--777 0 0 ../var/adm/conslog
++        conslog l--777 0 0 log
++        klog c--644 0 3 41 0
 +        ttyd1 l--777 0 0 ../hw/ttyd1
 +        tport l--777 0 0 ../hw/tport
 +        joypad0 l--777 0 0 ../hw/joypad0
@@ -29,11 +32,12 @@
          console l--777 0 0 ../hw/console
          syscon l--777 0 0 console
          systty l--777 0 0 console
-@@ -12,6 +30,26 @@
+@@ -12,6 +33,27 @@
          zero l--777 0 0 ../hw/zero
      $
      etc d--755 0 0
 +        capability ---644 0 0 capability
++        syslog.conf ---644 0 0 syslog.conf
 +        sys_id ---644 0 0 sys_id
 +        init.d d--755 0 0
 +            sysetup ---755 0 0 sysetup
@@ -56,7 +60,7 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -23,9 +61,15 @@
+@@ -23,10 +65,18 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -67,12 +71,15 @@
      $
      usr d--755 0 0
 +        bsd d--755 0 0
++            logger ---755 0 0 logger
 +            hostname ---755 0 0 hostname
 +        $
          etc d--755 0 0
++            syslogd ---755 0 0 syslogd
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
-@@ -36,6 +80,14 @@
+             route ---755 0 0 route
+@@ -36,6 +86,15 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
@@ -80,6 +87,7 @@
 +        login l--777 0 0 ../lib/iaf/scheme
 +        suattr ---555 0 3 suattr
 +        n64input ---755 0 0 n64input
++        mknod ---755 0 0 mknod
 +        mount ---755 0 3 mount
 +        ps ---755 0 3 ps
 +        kill ---755 0 0 kill

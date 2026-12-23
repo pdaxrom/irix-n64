@@ -59,13 +59,12 @@ failed audit write. The shell is `/sbin/sh`.
 ## Host name
 
 The multiuser image installs SGI's `/etc/sys_id` containing `IRIS` and
-builds `/usr/bsd/hostname` from `eoe/cmd/bsd/hostname.c`. During
-`sysinit`, [inittab](../efs/multi/inittab) runs
-`/etc/rc2.d/S20sysetup start` after mounting procfs and before Proclaim
-and either getty. This link points to `../init.d/sysetup`. The small
-image invokes this entry directly without the rest of the IRIX rc2
-services. The [sysetup patch](../efs/sysetup.patch) skips the syslogd
-commands when the daemon is absent.
+builds `/usr/bsd/hostname` from `eoe/cmd/bsd/hostname.c`. At run level 2 or
+3, [inittab](../efs/multi/inittab) runs `/etc/rc2.d/S20sysetup start`
+as a `wait` entry, after mounting procfs and before Proclaim and both
+gettys. This link points to SGI's unmodified `/etc/init.d/sysetup`.
+The small image invokes this script directly without the other rc2
+services.
 
 `sysetup` reads `/etc/sys_id` and runs `hostname` through `suattr` with
 `CAP_SYSINFO_MGT`. The stock getty expands `$HOSTNAME` in `/etc/gettydefs`
@@ -73,6 +72,31 @@ using `gethostname()`. The TV prompt is `IRIS login:` and the UART
 prompt is `IRIS console login:`. Run `hostname` to verify the configured
 name. The initial `uname -n` value can already be `IRIS` before the
 host name has been set.
+
+## System log
+
+After setting the host name, `sysetup` uses `suattr` to stop any existing
+`syslogd` and start `/usr/etc/syslogd` with the IRIX capability set.
+`make syslogd` builds the original SGI daemon, `/usr/bsd/logger` and
+`/sbin/mknod`. The static build takes the TSIX routines required by
+`syslogd` from the IRIX 6.5 C library sources.
+
+IRIX rejects write opens on a read-only filesystem even for character
+devices. During `sysinit`, `mknod` creates the STREAMS clone device
+`/var/adm/conslog` (10, 80, mode 0666) on writable EFS. Both `/dev/log`
+and `/dev/conslog` resolve to it. The daemon opens `/dev/klog` (41, 0)
+for reading, so that device can stay on the cartridge.
+
+The [IP64 syslog.conf](../efs/multi/syslog.conf) sends kernel and user
+messages directly to `/var/adm/SYSLOG`. This image omits SGI's optional
+log filters and event monitor. The log shares the 128 KiB RAM volume
+with login records and DHCP state. It has no rotation and resets at boot.
+
+```sh
+ps -ef | grep syslogd
+logger -t test hello
+cat /var/adm/SYSLOG
+```
 
 ## Processes
 

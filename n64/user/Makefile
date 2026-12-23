@@ -19,14 +19,16 @@ CF := -signed -nostdinc -I$(D) -I$(K)/bsd -I$(K) -Iorig/eoe/include -I$(SYSROOT)
 OBJS := $(addprefix $(D)/,route.o cap_acquire.o cap_posix.o sysctl.o)
 CLIENT := $(addprefix $(D)/,dhclient.o funcs.o dhc0.o ui0.o bitswap.o)
 
-.PHONY: all runtime route proclaim hostname terminals process-tools
+.PHONY: all runtime route proclaim hostname syslogd terminals process-tools mac-runtime
 REBSD ?= $(HOME)/Work/N64/retrobsd
 TERMINALS := $(D)/getty $(D)/login $(D)/suattr $(D)/n64input
 PROCESS := $(D)/ps $(D)/killall $(D)/mount
-PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS)
+LOGGING := $(D)/syslogd $(D)/logger $(D)/mknod
+PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS) $(LOGGING)
 terminals: $(TERMINALS)
 process-tools: $(PROCESS) $(D)/kill $(D)/mntproc
 hostname: $(D)/hostname
+syslogd: $(LOGGING)
 all: route proclaim
 route: $(D)/route
 proclaim: $(D)/proclaim
@@ -93,23 +95,49 @@ $(D)/ps.o: EXTRA := -D_KMEMUSER -D_SHAREII -DUNS
 $(D)/killall.o: orig/eoe/cmd/killall/killall.c $(D)/compat/procfs/procfs.h
 $(D)/mount.o: n64/user/mount.c
 $(D)/hostname.o: orig/eoe/cmd/bsd/hostname.c
+$(D)/syslogd.o: orig/eoe/cmd/bsd/syslogd.c
+$(D)/logger.o: orig/eoe/cmd/bsd/logger.c
+
+# mknod includes the generated message catalog header via ../messages.
+$(D)/messages/uxsgicore/uxsgicore.h: $(SDK)/62/.headers
+	mkdir -p $(@D)
+	install -m 644 $(SYSROOT)/msgs/uxsgicore.h $@
+$(D)/mknod.o: orig/eoe/cmd/mknod/mknod.c $(D)/messages/uxsgicore/uxsgicore.h
+
 $(D)/kill: orig/eoe/cmd/kill/kill.sh | $(D)
 	install -m 755 $< $@
 $(D)/mntproc: orig/eoe/cmd/initpkg/mntproc.sh | $(D)
 	install -m 755 $< $@
 
-# ps needs the MAC label routines from the 6.5 C library.
+# ps and syslogd share the MAC label routines from the 6.5 C library.
 MAC := $(addprefix $(D)/,mac_posix.o mac_label.o mac_util.o)
+mac-runtime: $(MAC)
 $(D)/mac_util.c: $(LIBC)/src/mls/mac_util.c n64/user/mac_util.patch | $(D)
 	install -m 644 $< $@
 	git apply --directory=$(D) --whitespace=error n64/user/mac_util.patch
 $(D)/mac_util.o: $(D)/mac_util.c
 $(D)/mac_label.o: $(LIBC)/src/mls/mac_label.c
 $(D)/mac_posix.o: $(LIBC)/src/mls/mac_posix.c
-$(MAC): EXTRA := -D_SGI_COMPILING_LIBC -DIP64 -I$(LIBC)/inc -I$(LIBC)/src/mls
-$(MAC): $(LIBC)/inc/synonyms.h $(LIBC)/src/mls/mac_util.h
+$(D)/mac_dup.o: $(LIBC)/src/mls/mac_dup.c
+$(MAC) $(D)/mac_dup.o: EXTRA := -D_SGI_COMPILING_LIBC -DIP64 -I$(LIBC)/inc -I$(LIBC)/src/mls
+$(MAC) $(D)/mac_dup.o: $(LIBC)/inc/synonyms.h $(LIBC)/src/mls/mac_util.h
 
-$(addprefix $(D)/,getty.o login.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o mount.o hostname.o) $(MAC): $(D)/compat/ctype.h $(RULES) $(ICC)
+# syslogd calls tsix_on(), which is missing from the 6.2 static runtime.
+T6 := $(D)/sesmgr_t6net.o $(D)/sesmgr_t6api.o
+T6_HEADERS := $(addprefix $(D)/compat/sys/,sesmgr.h t6api_private.h t6attrs.h t6rhdb.h)
+$(T6_HEADERS): $(D)/compat/sys/%.h: $(K)/bsd/sesmgr/%.h
+	mkdir -p $(@D)
+	install -m 644 $< $@
+$(T6): $(D)/%.o: $(LIBC)/src/sesmgr/%.c $(T6_HEADERS) $(LIBC)/inc/synonyms.h
+$(T6): EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
+# The original syscall macros paste tokens using traditional cpp comments.
+$(D)/sgi_sesmgr.o: $(LIBC)/src/sesmgr/sgi_sesmgr.s orig/eoe/include/sys.s $(K)/sys/syscall.h \
+    $(RULES) $(ICC) $(SDK)/62/.headers | $(D)
+	$(ICC) -cckr $(CF) -c $< -o $@
+
+$(addprefix $(D)/,getty.o login.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o \
+    mount.o hostname.o syslogd.o logger.o mknod.o mac_dup.o) $(MAC) $(T6): \
+    $(D)/compat/ctype.h $(RULES) $(ICC)
 	$(ICC) -I$(D)/compat $(CF) $(EXTRA) -c $(filter %.c,$^) -o $@
 
 $(D)/getty.elf: $(D)/getty.o $(D)/cap_acquire.o $(D)/cap_posix.o
@@ -121,7 +149,10 @@ $(D)/ps.elf: $(D)/ps.o $(MAC)
 $(D)/killall.elf: $(D)/killall.o
 $(D)/mount.elf: $(D)/mount.o
 $(D)/hostname.elf: $(D)/hostname.o
-$(addsuffix .elf,$(PROCESS) $(D)/hostname): $(D)/cap_acquire.o $(D)/cap_posix.o
+$(D)/logger.elf: $(D)/logger.o
+$(D)/mknod.elf: $(D)/mknod.o
+$(D)/syslogd.elf: $(D)/syslogd.o $(T6) $(D)/sgi_sesmgr.o $(D)/mac_dup.o $(MAC)
+$(addsuffix .elf,$(PROCESS) $(D)/hostname $(D)/syslogd): $(D)/cap_acquire.o $(D)/cap_posix.o
 $(D)/ps.elf $(D)/killall.elf: EXTRA_LIB := $(LIB)/libgen.a
 $(D)/route.elf: $(OBJS)
 $(D)/proclaim.elf: $(CLIENT)

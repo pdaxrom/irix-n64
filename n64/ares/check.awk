@@ -15,6 +15,16 @@ multi && /^crw.* user +users .* \/hw\/tport$/ { videoOwner = 1 }
 multi && /^UX:login: ERROR: Login incorrect$/ { rejected = 1 }
 multi && /^TV phase=7 .*UART prompts=12/ { videoSession = 1 }
 multi && $1 == "root" && $2 == 1 && $3 == 0 && $8 == "/etc/init" { initSeen = 1 }
+multi && $1 == "root" && $3 == 1 && $8 == "/usr/etc/syslogd" { syslogd++ }
+multi && /^crw-rw-rw- .* 10, *80 .* \/var\/adm\/conslog$/ { logDevice = 1 }
+multi && /^crw-r--r-- .* 41, *0 .* \/dev\/klog$/ { kernelDevice = 1 }
+multi && /^SYSLOG-BEGIN$/ { inLog = 1 }
+multi && /^SYSLOG-END$/ { inLog = 0 }
+inLog && /:IRIS syslogd: restart$/ { logStarted = 1 }
+inLog && /:IRIS unix: IRIX Release / { logKernel = 1 }
+inLog && /:IRIS login\[[0-9]+\]: root on \/dev\/ttyd1$/ { logUart = 1 }
+inLog && /:IRIS login\[[0-9]+\]: user on \/dev\/tport$/ { logTv = 1 }
+inLog && /:IRIS ip64check: local-message$/ { logMessage = 1 }
 multi && $1 == "user" && $6 == "tport" && $8 == "-sh" { tvShell = 1 }
 multi && $1 == "root" && $6 == "ttyd1" && $8 == "-sh" { uartShell = 1 }
 multi && $1 ~ /^[0-9]+$/ && $2 == "ttyd1" && $4 == "ps" { uartPs = 1 }
@@ -92,6 +102,11 @@ first && /^# / { first = 0 }
 END {
     if (multi) {
         if (hostnames != 2) { print "Expected IRIS from hostname and hostname -s"; exit 1 }
+        if (syslogd != 1 || !logDevice || !kernelDevice || inLog || !logStarted ||
+            !logKernel || !logUart || !logTv || !logMessage) {
+            print "Missing syslogd, log devices or kernel, login and logger records in /var/adm/SYSLOG"
+            exit 1
+        }
         if (!execStacks || !initSeen || !tvShell || !uartShell || !uartPs ||
             killPid == killallPid || !terminated[killPid] || !terminated[killallPid]) {
             print "Missing exec stack color, procfs, ps or signal checks"
@@ -102,6 +117,7 @@ END {
             uartIntr != 2 || !uartSignal ||
             !pad || !mouse || !absent || !kbd || !pressed || !moved || !leds) exit 1
         print "PASS sysetup, hostname, hostname -s and IRIS prompts on UART and TV"
+        print "PASS syslogd receives kernel, both login and logger records in /var/adm/SYSLOG"
         print "PASS SRAM kernname, DHCP, simultaneous getty/login on UART and TV, logout and rejected password"
         print "PASS Ctrl+C interrupts cat on UART and TV and remains the default after a new login"
         print "PASS exec stack colors, /proc, ps on UART and TV, kill by PID and killall by name"

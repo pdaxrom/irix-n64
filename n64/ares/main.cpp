@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <string>
 #include <vector>
 #include <n64/n64.hpp>
@@ -185,11 +186,11 @@ struct Cart : n::PIDevice {
         if (line == "# ") {
           switch (++prompts) {
           case 1: receive("echo uartonly > /dev/tty; stty -a < /dev/tty; hostname; hostname -s\r"); break;
-          case 2: receive("n64input list\r"); break;
+          case 2: receive("n64input list; logger -t ip64check local-message\r"); break;
           case 3: receive("n64input joypad 0; n64input mouse 1\r"); break;
-          case 4: receive("n64input kbd-led 3 5; n64input kbd 3\r"); break;
+          case 4: receive("n64input kbd-led 3 5; n64input kbd 3; ls -l /var/adm/conslog /dev/klog\r"); break;
           case 5: receive("cat\ruartcat\r"); break;
-          case 6: receive("echo UART-SIGNAL-$?; ls -l /hw/tport /hw/ttyd1; ps -ef; ps\r"); break;
+          case 6: receive("echo UART-SIGNAL-$?; ls -l /hw/tport /hw/ttyd1; ps -ef; ps; echo SYSLOG-BEGIN; cat /var/adm/SYSLOG; echo SYSLOG-END\r"); break;
           case 7: receive("/usr/etc/ping -n -c 20 192.0.2.1 >/dev/null 2>&1 & p=$!\r"); break;
           case 8: receive("/sbin/kill -15 $p; echo KILL-$?-$p; wait $p\r"); break;
           case 9: receive("/usr/etc/ping -n -c 20 192.0.2.1 >/dev/null 2>&1 & p=$!\r"); break;
@@ -406,23 +407,32 @@ struct Trace {
     stackPages = 0;
   }
 
-  u32 locked = 0, copy = 0, stackPage = 0;
+  u32 locked = 0, copy = 0;
+  std::map<u32, u32> pendingCopies;
   unsigned stackCopies = 0, wrongColor = 0;
   void stackCopy(u32 pc) {
+    if (pc != locked && pc != copy) return;
+    // A context switch can put another process's page_copy between
+    // copy_locked_page and its own page_copy. TLB slot 1 maps the
+    // current thread's kernel stack at ffffc000.
+    u32 stack = n::cpu.tlb.entry[1].physicalAddress[0];
     auto& r = n::cpu.ipu.r;
     if (pc == locked) {
-      // copy_locked_page(..., cvaddr, ...). Follow the shell stack only.
       u32 va = u32(r[7].u64);
-      stackPage = (va & 0xffff0000) == 0x7fff0000 ? va : 0;
+      if ((va & 0xffff0000) == 0x7fff0000 && !pendingCopies.emplace(stack, va).second)
+        fail("Missing page_copy for previous user stack");
+      return;
     }
-    if (stackPage && pc == copy) {
-      u32 color = stackPage >> 12 & 1;
-      u32 src = r[6].u64, dst = r[7].u64;
-      ++stackCopies;
-      if (src != color || dst != color) ++wrongColor;
-      std::fprintf(stderr, "COW va=%08x color=%x src=%x dst=%x\n", stackPage, color, src, dst);
-      stackPage = 0;
-    }
+    auto it = pendingCopies.find(stack);
+    if (it == pendingCopies.end()) return;
+    u32 va = it->second;
+    pendingCopies.erase(it);
+    u32 color = va >> 12 & 1;
+    u32 src = r[6].u64, dst = r[7].u64;
+    ++stackCopies;
+    if (src != color || dst != color) ++wrongColor;
+    std::fprintf(stderr, "COW va=%08x color=%x src=%x dst=%x stack=%08x ra=%08x\n",
+                 va, color, src, dst, stack, u32(r[31].u64));
   }
 
   void got(unsigned prompt) {
@@ -616,6 +626,7 @@ int main(int argc, char** argv) {
                unsigned(n::ri.io.refresh));
   if (auto path = std::getenv("IP64_FRAME"); path && (cart.done || cart.multi) && n::vi.active()) capture(path, cart.consoles.hires, cart.consoles.bytes, cart.legacy);
   if (!cart.legacy && n::pi.bsd1.pulseWidth != 0x12) fail("Unexpected DOM1 pulse width");
+  if (cart.multi && !trace.pendingCopies.empty()) fail("Incomplete stack copy");
   if (trace.copy && !cart.legacy)
     std::fprintf(stderr, "COW checked=%u wrong=%u\n", trace.stackCopies, trace.wrongColor);
   if (trace.alloc && !cart.legacy)

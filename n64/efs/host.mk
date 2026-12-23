@@ -60,9 +60,11 @@ ido-rootfs: $(EFS_DIR)/irix.efs
 ido-net-rootfs: $(EFS_DIR)/net.efs
 ido-probe: $(EFS_DIR)/probe.efs
 
-MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile) \
-    $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) orig/eoe/cmd/login/login.dfl $(OUT)/multi-root/sysetup
-MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login suattr n64input ps kill killall mount mntproc hostname)
+MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf) \
+    $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
+    orig/eoe/cmd/login/login.dfl orig/eoe/cmd/initpkg/init.d/sysetup
+MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login suattr n64input ps kill killall mount mntproc \
+    hostname syslogd logger mknod)
 MULTI_GEOMETRY = 16384 256 1 32 511 1 1
 .PHONY: multi-rootfs
 multi-rootfs: $(EFS_DIR)/multi.efs
@@ -72,11 +74,6 @@ $(OUT)/multi-root/root.proto: $(OUT)/net-root/root.proto n64/efs/multi.patch
 	mkdir -p $(@D)
 	cp $< $@
 	git apply --directory=$(@D) --whitespace=error n64/efs/multi.patch
-
-$(OUT)/multi-root/sysetup: orig/eoe/cmd/initpkg/init.d/sysetup n64/efs/sysetup.patch
-	mkdir -p $(@D)
-	install -m 644 $< $@
-	git apply --directory=$(@D) --whitespace=error n64/efs/sysetup.patch
 
 $(EFS_DIR)/mkaccounts: n64/efs/accounts.c | $(MKFS_EFS)
 	$(CC) -std=gnu11 -Wall -Wextra -O2 $< -o $@
@@ -92,7 +89,8 @@ $(EFS_DIR)/multi.efs: $(EFS_DIR)/accounts/shadow
 $(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
 MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
 $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
-$(MULTI_IMAGES): $(OUT)/multi-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(MULTI_CONFIG) route proclaim terminals process-tools hostname ido-kernel
+$(MULTI_IMAGES): $(OUT)/multi-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(MULTI_CONFIG) \
+    route proclaim terminals process-tools hostname syslogd ido-kernel
 
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
 # or SOURCE_DATE_EPOCH. Publish only complete, changed files.
@@ -192,13 +190,16 @@ check-multi: multi-rootfs $(EFSCAT)
 	$(EFSCAT) "$$disk" /unix | cmp - $(IDO_OUT)/unix.n64; \
 	$(EFSCAT) "$$disk" /etc/shadow | cmp - $(EFS_DIR)/accounts/shadow; \
 	test "$$($(EFSCAT) "$$disk" /etc/rc2.d/S20sysetup)" = ../init.d/sysetup; \
+	test "$$($(EFSCAT) "$$disk" /dev/log)" = ../var/adm/conslog; \
+	test "$$($(EFSCAT) "$$disk" /dev/conslog)" = log; \
 	for file in $(MULTI_CONFIG); do \
 	    case "$$file" in */login.dfl) path=default/login;; */sysetup) path=init.d/sysetup;; *) path=$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/etc/$$path" | cmp - "$$file"; \
 	done; \
 	for file in $(MULTI_TOOLS); do \
 	    case "$$file" in */login) path=lib/iaf/scheme;; */mntproc) path=etc/mntproc;; \
-	        */hostname) path=usr/bsd/hostname;; *) path=sbin/$${file##*/};; esac; \
+	        */hostname|*/logger) path=usr/bsd/$${file##*/};; */syslogd) path=usr/etc/syslogd;; \
+	        *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
 	done; \
-	echo 'PASS multi.efs kernel, accounts, consoles, input, procfs, process utilities, sysetup and hostname'
+	echo 'PASS multi.efs kernel, accounts, consoles, input, procfs, process utilities, sysetup, hostname and logging'
