@@ -21,8 +21,8 @@ media. The default is `/Volumes/Distr/IRIX/inst`.
 
 | Relative directory | Files used |
 | --- | --- |
-| `IRIX/irix62/1/dist` | `eoe.idb`, `eoe.sw`, `eoe.hdr` |
-| `IRIX/irix62/devopts-7.1/dist` | IDBs and selected images from `c_dev`, `compiler_dev`, `dev`, `compiler_eoe` and `c_eoe` |
+| `IRIX/irix62/1/dist` | `eoe.idb`, `eoe.sw`, `eoe.hdr`. SDK builds also use `c++_eoe.idb` and `c++_eoe.sw`. |
+| `IRIX/irix62/devopts-7.1/dist` | IDBs and selected images from `c_dev`, `compiler_dev`, `dev`, `compiler_eoe` and `c_eoe`. SDK builds also read the `dev` product descriptor. |
 | `n64/OS2.0L/dist` | SDK targets also read `ultra.idb` and `ultra.dev` |
 
 The [host makefile](host.mk) caches installer files in `out/dev/media`.
@@ -39,7 +39,7 @@ libraries is present. Keep the media, generated images and binaries local.
 | `make dev-rom` | `out/irix-dev.z64` and matching `out/irix-dev.elf` |
 | `make dev-rootfs` | Development ROM and `out/dev/ido71/irix.efs`, 24 MiB |
 | `make ares-dev` | Build both images and run the native IRIX tests |
-| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs`, 28 MiB including SDK 2.0L |
+| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs`, 29 MiB including SDK 2.0L |
 | `make ares-sdk` | Build the development kernel and SDK image, compile and test three ROMs |
 | `make ares-sdk ARES_INITSTATE=s` | Compile and boot the same three ROMs from single-user mode |
 | `make ares-sdk-initstate` | Check default, single-user and level 2 startup using one SDK filesystem |
@@ -51,7 +51,7 @@ Keep `out/irix-dev.z64` with the EFS built by the same command. For
 example, install them in ROMFS as `irix-sdk.z64` and `irix-sdk.efs` and set
 `root=romfs://irix-sdk.efs` for that ROM in the [SRAM environment](../ip64/bootenv.md).
 Use SRAM 1 Mbit. The image includes the matching kernel ELF at `/unix`.
-Allow about 30 MiB for the SDK pair and additional space for saves and
+Allow about 31 MiB for the SDK pair and additional space for saves and
 the ROMs you plan to build.
 
 The standard and development profiles share the same accounts. Keep the
@@ -118,9 +118,25 @@ The [SDK test script](../sdk/build) uses IRIX `swap -a -v 2048` on an empty
 file. This permits 1 MiB of additional virtual reservations for `nld`.
 `swap -l` reports zero physical swap blocks. Virtual swap cannot store pages
 and larger builds can still exhaust physical RAM. This setting lasts until
-reset. The SDK test script enables it automatically. On this minimal
-installation, `makerom` reports its 6.x fallback and a missing `showprods`
-version query. Check the ROM boot tests to confirm successful output.
+reset. The SDK test script enables it automatically.
+
+`makerom` checks the installed development tools with
+`/usr/sbin/showprods -D 1 dev`. The SDK image includes the IRIX 6.2
+`showprods`, `libinst.so` and `libC.so.1`. The [host reader](product.c)
+uses the SGI v8 product descriptor to register `dev.sw.lib`, which supplies
+`crt1.o` and `crtn.o`. It preserves the media version and uses the EFS build
+time as the installation date. This minimal catalog covers just that branch
+of the development system. It does not track individual files or other products.
+
+At boot, [init](../sdk/inittab) links `/var/inst` to `/usr/lib/inst` on
+the root volume in both modes. Run `showprods -n dev` to see the numeric
+version. The ares test requires the same query as `makerom` to report
+Development System 7.1.
+
+SDK 2.0L's `makerom` also compares the complete output of `/sbin/uname -r`
+against `5.3`, `6.2`, `6.3` and `6.4`. Both `6.5` and `6.5-IP64_O32`
+trigger its "Trying 6.x" message. The tool then follows the same code
+path as for the recognized 6.x releases.
 
 For an interactive SDK build as root after a fresh boot, run the following
 commands. The virtual swap setup is needed once per boot.
@@ -150,7 +166,7 @@ disabled. The host boots each captured image in a fresh ares process.
 
 Successful runs publish these files under `out/dev/sdk20l/`.
 
-On a physical 8 MiB N64 the dual-mode image booted at level 2 with USB
+On a physical 8 MiB N64 the earlier 28 MiB image booted at level 2 with USB
 Ethernet and a compressed 512 KiB RAM disk. The console built and ran
 `hello` at all three optimization levels and built and ran IRIX `echo`.
 All three SDK ROMs transferred over UART matched the earlier single-user
@@ -160,7 +176,14 @@ a separate TV login prompt.
 
 ### SDK build memory on 8 MiB
 
-These ares runs built all three demos with UART interrupts, USB enabled,
+The 29 MiB image with `showprods` passed both ares runs with the default
+compressed RAM disk. All three ROMs matched the physical builds byte for
+byte. The single-user run reached 716 KiB minimum free RAM and 200 KiB
+peak RAM disk backing. The multiuser run reached 232 KiB and 220 KiB,
+respectively.
+
+The table below compares compression settings on the earlier 28 MiB image.
+These runs built all three demos with UART interrupts, USB enabled,
 320×240 RGBA16 output and a 512 KiB RAM disk. Use `make ares-sdk` with
 `VAR_COMPRESS=0` or `VAR_COMPRESS=1`. Add `ARES_INITSTATE=s` for the
 single-user runs. Each ROM matched across all four runs and the earlier

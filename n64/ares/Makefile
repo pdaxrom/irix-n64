@@ -211,6 +211,8 @@ development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
 	grep '^Sampled minimum free ' $$log.trace; \
 	grep '^ARES-DONE' $$log.log; \
 	if test "$(WITH_N64)" = 1; then \
+	    grep -E '^I +dev +[^ ]+ +Development System, 7\.1 ' $$log.log; \
+	    if grep 'showprods:' $$log.log; then exit 1; fi; \
 	    for demo in bars tiles; do \
 	        $(B)/ip64 "$(PIF)" "$$tmp/$$demo.z64" --demo $$demo "$$tmp/$$demo.png"; \
 	    done; \

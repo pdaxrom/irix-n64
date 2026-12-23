@@ -1,0 +1,1 @@
+pd::sysinit:/sbin/ln -s /usr/lib/inst /var/inst

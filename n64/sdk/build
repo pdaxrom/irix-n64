@@ -14,6 +14,8 @@ if test ! -f /var/vswap; then
     swap -a -v 2048 /var/vswap || { rm -f /var/vswap; exit 1; }
 fi
 swap -l
+# Exercise the same installed-product query as makerom.
+/usr/sbin/showprods -D 1 dev
 if test "$#" = 0; then set -- bars tiles onetri; fi
 for name
 do
