@@ -1,11 +1,14 @@
 --- a/root.proto
 +++ b/root.proto
-@@ -1,9 +1,24 @@
+@@ -1,9 +1,27 @@
  none
 -8192 256
 +16384 256
  d--755 0 0
 +    unix ---400 0 0 unix
++    proc d--755 0 0
++    $
++    debug l--777 0 0 proc
      hw d--755 0 0
      $
      dev d--755 0 0
@@ -26,11 +29,14 @@
          console l--777 0 0 ../hw/console
          syscon l--777 0 0 console
          systty l--777 0 0 console
-@@ -12,6 +27,16 @@
+@@ -12,6 +30,19 @@
          zero l--777 0 0 ../hw/zero
      $
      etc d--755 0 0
 +        capability ---644 0 0 capability
++        mntproc ---755 0 0 mntproc
++        mount l--777 0 0 ../sbin/mount
++        killall l--777 0 0 ../sbin/killall
 +        getty l--777 0 0 ../sbin/getty
 +        gettydefs ---644 0 0 gettydefs
 +        passwd ---644 0 0 passwd
@@ -43,7 +49,7 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -23,6 +48,9 @@
+@@ -23,6 +54,9 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -53,7 +59,7 @@
          rld ---755 0 0 /lib/rld
      $
      usr d--755 0 0
-@@ -36,6 +64,10 @@
+@@ -36,6 +70,14 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
@@ -61,6 +67,10 @@
 +        login l--777 0 0 ../lib/iaf/scheme
 +        suattr ---555 0 3 suattr
 +        n64input ---755 0 0 n64input
++        mount ---755 0 3 mount
++        ps ---755 0 3 ps
++        kill ---755 0 0 kill
++        killall ---755 0 3 killall
          init ---755 0 0 init
          sh ---755 0 0 /sbin/sh
          sulogin ---755 0 0 /sbin/sulogin

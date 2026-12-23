@@ -186,8 +186,13 @@ struct Cart : n::PIDevice {
           case 3: receive("n64input joypad 0; n64input mouse 1\r"); break;
           case 4: receive("n64input kbd-led 3 5; n64input kbd 3\r"); break;
           case 5: receive("cat\ruartcat\r"); break;
-          case 6: receive("echo UART-SIGNAL-$?; ls -l /hw/tport /hw/ttyd1; stty intr '^?'; exit\r"); break;
-          case 7: receive("stty -a; exit\r"); break;
+          case 6: receive("echo UART-SIGNAL-$?; ls -l /hw/tport /hw/ttyd1; ps -ef; ps\r"); break;
+          case 7: receive("/usr/etc/ping -n -c 20 192.0.2.1 >/dev/null 2>&1 & p=$!\r"); break;
+          case 8: receive("/sbin/kill -15 $p; echo KILL-$?-$p; wait $p\r"); break;
+          case 9: receive("/usr/etc/ping -n -c 20 192.0.2.1 >/dev/null 2>&1 & p=$!\r"); break;
+          case 10: receive("killall -15 ping; echo KILLALL-$?-$p; wait $p\r"); break;
+          case 11: receive("stty intr '^?'; exit\r"); break;
+          case 12: receive("stty -a; exit\r"); break;
           }
         }
         return;
@@ -376,6 +381,28 @@ struct Cart : n::PIDevice {
 // Observe the two MIPSpro frame instructions and the group lookup without
 // issuing bus reads, filling cache lines or modifying CP0 and guest time.
 struct Trace {
+  u32 alloc = 0, execReturn = 0, stackPages = 0;
+  unsigned execStacks = 0, wrongExecColor = 0;
+  void execStack(u32 pc) {
+    auto& r = n::cpu.ipu.r;
+    if (pc == alloc) {
+      if (u32(r[31].u64) == execReturn) stackPages = r[4].u64;
+      return;
+    }
+    // pas_addstackexec remaps the top of the K2 window at DEFUSRSTACK_32.
+    // The 8 KiB direct-mapped D-cache uses VA bit 12 as part of its index.
+    u32 base = r[2].u64;
+    if (base && stackPages) {
+      ++execStacks;
+      u32 top = base + (stackPages << 12);
+      if ((top ^ 0x7fff8000) & 0x1000) {
+        ++wrongExecColor;
+        std::fprintf(stderr, "Wrong exec stack color base=%08x pages=%u\n", base, stackPages);
+      }
+    }
+    stackPages = 0;
+  }
+
   u32 locked = 0, copy = 0, stackPage = 0;
   unsigned stackCopies = 0, wrongColor = 0;
   void stackCopy(u32 pc) {
@@ -469,12 +496,12 @@ struct Trace {
 };
 
 int main(int argc, char** argv) {
-  if ((argc != 6 && argc != 13) || std::strlen(argv[4]) != 1 || !std::strchr("PRICTFUM", *argv[4]))
-    fail("usage: ip64 pif.ntsc.rom irix.z64 cart.bin P|R|I|C|T|F|U|M read_cycles [save restore lookup vn_call splhi copy_locked_page page_copy]");
+  if ((argc != 6 && argc != 13 && argc != 15) || std::strlen(argv[4]) != 1 || !std::strchr("PRICTFUM", *argv[4]))
+    fail("usage: ip64 pif.ntsc.rom irix.z64 cart.bin P|R|I|C|T|F|U|M read_cycles [save restore lookup vn_call splhi copy_locked_page page_copy [elf_call kvpalloc]]");
   n::cartReadCycles = std::strtoul(argv[5], nullptr, 10);
   if (!n::cartReadCycles || n::cartReadCycles > 1000) fail("Invalid PI read latency");
   Trace trace;
-  if (argc == 13) {
+  if (argc >= 13) {
     trace.save = std::strtoul(argv[6], nullptr, 16);
     trace.restore = std::strtoul(argv[7], nullptr, 16);
     trace.lookup = std::strtoul(argv[8], nullptr, 16);
@@ -482,6 +509,10 @@ int main(int argc, char** argv) {
     trace.target = std::strtoul(argv[10], nullptr, 16);
     trace.locked = std::strtoul(argv[11], nullptr, 16);
     trace.copy = std::strtoul(argv[12], nullptr, 16);
+  }
+  if (argc == 15) {
+    trace.execReturn = std::strtoul(argv[13], nullptr, 16) + 8;
+    trace.alloc = std::strtoul(argv[14], nullptr, 16);
   }
   Host host;
   ares::platform = &host;
@@ -540,6 +571,8 @@ int main(int argc, char** argv) {
         n::cpu.scc.cause.exceptionCode == 2 && u32(n::cpu.scc.badVirtualAddress) == 0x43956c)
       cart.faultArmed = true;
     if (trace.save) trace.step(n::cpu.ipu.pc);
+    if (trace.alloc && (u32(n::cpu.ipu.pc) == trace.alloc || u32(n::cpu.ipu.pc) == trace.execReturn))
+      trace.execStack(n::cpu.ipu.pc);
     if (trace.call && cart.prompts == 1) trace.vnode(n::cpu.ipu.pc);
     if (cart.prompts && (u32(n::cpu.ipu.pc) == 0xfb63ea8 || u32(n::cpu.ipu.pc) == 0xfb63eb8)
         && u32(n::cpu.ipu.r[3].u64) == 0x10006720) trace.got(cart.prompts);
@@ -570,7 +603,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "TV phase=%u scans=%u, UART prompts=%u\n%s",
                  test.phase, test.kbd->scans, cart.prompts, test.screen.c_str());
     if (test.hires && test.fields != 3) fail("Missing interlaced VI field");
-    if (!test.tvDone || !test.uartDone || cart.prompts != 7 || test.kbd->leds != 5 || test.logins != 3)
+    if (!test.tvDone || !test.uartDone || cart.prompts != 12 || test.kbd->leds != 5 || test.logins != 3)
       fail("Missing console session");
   }
   std::fprintf(stderr, "PI read=%u TX peak=%u IRQ requests=%u\n", n::cartReadCycles, cart.peak, cart.irqs);
@@ -582,6 +615,8 @@ int main(int argc, char** argv) {
   if (!cart.legacy && n::pi.bsd1.pulseWidth != 0x12) fail("Unexpected DOM1 pulse width");
   if (trace.copy && !cart.legacy)
     std::fprintf(stderr, "COW checked=%u wrong=%u\n", trace.stackCopies, trace.wrongColor);
+  if (trace.alloc && !cart.legacy)
+    std::fprintf(stderr, "EXEC checked=%u wrong=%u\n", trace.execStacks, trace.wrongExecColor);
   // Keep the complete U hardware model active even when the kernel masks USB.
   const char* usb = std::getenv("IP64_CART_USB");
   if (cart.mode == 'M' && (cart.control & RX_IRQ))

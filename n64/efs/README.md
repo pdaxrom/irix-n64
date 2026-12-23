@@ -38,7 +38,7 @@ All output below is relative to `out/macos-efs/`.
 | `ido-probe` | 1 MiB `probe.efs` with `/probe`, independent of installed binaries |
 | `rootfs` | 4 MiB `irix.efs` and a separate copy of `init` for the debugger |
 | `net-rootfs` | 4 MiB `net.efs` for the USB Ethernet tests |
-| `multi-rootfs` | 8 MiB `multi.efs` with DHCP, separate TV and UART logins and the kernel ELF |
+| `multi-rootfs` | 8 MiB `multi.efs` with DHCP, separate TV and UART logins, [procfs and process tools](../ip64/console.md#processes) and the kernel ELF |
 | `multi-cart-kit` | Matching ROM and EFS in `multi-cart/` with `SHA256SUMS` |
 | `check-multi` | Compare the installed login files, tools and kernel against the build inputs |
 | `all` (default) or `cart-kit` | `n64cart/irix.z64`, `n64cart/irix.efs` and `n64cart/SHA256SUMS` |
@@ -128,6 +128,7 @@ The console also sent three 1472-byte ICMP payloads to the Mac without loss.
 ```sh
 make check-efs
 make check-rootfs
+make check-multi
 make -j6 test
 make ares-test
 make ares-io
@@ -136,6 +137,7 @@ make ares-net
 
 * `check-efs` uses only source files. It compares a complete probe against the SHA-256 of the Indy image at the same timestamp. It also tests the original SGI special-file prototype, indirect extents, nested and multi-block directories, reproducibility and error handling.
 * `check-rootfs` requires the network inputs. It checks both image sizes, reads every installed file back and compares it with its source. It checks the init link and the generated configuration files.
+* `check-multi` compares the installed kernel, accounts, startup files and utilities in the multiuser EFS with their build inputs. Run `make ares-multi` to check both logins and process control in the running system.
 * `test-efs` boots the local kernel with the 1 MiB probe in QEMU and verifies `/probe`. It requires no installed IRIX files.
 * `test-user` boots the 4 MiB minimal root in QEMU and checks the UART shell and PID 1 fault report. It needs only the [minimal inputs](#prepare-the-input-files-once).
 * `test` builds the kernel and runs QEMU with fresh local EFS images. The [ares targets](../ares/README.md) build the IDO ROM, matching ELF and required EFS locally. `ares-test` and `ares-io` use the minimal root. `ares-net` uses the network root.

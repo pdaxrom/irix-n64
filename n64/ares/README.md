@@ -61,6 +61,12 @@ changes the interrupt character to DEL before logout. Both lines must
 report `intr = ^C` again on the next login. The test also checks that
 the unprivileged session cannot open the raw keyboard.
 
+The TV user runs `ps` and the test reads the `tport` row from scanout.
+On UART, `ps -ef` must show PID 1 and both login shells, and plain `ps`
+must show `ttyd1`. The test starts two successive background pings to the
+emulated gateway. It invokes SGI's external `/sbin/kill` by PID and
+`killall` by name, then matches both termination reports to the child PIDs.
+
 ## USB network test
 
 With the [network inputs](../efs/README.md#prepare-the-input-files-once) available, run `make ares-net`. It builds the USB-enabled IDO kernel and a separate network image at `out/macos-efs/net.efs`. The emulator uses `out/macos-efs/cart-net.bin` for this test. Run `make net-rootfs` to build only the filesystem.
@@ -123,6 +129,22 @@ The replay case uses the EFS block numbers and low 12 bits of the failing physic
 | `persistent` | Both attempts time out at the same byte. The block driver reports EIO and PID 1 dies with SIGBUS. The test checks the exception frame against the P17 hardware log. |
 
 On this EFS, the instruction lies at file offset `0x3956c`. IRIX requested 16 KiB starting at file offset `0x38000`, EFS block `0x1423`. In the simulated ROMFS this read starts at flash address `0x002a7600`. The timeout occurs at byte index `0x4f` including six command bytes. With the P17 ROM, a forced SSI timeout reproduced all reported PID 1 registers. Injecting only the USB packet completed the boot. These results demonstrate a failure path, while the original physical trigger remains unknown. The model omits the RP2040 instruction timing.
+
+### Initial stack at exec
+
+IRIX builds the argument vector in a K2 window. `pas_addstackexec`
+transfers those pages directly to the process. On the VR4300, bit 12 of
+the virtual address selects a different index in the 8 KiB D-cache.
+In a failing boot the window ended at `0xc009d000` and the user stack
+ended at `0x7fff8000`. The shell read an argument count of zero when
+starting `/etc/mntproc`. The same symptom affected `kill.sh`.
+
+The [IP64 overlay](../ip64/board.patch) selects IRIX's `VM_VACOLOR`
+allocation path in `elfexec`. The frontend observes its `kvpalloc` call
+and return using addresses from the matching kernel ELF. For each
+successful allocation it compares bit 12 at the end of the window with
+that of `DEFUSRSTACK_32`. Normal boots require a nonzero count and
+`wrong=0` in the `EXEC` trace summary.
 
 ### Stack page copies at fork
 

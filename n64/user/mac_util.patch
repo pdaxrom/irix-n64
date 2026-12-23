@@ -1,0 +1,50 @@
+--- a/mac_util.c
++++ b/mac_util.c
+@@ -278,6 +278,7 @@
+ 	sprintf(key, "%s:%s", str, field->name);
+ 	keylen = strlen(key);
+ 
++#ifndef IP64
+ 	/* update cache time */
+ 	if (stat(_PATH_LOCAL, &st) == 0)
+ 		_map_byname.m_version = st.st_mtim.tv_sec;
+@@ -298,6 +299,7 @@
+ 			free(key);
+ 			return(bad_fieldvalue);
+ 	}
++#endif
+ 
+ 	/* fall back to local files */
+ 	value = parse_file_byname(key, keylen, buffer, sizeof(buffer));
+@@ -314,6 +316,7 @@
+ 	char *name;
+ 	struct stat st;
+ 
++#ifndef IP64
+ 	/* update cache time */
+ 	if (stat(_PATH_LOCAL, &st) == 0)
+ 		_map_byvalue.m_version = st.st_mtim.tv_sec;
+@@ -331,6 +334,7 @@
+ 		case NS_NOTFOUND:
+ 			return(NULL);
+ 	}
++#endif
+ 
+ 	/* fall back to local files */
+ 	name = parse_file_byvalue(key, keylen, buffer, buflen);
+@@ -583,6 +587,7 @@
+ 	sprintf(key, "%s:%s", alias, keyseg);
+ 	keylen = strlen(key);
+ 
++#ifndef IP64
+ 	/* update cache time */
+ 	if (stat(_PATH_LOCAL, &st) == 0)
+ 		_map_byname.m_version = st.st_mtim.tv_sec;
+@@ -603,6 +608,7 @@
+ 			free(key);
+ 			return(NULL);
+ 	}
++#endif
+ 
+ 	/* fall back to local files */
+ 	value = parse_file_byname(key, keylen, buffer, sizeof(buffer));

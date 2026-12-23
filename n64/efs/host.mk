@@ -61,7 +61,7 @@ ido-net-rootfs: $(EFS_DIR)/net.efs
 ido-probe: $(EFS_DIR)/probe.efs
 
 MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile) orig/eoe/cmd/adm/capability orig/eoe/cmd/adm/gettydefs orig/eoe/cmd/login/login.dfl
-MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login suattr n64input)
+MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login suattr n64input ps kill killall mount mntproc)
 MULTI_GEOMETRY = 16384 256 1 32 511 1 1
 .PHONY: multi-rootfs
 multi-rootfs: $(EFS_DIR)/multi.efs
@@ -86,7 +86,7 @@ $(EFS_DIR)/multi.efs: $(EFS_DIR)/accounts/shadow
 $(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
 MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
 $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
-$(MULTI_IMAGES): $(OUT)/multi-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(MULTI_CONFIG) route proclaim terminals ido-kernel
+$(MULTI_IMAGES): $(OUT)/multi-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(MULTI_CONFIG) route proclaim terminals process-tools ido-kernel
 
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
 # or SOURCE_DATE_EPOCH. Publish only complete, changed files.
@@ -190,7 +190,7 @@ check-multi: multi-rootfs $(EFSCAT)
 	    $(EFSCAT) "$$disk" "/etc/$$path" | cmp - "$$file"; \
 	done; \
 	for file in $(MULTI_TOOLS); do \
-	    case "$$file" in */login) path=lib/iaf/scheme;; *) path=sbin/$${file##*/};; esac; \
+	    case "$$file" in */login) path=lib/iaf/scheme;; */mntproc) path=etc/mntproc;; *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
 	done; \
-	echo 'PASS multi.efs kernel, account files, getty, login and input utilities'
+	echo 'PASS multi.efs kernel, accounts, consoles, input, mntproc and process utilities'

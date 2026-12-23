@@ -56,6 +56,29 @@ and [suattr](../user/suattr.patch) adaptations require a kernel with MAC
 disabled. The minimal kernel uses SAT stubs, so login can report a
 failed audit write. The shell is `/sbin/sh`.
 
+## Processes
+
+During `sysinit`, the SGI `/etc/mntproc` script mounts the kernel's
+`proc` file system before Proclaim and the two gettys start. The EFS
+prototype supplies the empty mount point and the `/debug -> proc` link.
+The script uses `suattr` to grant the mount capability. The IP64
+[mount command](../user/mount.c) supports `mount -t type special directory`
+for file systems that need no extra mount data. It leaves `/etc/mtab`
+untouched.
+
+Run `ps` for the current terminal or `ps -ef` for a full listing. The
+SGI `ps` and `killall` sources build unchanged against the 6.5 procfs
+headers. Both commands read `/proc/pinfo`. The [libc overlay](../user/mac_util.patch)
+uses SGI's local label lookup because the o32 runtime lacks the name
+service client. The image installs `ps` without setgid because the
+optional device cache under `/tmp` is on read-only EFS.
+
+`kill` is a shell builtin. The external `/usr/bin/kill` is SGI's
+`kill.sh` script and invokes the same builtin. Use `kill -15 PID` to
+stop a single process. `killall -15 ping` targets **all** matching
+processes. Always give IRIX `killall` a name for this use. With no
+arguments it requests a system-wide kill outside the caller's process group.
+
 ## Video modes
 
 Set [boot environment](bootenv.md) variables in the N64cart save SRAM.

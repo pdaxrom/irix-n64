@@ -156,9 +156,15 @@ struct Consoles {
       break;
     case 5:
       if (screen.find("Permission denied") == std::string::npos || !screen.ends_with("$\n")) return;
-      kbd->type("uname -a\r");
+      kbd->type("ps\r");
       break;
     case 6:
+      if (!screen.ends_with("$\n")) return;
+      if (screen.find("tport") == std::string::npos || screen.find(" ps\n") == std::string::npos)
+        fail("Unprivileged ps did not see its TV terminal");
+      kbd->type("uname -a\r");
+      break;
+    case 7:
       if (screen.find("IRIX IRIS 6.5-IP64_O32") == std::string::npos || !screen.ends_with("$\n")) return;
       if (tvRelogin) {
         tvDone = true;
@@ -166,12 +172,12 @@ struct Consoles {
       }
       kbd->type("cat\rtvcat\r");
       break;
-    case 7:
+    case 8:
       // Wait for both the tty echo and cat's output before interrupting.
       if (!screen.ends_with("\ntvcat\ntvcat\n")) return;
       kbd->interrupt();
       break;
-    case 8:
+    case 9:
       // Keep both sessions open until the UART owner check has finished.
       if (!screen.ends_with("$\n") || logins < 2) return;
       kbd->type("exit\r");

@@ -1,4 +1,4 @@
-# Build IRIX network and console utilities for the o32 images.
+# Build IRIX utilities for the o32 images.
 # Only the 6.2 SDK ships the nonshared o32 startup files and libc.a.
 override IDO_HEADERS := 62
 include n64/ido/tools.mk
@@ -19,10 +19,12 @@ CF := -signed -nostdinc -I$(D) -I$(K)/bsd -I$(K) -Iorig/eoe/include -I$(SYSROOT)
 OBJS := $(addprefix $(D)/,route.o cap_acquire.o cap_posix.o sysctl.o)
 CLIENT := $(addprefix $(D)/,dhclient.o funcs.o dhc0.o ui0.o bitswap.o)
 
-.PHONY: all runtime route proclaim terminals
+.PHONY: all runtime route proclaim terminals process-tools
 REBSD ?= $(HOME)/Work/N64/retrobsd
 TERMINALS := $(D)/getty $(D)/login $(D)/suattr $(D)/n64input
+PROCESS := $(D)/ps $(D)/killall $(D)/mount
 terminals: $(TERMINALS)
+process-tools: $(PROCESS) $(D)/kill $(D)/mntproc
 all: route proclaim
 route: $(D)/route
 proclaim: $(D)/proclaim
@@ -79,7 +81,32 @@ $(D)/cap_env.o: $(LIBC)/src/mls/cap_env.c
 $(D)/cap_env.o: EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
 $(D)/n64input.o: $(REBSD)/src/cmd/n64input/n64input.c out/input/.stage
 $(D)/n64input.o: EXTRA := -Iout/input
-$(addprefix $(D)/,getty.o login.o suattr.o ia.o deflt.o cap_env.o n64input.o): $(D)/compat/ctype.h $(RULES) $(ICC)
+
+# SGI installs the kernel's procfs ABI under both include paths.
+$(D)/compat/sys/procfs.h $(D)/compat/procfs/procfs.h: $(K)/fs/procfs/procfs.h
+	mkdir -p $(@D)
+	install -m 644 $< $@
+$(D)/ps.o: orig/eoe/cmd/ps/ps.c $(D)/compat/sys/procfs.h
+$(D)/ps.o: EXTRA := -D_KMEMUSER -D_SHAREII -DUNS
+$(D)/killall.o: orig/eoe/cmd/killall/killall.c $(D)/compat/procfs/procfs.h
+$(D)/mount.o: n64/user/mount.c
+$(D)/kill: orig/eoe/cmd/kill/kill.sh | $(D)
+	install -m 755 $< $@
+$(D)/mntproc: orig/eoe/cmd/initpkg/mntproc.sh | $(D)
+	install -m 755 $< $@
+
+# ps needs the MAC label routines from the 6.5 C library.
+MAC := $(addprefix $(D)/,mac_posix.o mac_label.o mac_util.o)
+$(D)/mac_util.c: $(LIBC)/src/mls/mac_util.c n64/user/mac_util.patch | $(D)
+	install -m 644 $< $@
+	git apply --directory=$(D) --whitespace=error n64/user/mac_util.patch
+$(D)/mac_util.o: $(D)/mac_util.c
+$(D)/mac_label.o: $(LIBC)/src/mls/mac_label.c
+$(D)/mac_posix.o: $(LIBC)/src/mls/mac_posix.c
+$(MAC): EXTRA := -D_SGI_COMPILING_LIBC -DIP64 -I$(LIBC)/inc -I$(LIBC)/src/mls
+$(MAC): $(LIBC)/inc/synonyms.h $(LIBC)/src/mls/mac_util.h
+
+$(addprefix $(D)/,getty.o login.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o mount.o) $(MAC): $(D)/compat/ctype.h $(RULES) $(ICC)
 	$(ICC) -I$(D)/compat $(CF) $(EXTRA) -c $(filter %.c,$^) -o $@
 
 $(D)/getty.elf: $(D)/getty.o $(D)/cap_acquire.o $(D)/cap_posix.o
@@ -87,12 +114,17 @@ $(D)/suattr.elf: $(addprefix $(D)/,suattr.o cap_env.o cap_acquire.o cap_posix.o)
 $(D)/login.elf: $(addprefix $(D)/,login.o ia.o deflt.o cap_env.o cap_acquire.o cap_posix.o)
 $(D)/login.elf: EXTRA_LIB := $(LIB)/libgen.a
 $(D)/n64input.elf: $(D)/n64input.o
+$(D)/ps.elf: $(D)/ps.o $(MAC)
+$(D)/killall.elf: $(D)/killall.o
+$(D)/mount.elf: $(D)/mount.o
+$(addsuffix .elf,$(PROCESS)): $(D)/cap_acquire.o $(D)/cap_posix.o
+$(D)/ps.elf $(D)/killall.elf: EXTRA_LIB := $(LIB)/libgen.a
 $(D)/route.elf: $(OBJS)
 $(D)/proclaim.elf: $(CLIENT)
-$(D)/route.elf $(D)/proclaim.elf $(addsuffix .elf,$(TERMINALS)): $(D)/.runtime
+$(D)/route.elf $(D)/proclaim.elf $(addsuffix .elf,$(TERMINALS) $(PROCESS)): $(D)/.runtime
 	$(M)ld -EB -m elf32ebmip -static -e __start -o $@ $(LIB)/crt1.o $(filter %.o,$^) $(EXTRA_LIB) $(LIB)/libc.a $(LIB)/crtn.o
 
-$(D)/route $(D)/proclaim $(TERMINALS): %: %.elf
+$(D)/route $(D)/proclaim $(TERMINALS) $(PROCESS): %: %.elf
 	$(M)strip -o $@ $<
 	$(M)readelf -hl $@ > $@.headers
 	grep -q 'Class:.*ELF32' $@.headers

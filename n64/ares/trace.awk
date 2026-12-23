@@ -6,12 +6,13 @@ fn == "<vpgrp_qlookup_locked>:" && !lookup { lookup = $1 }
 fn == "<vn_rele>:" && /jal.*<splhi>/ && !call { call = $1; target = $4 }
 fn == "<copy_locked_page>:" && !locked { locked = $1 }
 fn == "<page_copy>:" && !copy { copy = $1 }
+fn == "<elfexec>:" && /jal.*<kvpalloc>/ { execCall = $1; alloc = $4 }
 END {
-    if (!save || !restore || !lookup || !call || !target || !locked || !copy) {
+    if (!save || !restore || !lookup || !call || !target || !locked || !copy || !execCall || !alloc) {
         print "Check the MIPSpro frame and call sites in this ELF" > "/dev/stderr"
         exit 1
     }
-    pcs = save " " restore " " lookup " " call " " target " " locked " " copy
+    pcs = save " " restore " " lookup " " call " " target " " locked " " copy " " execCall " " alloc
     gsub(/:/, "", pcs)
     print pcs
 }

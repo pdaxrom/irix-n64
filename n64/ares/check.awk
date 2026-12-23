@@ -12,7 +12,15 @@ multi && /24 rows; 80 columns/ { uartSize = 1 }
 multi && /^crw.* root +root .* \/hw\/ttyd1$/ { uartOwner = 1 }
 multi && /^crw.* user +users .* \/hw\/tport$/ { videoOwner = 1 }
 multi && /^UX:login: ERROR: Login incorrect$/ { rejected = 1 }
-multi && /^TV phase=6 .*UART prompts=7/ { videoSession = 1 }
+multi && /^TV phase=7 .*UART prompts=12/ { videoSession = 1 }
+multi && $1 == "root" && $2 == 1 && $3 == 0 && $8 == "/etc/init" { initSeen = 1 }
+multi && $1 == "user" && $6 == "tport" && $8 == "-sh" { tvShell = 1 }
+multi && $1 == "root" && $6 == "ttyd1" && $8 == "-sh" { uartShell = 1 }
+multi && $1 ~ /^[0-9]+$/ && $2 == "ttyd1" && $4 == "ps" { uartPs = 1 }
+multi && /^KILL-0-[0-9]+$/ { killPid = substr($0, 8) }
+multi && /^KILLALL-0-[0-9]+$/ { killallPid = substr($0, 11) }
+multi && /^[0-9]+ Terminated$/ { terminated[$1] = 1 }
+multi && /Unable to mount \/proc|Cannot (open|stat) \/proc/ { bad = 1 }
 multi && /^tvonly$/ { videoEcho = 1 }
 multi && /^port0: id=0x0500 .* joypad$/ { pad = 1 }
 multi && /^port1: id=0x0200 .* mouse$/ { mouse = 1 }
@@ -22,6 +30,7 @@ multi && /^joypad0: buttons=0x8000 stick=0,0 / { pressed = 1 }
 multi && /^mouse1: buttons=0x4000 delta=-7,9 / { moved = 1 }
 multi && /^kbd3: led=0x05 / { leds = 1 }
 /^COW checked=[1-9][0-9]* wrong=0$/ { cow = 1 }
+/^EXEC checked=[1-9][0-9]* wrong=0$/ { execStacks = 1 }
 /^IP64 P0-10 / { pi = 1 }
 /^IP64 P0-11 / { pi = 1; fb = 1 }
 /^IP64 PI DOM1 / { pwd = $4; code = $5; before = $6 }
@@ -81,12 +90,18 @@ first && /^# / { first = 0 }
 /^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
 END {
     if (multi) {
+        if (!execStacks || !initSeen || !tvShell || !uartShell || !uartPs ||
+            killPid == killallPid || !terminated[killPid] || !terminated[killallPid]) {
+            print "Missing exec stack color, procfs, ps or signal checks"
+            exit 1
+        }
         if (bad || shell || !env || !timing || !depth || !root || !frame || !cow || !lease || accounting_error ||
             !uartOwner || !videoOwner || !rejected || !uartSession || !uartSize || !videoSession || !videoEcho ||
             uartIntr != 2 || !uartSignal ||
             !pad || !mouse || !absent || !kbd || !pressed || !moved || !leds) exit 1
         print "PASS SRAM kernname, DHCP, simultaneous getty/login on UART and TV, logout and rejected password"
         print "PASS Ctrl+C interrupts cat on UART and TV and remains the default after a new login"
+        print "PASS exec stack colors, /proc, ps on UART and TV, kill by PID and killall by name"
         print "PASS SI gamepad, mouse, empty port, Randnet typing, editing, raw keyboard permissions and LEDs"
         exit 0
     }
@@ -117,6 +132,7 @@ END {
     }
     rotor = pi ? mode != "C" : mode == "R"
     if (normal && !cow) print "Missing or incorrectly colored fork stack copy"
+    if (normal && !execStacks) { print "Missing or incorrectly colored exec stack"; exit 1 }
     if (normal && usb != (mode == "U" && cartUSB != "0" ? "USB=on" : "USB=off")) exit 1
     if (normal && (!cow || !frame || !shell || !binlink || !consolelink || !binlist || !division)) exit 1
     if (net) {

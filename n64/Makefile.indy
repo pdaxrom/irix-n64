@@ -118,11 +118,14 @@ stream.a: strmon.o
 exit.o: overlay/os/exit.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c overlay/os/exit.c -o $@
 
+elf.o: overlay/os/elf.c $(RULES)
+	/usr/bin/cc $(KCFLAGS) -I../os -c overlay/os/elf.c -o $@
+
 region.o: overlay/os/as/region.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -I../os/as -c overlay/os/as/region.c -o $@
 
-os.a: startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o
-	ar cr $@ startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o
+os.a: startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o elf.o
+	ar cr $@ startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o region.o exit.o elf.o
 
 FORCE:
 

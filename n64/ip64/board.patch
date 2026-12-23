@@ -928,3 +928,14 @@
  #ifdef IP32
  	{ "ec0mode",	 arg_ec0mode,	  sizeof(arg_ec0mode),	   1, },
  	{ "bump_leds", arg_bump_leds, sizeof(arg_bump_leds), 0, },
+--- a/irix/kern/os/elf.c
++++ b/irix/kern/os/elf.c
+@@ -367,5 +367,7 @@
+ 	 * if size breaks avail[rs]mem limits.
+ 	 */
+-#ifdef _VCE_AVOIDANCE
++#if defined(_VCE_AVOIDANCE) || defined(IP64)
++	/* pas_addstackexec remaps these pages directly into the user
++	 * stack. Keep the same D-cache index on the VR4300. */
+ 	vwinadr = kvpalloc(size, VM_VACOLOR | VM_VM,
+ 			colorof((DEFUSRSTACK_32 - ctob(size))));

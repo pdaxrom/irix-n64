@@ -80,11 +80,13 @@ $(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n6
 	git apply --directory=$(@D) --whitespace=error n64/user/proclaim.patch
 	touch $@
 
-.PHONY: route proclaim user-runtime user-caps terminals
+.PHONY: route proclaim user-runtime user-caps terminals process-tools
 user-caps: user-runtime
-	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o
+	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o out/ip64-user/compat/ctype.h
 
-route terminals: user-caps
+route terminals process-tools: user-caps
+process-tools:
+	$(MAKE) -f n64/user/Makefile $@
 terminals: $(INPUT_STAGE)
 	$(MAKE) -f n64/user/Makefile terminals REBSD="$(REBSD)"
 user-runtime: ido-setup
@@ -302,6 +304,7 @@ CHECK = $(OUT)/patch-check
 check-patches: $(INPUT_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/suattr n64/user/suattr.patch
+	git apply --check --whitespace=error --directory=orig/irix/lib/libc/src/mls n64/user/mac_util.patch
 	mkdir -p $(CHECK)
 	git apply --numstat $(IRIX_PATCHES) > $(CHECK)/files
 	@set -e; while read added deleted file; do \
