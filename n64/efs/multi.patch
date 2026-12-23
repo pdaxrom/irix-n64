@@ -3,7 +3,7 @@
 @@ -1,9 +1,30 @@
  none
 -8192 256
-+16384 256
++18432 256
  d--755 0 0
 +    unix ---400 0 0 unix
 +    proc d--755 0 0
@@ -60,7 +60,7 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -23,10 +65,18 @@
+@@ -23,10 +65,19 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -75,11 +75,12 @@
 +            hostname ---755 0 0 hostname
 +        $
          etc d--755 0 0
++            ntpdate ---755 0 0 ntpdate
 +            syslogd ---755 0 0 syslogd
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -36,6 +86,15 @@
+@@ -36,6 +87,15 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0

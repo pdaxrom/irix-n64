@@ -24,7 +24,9 @@ REBSD ?= $(HOME)/Work/N64/retrobsd
 TERMINALS := $(D)/getty $(D)/login $(D)/suattr $(D)/n64input
 PROCESS := $(D)/ps $(D)/killall $(D)/mount
 LOGGING := $(D)/syslogd $(D)/logger $(D)/mknod
-PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS) $(LOGGING)
+PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS) $(LOGGING) $(D)/ntpdate
+include n64/user/ntpdate/Makefile
+
 terminals: $(TERMINALS)
 process-tools: $(PROCESS) $(D)/kill $(D)/mntproc
 hostname: $(D)/hostname

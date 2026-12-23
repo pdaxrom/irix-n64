@@ -80,7 +80,7 @@ $(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n6
 	git apply --directory=$(@D) --whitespace=error n64/user/proclaim.patch
 	touch $@
 
-.PHONY: route proclaim hostname syslogd user-runtime user-caps user-mac terminals process-tools
+.PHONY: route proclaim ntpdate hostname syslogd user-runtime user-caps user-mac terminals process-tools
 user-caps: user-runtime
 	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o out/ip64-user/compat/ctype.h
 
@@ -97,7 +97,7 @@ user-runtime: ido-setup
 	$(MAKE) -f n64/user/Makefile runtime
 
 proclaim: $(PROCLAIM_SRC)/.stage
-route proclaim: user-runtime
+route proclaim ntpdate: user-runtime
 	$(MAKE) -f n64/user/Makefile $@
 
 $(OUT) $(OUT)/native:
@@ -295,7 +295,7 @@ ido-cart-kit: ido $(EFS_DIR)/user.bin
 native-cart-kit: native-rom native-audit native-rootfs $(OUT)/user.bin
 native-cart-kit ido-cart-kit multi-cart-kit:
 	@test "$$(od -An -tx1 -N4 $(KIT_ROM) | tr -d '[:space:]')" = 80371240
-	@test "$$(wc -c < $(KIT_ROOT))" -eq $(if $(filter multi-cart-kit,$@),8388608,4194304)
+	@test "$$(wc -c < $(KIT_ROOT))" -eq $(if $(filter multi-cart-kit,$@),$(MULTI_BYTES),4194304)
 	install -d -m 700 $(CART_DIR)
 	install -m 600 $(KIT_ROM) $(CART_DIR)/irix.z64
 	install -m 600 $(KIT_ROOT) $(CART_DIR)/irix.efs

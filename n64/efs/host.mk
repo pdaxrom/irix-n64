@@ -64,8 +64,9 @@ MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.co
     $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
     orig/eoe/cmd/login/login.dfl orig/eoe/cmd/initpkg/init.d/sysetup
 MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login suattr n64input ps kill killall mount mntproc \
-    hostname syslogd logger mknod)
-MULTI_GEOMETRY = 16384 256 1 32 511 1 1
+    hostname syslogd logger mknod ntpdate)
+MULTI_GEOMETRY = 18432 256 1 32 511 1 1
+MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))
 .PHONY: multi-rootfs
 multi-rootfs: $(EFS_DIR)/multi.efs
 	@echo 'Private local login passwords in $(EFS_DIR)/accounts/passwords'
@@ -90,7 +91,7 @@ $(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
 MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
 $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
 $(MULTI_IMAGES): $(OUT)/multi-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(MULTI_CONFIG) \
-    route proclaim terminals process-tools hostname syslogd ido-kernel
+    route proclaim terminals process-tools hostname syslogd ntpdate ido-kernel
 
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
 # or SOURCE_DATE_EPOCH. Publish only complete, changed files.
@@ -186,7 +187,7 @@ check-rootfs: check-efs ido-rootfs ido-net-rootfs
 
 .PHONY: check-multi
 check-multi: multi-rootfs $(EFSCAT)
-	@set -eu; disk=$(EFS_DIR)/multi.efs; test "$$(wc -c < "$$disk")" -eq 8388608; \
+	@set -eu; disk=$(EFS_DIR)/multi.efs; test "$$(wc -c < "$$disk")" -eq $(MULTI_BYTES); \
 	$(EFSCAT) "$$disk" /unix | cmp - $(IDO_OUT)/unix.n64; \
 	$(EFSCAT) "$$disk" /etc/shadow | cmp - $(EFS_DIR)/accounts/shadow; \
 	test "$$($(EFSCAT) "$$disk" /etc/rc2.d/S20sysetup)" = ../init.d/sysetup; \
@@ -198,8 +199,8 @@ check-multi: multi-rootfs $(EFSCAT)
 	done; \
 	for file in $(MULTI_TOOLS); do \
 	    case "$$file" in */login) path=lib/iaf/scheme;; */mntproc) path=etc/mntproc;; \
-	        */hostname|*/logger) path=usr/bsd/$${file##*/};; */syslogd) path=usr/etc/syslogd;; \
+	        */hostname|*/logger) path=usr/bsd/$${file##*/};; */syslogd|*/ntpdate) path=usr/etc/$${file##*/};; \
 	        *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
 	done; \
-	echo 'PASS multi.efs kernel, accounts, consoles, input, procfs, process utilities, sysetup, hostname and logging'
+	echo 'PASS multi.efs kernel, accounts, consoles, input, procfs, process utilities, sysetup, hostname, logging and ntpdate'

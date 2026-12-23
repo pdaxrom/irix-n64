@@ -86,6 +86,7 @@ struct Cart : n::PIDevice {
   unsigned prompts = 0;
   char mode = 'P';
   bool legacy = false;
+  EchoPeer::TimeMode timeMode = EchoPeer::TimeMode::None;
   bool network = false, routed = false, dhcp = false, sharedIRQ = false, rebind = false;
   bool checkLease = false;
   bool watchPage = false, faultArmed = false, stall = false, overlap = false;
@@ -133,6 +134,7 @@ struct Cart : n::PIDevice {
     }
     if (now >= usb.next && (!network || dhcp || usb.stage != CartUSB::configured || rxDue)) {
       usb.peer.dropRenewal = rebind;
+      usb.peer.timeMode = timeMode;
       usb.event();
       irq();
     }
@@ -185,7 +187,7 @@ struct Cart : n::PIDevice {
         if (consoles.logins == 3 && line == "login: ") consoles.uartDone = true;
         if (line == "# ") {
           switch (++prompts) {
-          case 1: receive("echo uartonly > /dev/tty; stty -a < /dev/tty; hostname; hostname -s\r"); break;
+          case 1: receive("echo uartonly > /dev/tty; stty -a < /dev/tty; hostname; hostname -s; date +%Y\r"); break;
           case 2: receive("n64input list; logger -t ip64check local-message\r"); break;
           case 3: receive("n64input joypad 0; n64input mouse 1\r"); break;
           case 4: receive("n64input kbd-led 3 5; n64input kbd 3; ls -l /var/adm/conslog /dev/klog\r"); break;
@@ -569,6 +571,12 @@ int main(int argc, char** argv) {
   n::pi.attach(cart, 0);
   if (auto path = std::getenv("IP64_MULTI"); path && *path) {
     cart.multi = true;
+    cart.timeMode = EchoPeer::TimeMode::DNS;
+    if (auto mode = std::getenv("IP64_NTP"); mode && *mode) {
+      if (!std::strcmp(mode, "dhcp")) cart.timeMode = EchoPeer::TimeMode::DHCP;
+      else if (!std::strcmp(mode, "offline")) cart.timeMode = EchoPeer::TimeMode::Offline;
+      else if (std::strcmp(mode, "dns")) fail("Unknown NTP test mode");
+    }
     cart.consoles.attach(path);
   }
   node->power();
@@ -577,6 +585,7 @@ int main(int argc, char** argv) {
   n::rdram.hidden.data = hidden.data();
   // Waiting for T2 without terminal traffic adds idle-loop instructions.
   auto budget = cart.multi ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
+  if (cart.timeMode == EchoPeer::TimeMode::Offline) budget += 700000000ull;
   for (unsigned long long i = 0; i < budget; ++i) {
     // The Indy's static init calls .init from 0x405628. Exercise the
     // first partial SPI read for the resulting instruction TLB miss.
@@ -612,6 +621,10 @@ int main(int argc, char** argv) {
     }
   }
   if (cart.multi) {
+    auto& peer = cart.usb.peer;
+    bool offline = cart.timeMode == EchoPeer::TimeMode::Offline;
+    if (peer.dhcp != 3 || peer.dns != unsigned(cart.timeMode != EchoPeer::TimeMode::DHCP) ||
+        !peer.ntp || (!offline && peer.ntp != 3)) fail("Incomplete DHCP or NTP exchange");
     auto& test = cart.consoles;
     std::fprintf(stderr, "TV phase=%u scans=%u, UART prompts=%u\n%s",
                  test.phase, test.kbd->scans, cart.prompts, test.screen.c_str());

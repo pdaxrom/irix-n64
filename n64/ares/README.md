@@ -40,6 +40,8 @@ Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latc
 ```sh
 make -j6 ares-multi
 make ares-multi ARES_VIDEO=640x480 ARES_DEPTH=32
+make ares-multi ARES_VIDEO=320x240 ARES_DEPTH=16 ARES_NTP=dhcp
+make ares-multi ARES_VIDEO=320x240 ARES_DEPTH=16 ARES_NTP=offline
 ```
 
 The full test boots the same ROM in four combinations of `320x240` or
@@ -56,6 +58,15 @@ and `hostname -s` must print `IRIS`. The UART session checks that one
 `syslogd` runs under PID 1 and reads `/var/adm/SYSLOG` to verify the
 daemon startup record, kernel banner, both logins and a message sent by
 SGI `logger`.
+
+The isolated ECM peer serves a synthetic NTP clock 25 years ahead of
+the initial 2000 date. With `ARES_NTP=dns` (default) it resolves
+`pool.ntp.org` locally. With `ARES_NTP=dhcp` it supplies DHCP option 42
+and expects no DNS traffic. Both tests require three requests, a single
+step in SYSLOG and `date +%Y` reporting 2025. `ARES_NTP=offline` drops
+the time replies and checks for a logged failure and the original year.
+All modes require DHCP renewal and successful logins. No test sends
+packets to the public pool.
 
 A user logs in on TV through an emulated Randnet keyboard on port four.
 The test reads the rendered glyphs in RDRAM, checks the window size and

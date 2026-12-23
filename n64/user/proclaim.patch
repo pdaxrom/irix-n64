@@ -221,7 +221,7 @@
  	if( (save_rv_server) && (rv_server) && (save_rv_server != rv_server) ) {
  	    syslog(LOG_WARNING,
  		   "Server mismatch to the DHCPREQUEST broadcast.");
-@@ -1525,8 +1594,25 @@
+@@ -1525,8 +1594,26 @@
  	}
  	free_attrib(rv_msg, rv_hname, rv_nisdm, rv_dnsdm, rv_off_hsname);
      }
@@ -241,13 +241,14 @@
 +		perror("proclaim: usbn0 configuration");
 +		exit(1);
 +	    }
++	    ip64_sync_clock(&rv_lease_start, rv_lease, rv_lease_t1);
 +	    if (write_client_cache(rv_lease_start, &rxp)) exit(1);
 +	    goto lease_accepted;
 +	}
  	rv_server_name = strdup((char *)rxp.bp_sname);
  	ipz.s_addr = rv_server;
  	if( (rv_hname == 0) || (*rv_hname == '\0') ) {
-@@ -1580,6 +1666,7 @@
+@@ -1580,6 +1667,7 @@
  					   rv_dnsdm);
  	    client_init(0); 
  	}
@@ -255,7 +256,7 @@
  	if ((rq_inform) || (rv_lease == -1))
  	    exit(0);		/* infinite lease - no renewal */
  	if (first_time && debugLevel == 0) {
-@@ -1594,7 +1681,7 @@
+@@ -1594,7 +1682,7 @@
  	    syslog(LOG_ERR, "Error in wait_renew_rebind");
  	    exit(1);
  	}
@@ -264,7 +265,7 @@
  	min_first_delay_xmit = MIN_INTERVAL;
  	xmit_interval = INCR_INTERVAL;
  	free_attrib(rv_msg, rv_hname, rv_nisdm, rv_dnsdm, rv_off_hsname);
-@@ -1698,6 +1785,28 @@
+@@ -1698,6 +1786,30 @@
      struct sigaction act;
      char *tmp;
      
@@ -286,6 +287,8 @@
 +	addl_options_to_get[2] = RENEW_LEASE_TIME_TAG;
 +	addl_options_to_get[3] = REBIND_LEASE_TIME_TAG;
 +	addl_options_len = 4;
++	ip64_ntp_pending = access(IP64_NTPDATE, X_OK) == 0;
++	if (ip64_ntp_pending) addl_options_to_get[addl_options_len++] = NTP_SERVERS_TAG;
 +	max_delay_xmit = MIN_INTERVAL;
 +	first_time = 1;
 +	goto lease_alarm;
@@ -293,7 +296,7 @@
      rq_lease = THREE_YEAR_LEASE;
      rq_renew_lease = rq_rebind_lease = 0;
      rq_server_addr = 0;
-@@ -1912,6 +2021,7 @@
+@@ -1912,6 +2024,7 @@
  	exit(1);
      }
      */
@@ -301,7 +304,7 @@
      act.sa_handler = h_renew_rebind;
      sigemptyset(&act.sa_mask);
      act.sa_flags = 0;
-@@ -1935,6 +2045,14 @@
+@@ -1935,6 +2048,14 @@
      sigset_t newmask, oldmask, zeromask;
      int rnd;
      
@@ -316,7 +319,7 @@
      if(*lease_t1 == 0)	
  	*lease_t1 = lease*0.5;
  
-@@ -1947,6 +2065,7 @@
+@@ -1947,6 +2068,7 @@
      rnd &= 0x1f;
      *lease_t1 = *lease_t1 + (rnd*0.5);
      *lease_t2 = *lease_t2 + (rnd*0.875);
@@ -324,7 +327,7 @@
  
      if (time(&curr_time) == (time_t)-1) {
  	syslog(LOG_ERR, "time failed (wait_renew): %m");
-@@ -2046,7 +2165,10 @@
+@@ -2046,7 +2168,10 @@
      }
      alarm(0);
      /* return after alarm takes place */
@@ -336,7 +339,7 @@
  	InitReboot = rq_rebind_lease = 0;
  	rq_renew_lease = lease;
      }
-@@ -2100,7 +2222,9 @@
+@@ -2100,7 +2225,9 @@
      }
      alarm(0);
      /* return after alarm takes place */
@@ -347,7 +350,7 @@
  	InitReboot = rq_renew_lease = 0;
  	rq_rebind_lease = lease;
      }
-@@ -2134,7 +2258,7 @@
+@@ -2134,7 +2261,7 @@
      fclose(fd);
      if (chmod(fname, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH) != 0)
  	syslog(LOG_ERR, "Error in chmod: (%m)");
@@ -356,7 +359,7 @@
  	sprintf(fname, "%s/%s.%s", clientInfoDir, CLIENT_CACHE_ASCII,
  		InterfaceName);
  	if ((fd = fopen(fname, "w")) == (FILE*)NULL) {
-@@ -2377,18 +2501,31 @@
+@@ -2377,18 +2504,31 @@
    pid_t pid;
    int i;
  

@@ -2,6 +2,11 @@
  * Only /var is writable on the single-user image. */
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/times.h>
+
+#define IP64_NTPDATE "/usr/etc/ntpdate"
+static int ip64_ntp_pending;
+static struct in_addr ip64_ntp;
 
 static int ip64;
 static struct in_addr ip64_router, ip64_dns[3];
@@ -37,7 +42,7 @@ ip64_options(struct bootp *bp, unsigned size)
     unsigned tag, len;
     if (size > DHCP_OPTS_SIZE) return 1;
     end = p + size;
-    ip64_router.s_addr = ip64_servers = 0;
+    ip64_router.s_addr = ip64_servers = ip64_ntp.s_addr = 0;
     bp->bp_sname[sizeof(bp->bp_sname) - 1] = 0;
     while (p < end) {
         tag = *p++;
@@ -49,6 +54,13 @@ ip64_options(struct bootp *bp, unsigned size)
         if (p == end) return 1;
         len = *p++;
         if (len > end - p) return 1;
+        if (tag == NTP_SERVERS_TAG) {
+            /* Option 42 is an ordered list of IPv4 addresses. A bad
+             * optional time server must not invalidate a usable lease. */
+            if (len && !(len % 4)) memcpy(&ip64_ntp, p, 4);
+            p += len;
+            continue;
+        }
         if (tag == ROUTER_TAG || tag == DNSSERVERS_TAG) {
             if (!len || len % 4) return 1;
             if (tag == ROUTER_TAG) memcpy(&ip64_router, p, 4);
@@ -138,6 +150,67 @@ ip64_apply(u_long addr, u_long mask, u_int lease)
         return -1;
     }
     return 0;
+}
+
+/* Run once after the address, route and resolver are in place, including
+ * when the first ACK arrives after Proclaim has gone into the background.
+ * Bound both DNS and NTP waits. A failed time sync is not a DHCP error. */
+static void
+ip64_sync_clock(time_t *start, unsigned lease, unsigned t1)
+{
+    struct tms usage;
+    clock_t ticks;
+    long hz;
+    time_t before;
+    unsigned elapsed, limit, age;
+    int timed_out = 0;
+    int status;
+    pid_t pid, child;
+    const char *server;
+
+    if (!ip64_ntp_pending || (!ip64_ntp.s_addr && !ip64_servers)) return;
+    server = ip64_ntp.s_addr ? inet_ntoa(ip64_ntp) : "pool.ntp.org";
+    hz = sysconf(_SC_CLK_TCK);
+    ticks = times(&usage);
+    before = time(0);
+    if (hz <= 0 || ticks == (clock_t)-1 || before == (time_t)-1) return;
+    /* Configuring usbn0 already consumed part of the first lease. */
+    if (!t1 || t1 >= lease) t1 = lease / 2;
+    age = before - *start;
+    if (age >= t1) return;
+    limit = t1 - age;
+    if (limit > 12) limit = 12;
+    ip64_ntp_pending = 0;
+    pid = fork();
+    if (pid < 0) {
+        syslog(LOG_ERR, "ntpdate fork: %m");
+        return;
+    }
+    if (!pid) {
+        execl(IP64_NTPDATE, "ntpdate", "-b", "-u", "-s", "-p", "3",
+              "-t", "2", server, (char *)0);
+        _exit(127);
+    }
+    for (;;) {
+        child = waitpid(pid, &status, WNOHANG);
+        if (child == pid || (child < 0 && errno != EINTR)) break;
+        if ((unsigned)times(&usage) - (unsigned)ticks >= limit * hz) {
+            kill(pid, SIGKILL);
+            do child = waitpid(pid, &status, 0); while (child < 0 && errno == EINTR);
+            timed_out = 1;
+            break;
+        }
+        sleep(1);
+    }
+
+    /* Proclaim stores absolute lease times. Only charge the time actually
+     * spent waiting, even if the clock just stepped forward by decades. */
+    elapsed = ((unsigned)times(&usage) - (unsigned)ticks) / hz;
+    *start += time(0) - before - (time_t)elapsed;
+    if (timed_out)
+        syslog(LOG_WARNING, "ntpdate timed out");
+    else if (child != pid || !WIFEXITED(status) || WEXITSTATUS(status) == 127)
+        syslog(LOG_ERR, "cannot run ntpdate");
 }
 
 static void

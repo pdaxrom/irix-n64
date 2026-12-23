@@ -14,7 +14,7 @@ shasum -a 256 -c SHA256SUMS
 ```
 
 Install the two files `irix.z64` and `irix.efs` in the cartridge ROMFS
-root. The 8 MiB read-only EFS contains the matching unstripped `/unix`,
+root. The 9 MiB read-only EFS contains the matching unstripped `/unix`,
 so keep the pair together. EFS stays on flash. The kernel allocates
 pages for [writable /var](../README.md#writable-var) as needed.
 
@@ -98,6 +98,33 @@ logger -t test hello
 cat /var/adm/SYSLOG
 ```
 
+## Time synchronization
+
+The multiuser image includes `/usr/etc/ntpdate` from the
+[SGI Freeware NTP 4.1.1b source](https://ftp.zx.net.nz/pub/archive/sgi-freeware/source/ntp/).
+The base IRIX 6.5.7 source tree contains `timed` and `timeslave`.
+`make ntpdate` builds the unmodified Freeware client and its libntp
+routines with [IRIX o32 settings](../user/ntpdate/config.h).
+
+After installing the address, routes and DNS, [Proclaim](../user/ip64.h)
+uses the first IPv4 time server in DHCP option 42. If the server list is
+absent and DHCP supplied DNS, it resolves `pool.ntp.org`. This also works
+when the first lease arrives after login. The one-shot command is
+`/usr/etc/ntpdate -b -u -s -p 3 -t 2 SERVER`. It requests three samples
+from an unprivileged UDP port, steps the clock and logs through syslogd.
+Use a trusted network for this unauthenticated time source.
+
+Proclaim caps the wait at 12 seconds or the time left until the first
+renewal, whichever is shorter. A timeout leaves the network configured
+and boot continues. The lease start time is corrected for the clock
+step using elapsed ticks from `times(2)`. Renewals do not run the client
+again after the initial attempt. The board has no persistent clock.
+
+```sh
+date
+grep ntpdate /var/adm/SYSLOG
+```
+
 ## Processes
 
 During `sysinit`, the SGI `/etc/mntproc` script mounts the kernel's
@@ -167,8 +194,14 @@ available for CDC ECM networking.
 On an 8 MiB NTSC N64, N64cart Manager 2.0 (`ea098ef`, firmware 1.13)
 loaded `kernname=/unix`, `videotiming=640x480` and `videodepth=16`
 from the SRAM record. IP64 reported `fb=00760000` and mounted the
-8 MiB EFS root and the writable 128 KiB `/var`. Two concurrent root
+earlier 8 MiB EFS root and the writable 128 KiB `/var`. Two concurrent root
 logins reported 80 × 56 on the TV line and 80 × 24 on UART. The gamepad
 and Randnet keyboard appeared on ports 0 and 1. UART logout returned to
 getty. Proclaim acquired a lease from Mac Internet Sharing and all three
 ICMP requests in each direction received replies.
+
+With the 9 MiB multiuser EFS and the same ROM, Mac Internet Sharing
+provided a 3600-second lease and DNS at `192.168.2.1`. The boot log
+showed a single `ntpdate` step. Over UART, `date -u` reported
+`2026-12-23 08:52:46` within the Mac's UTC measurement interval of
+`08:52:44` to `08:52:46`. Proclaim remained running under PID 1.

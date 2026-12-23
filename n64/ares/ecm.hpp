@@ -1,4 +1,4 @@
-// Isolated Ethernet peer for the guest's /usr/etc/ping. No host networking.
+// Isolated Ethernet peer for the guest. No host networking.
 struct EchoPeer {
   using Frame = std::vector<unsigned char>;
   static constexpr unsigned char host[] = {2, 0x64, 0, 0, 0, 1};
@@ -10,7 +10,9 @@ struct EchoPeer {
   static constexpr unsigned char remoteIP[] = {198, 51, 100, 7};
   Frame packet, reply;
   unsigned arp = 0, echo = 0, dns = 0, remote = 0;
-  unsigned dhcp = 0, xid = 0;
+  unsigned dhcp = 0, xid = 0, ntp = 0;
+  enum class TimeMode { None, DNS, DHCP, Offline };
+  TimeMode timeMode = TimeMode::None;
   bool dropRenewal = false, dropped = false;
 
   // Unsolicited ARP for an unused address. No guest reply is expected.
@@ -36,18 +38,56 @@ struct EchoPeer {
     return ~sum & 0xffff;
   }
 
-  // Only answer the fixture's single A question, without using the host resolver.
+  // Preserve the guest's fractional transmit time and step from 2000 to
+  // 2025. No host clock or external time service is involved.
+  void answerNTP() {
+    auto* ip = packet.data() + 14;
+    auto* udp = ip + 20;
+    auto* msg = udp + 8;
+    if (timeMode == TimeMode::None || dhcp != 2 || (timeMode != TimeMode::DHCP && !dns) || ntp >= 3 ||
+        packet.size() != 14 + 20 + 8 + 48 || word(udp + 4) != 56 ||
+        word(udp) == 123 || std::memcmp(ip + 16, remoteIP, 4) ||
+        (msg[0] & 7) != 3 || !word(msg + 40))
+      fail("Unexpected NTP request");
+    std::fprintf(stderr, "ECM NTP %s sample=%u via=%s\n", timeMode == TimeMode::Offline ? "drop" : "reply",
+                 ++ntp, timeMode == TimeMode::DHCP ? "DHCP" : "DNS");
+    if (timeMode == TimeMode::Offline) return;
+    put(udp + 2, word(udp));
+    put(udp, 123);
+    put(udp + 6, 0);
+    std::memcpy(ip + 12, remoteIP, 4);
+    std::memcpy(ip + 16, guestIP, 4);
+    unsigned seconds = (word(msg + 40) << 16 | word(msg + 42)) + 789004800u;
+    std::memcpy(msg + 24, msg + 40, 8);  // originate
+    msg[0] = (msg[0] & 0x38) | 4;
+    msg[1] = 2;
+    msg[3] = 0xec;
+    std::memset(msg + 4, 0, 20);
+    std::memcpy(msg + 12, hostIP, 4);
+    put(msg + 16, (seconds - 1) >> 16);
+    put(msg + 18, seconds - 1);
+    put(msg + 40, seconds >> 16);
+    put(msg + 42, seconds);
+    std::memcpy(msg + 32, msg + 40, 8);  // receive
+  }
+
+  // Only answer fixture A questions, without using the host resolver.
   void answerDNS() {
     static constexpr unsigned char question[] = {
       4, 'i','p','6','4', 4, 't','e','s','t', 0, 0,1, 0,1
     };
+    static constexpr unsigned char pool[] = {
+      4, 'p','o','o','l', 3, 'n','t','p', 3, 'o','r','g', 0, 0,1, 0,1
+    };
+    auto* expected = timeMode != TimeMode::None ? pool : question;
+    auto length = timeMode != TimeMode::None ? sizeof(pool) : sizeof(question);
     auto* ip = packet.data() + 14;
     auto* udp = ip + 20;
     auto* q = udp + 8;
-    if (packet.size() != 14 + 20 + 8 + 12 + sizeof(question) ||
+    if (packet.size() != 14 + 20 + 8 + 12 + length ||
         std::memcmp(ip + 16, dhcp >= 3 ? renewedDNS : dnsIP, 4) || word(udp + 2) != 53 ||
         word(udp + 4) != packet.size() - 34 || word(q + 4) != 1 ||
-        std::memcmp(q + 12, question, sizeof(question))) fail("Unexpected DNS query");
+        std::memcmp(q + 12, expected, length)) fail("Unexpected DNS query");
     put(q + 2, 0x8180);
     put(q + 6, 1);
     put(udp + 2, word(udp));
@@ -106,6 +146,7 @@ struct EchoPeer {
         mask = std::memchr(bp + i, 1, n);
         router = std::memchr(bp + i, 3, n);
         resolver = std::memchr(bp + i, 6, n);
+        if (timeMode != TimeMode::None && !std::memchr(bp + i, 42, n)) fail("Missing DHCP option 42 request");
       }
       i += n;
     }
@@ -118,19 +159,21 @@ struct EchoPeer {
     }
     bp[0] = 2;
     std::memcpy(bp + 16, guestIP, 4);
-    unsigned char options[] = {
+    Frame options = {
       53,1,(unsigned char)(dhcp ? 5 : 2), 54,4,192,0,2,1, 51,4,0,0,14,16,
       1,4,255,255,255,0, 3,4,192,0,2,1, 6,4,192,168,2,1,
-      58,4,0,0,0,16, 59,4,0,0,0,22, 255
+      58,4,0,0,0,16, 59,4,0,0,0,22
     };
+    if (timeMode == TimeMode::DHCP && !renew) options.insert(options.end(), {42,4,198,51,100,7});
+    options.push_back(255);
     if (renew) {
-      std::memcpy(options + 29, renewedDNS, 4);
+      std::memcpy(options.data() + 29, renewedDNS, 4);
       options[33] = 255;  // use default timers on the new lease
       std::memcpy(ip + 16, guestIP, 4);
       std::memcpy(packet.data(), guest, 6);
     }
     std::memset(bp + 240, 0, 60);
-    std::memcpy(bp + 240, options, sizeof(options));
+    std::memcpy(bp + 240, options.data(), options.size());
     std::memcpy(ip + 12, hostIP, 4);
     put(udp, 67);
     put(udp + 2, 68);
@@ -172,7 +215,10 @@ struct EchoPeer {
       if (p[9] == 17 && word(p + 20) == 68 && word(p + 22) == 67) return answerDHCP();
       if (std::memcmp(eth, host, 6) || std::memcmp(p + 12, guestIP, 4)) fail("Unexpected gateway or sender");
       if (p[9] == 17) {
-        answerDNS();
+        if (word(p + 22) == 123) {
+          answerNTP();
+          if (timeMode == TimeMode::Offline) return;
+        } else answerDNS();
         eth = packet.data();
       } else {
         bool local = !std::memcmp(p + 16, hostIP, 4);

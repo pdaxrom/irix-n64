@@ -14,8 +14,8 @@ multi && /^crw.* root +root .* \/hw\/ttyd1$/ { uartOwner = 1 }
 multi && /^crw.* user +users .* \/hw\/tport$/ { videoOwner = 1 }
 multi && /^UX:login: ERROR: Login incorrect$/ { rejected = 1 }
 multi && /^TV phase=7 .*UART prompts=12/ { videoSession = 1 }
-multi && $1 == "root" && $2 == 1 && $3 == 0 && $8 == "/etc/init" { initSeen = 1 }
-multi && $1 == "root" && $3 == 1 && $8 == "/usr/etc/syslogd" { syslogd++ }
+multi && $1 == "root" && $2 == 1 && $3 == 0 && $NF == "/etc/init" { initSeen = 1 }
+multi && $1 == "root" && $3 == 1 && $NF == "/usr/etc/syslogd" { syslogd++ }
 multi && /^crw-rw-rw- .* 10, *80 .* \/var\/adm\/conslog$/ { logDevice = 1 }
 multi && /^crw-r--r-- .* 41, *0 .* \/dev\/klog$/ { kernelDevice = 1 }
 multi && /^SYSLOG-BEGIN$/ { inLog = 1 }
@@ -28,6 +28,10 @@ inLog && /:IRIS ip64check: local-message$/ { logMessage = 1 }
 multi && $1 == "user" && $6 == "tport" && $8 == "-sh" { tvShell = 1 }
 multi && $1 == "root" && $6 == "ttyd1" && $8 == "-sh" { uartShell = 1 }
 multi && $1 ~ /^[0-9]+$/ && $2 == "ttyd1" && $4 == "ps" { uartPs = 1 }
+multi && /^(2000|2025)$/ { clockYear = $1 }
+inLog && /:IRIS ntpdate\[[0-9]+\]: step time server 198\.51\.100\.7 offset / { steps++ }
+inLog && /ntpdate.*(timed out|no server suitable)/ { timeFailure = 1 }
+multi && /^ECM DHCP RENEW ACK$/ { renewed = 1 }
 multi && /^KILL-0-[0-9]+$/ { killPid = substr($0, 8) }
 multi && /^KILLALL-0-[0-9]+$/ { killallPid = substr($0, 11) }
 multi && /^[0-9]+ Terminated$/ { terminated[$1] = 1 }
@@ -107,6 +111,11 @@ END {
             print "Missing syslogd, log devices or kernel, login and logger records in /var/adm/SYSLOG"
             exit 1
         }
+        if (!renewed || (ntp == "offline" && (clockYear != 2000 || steps || !timeFailure)) ||
+            (ntp != "offline" && (clockYear != 2025 || steps != 1 || timeFailure))) {
+            print "Missing DHCP renewal or unexpected ntpdate result", clockYear, steps, timeFailure
+            exit 1
+        }
         if (!execStacks || !initSeen || !tvShell || !uartShell || !uartPs ||
             killPid == killallPid || !terminated[killPid] || !terminated[killallPid]) {
             print "Missing exec stack color, procfs, ps or signal checks"
@@ -116,6 +125,7 @@ END {
             !uartOwner || !videoOwner || !rejected || !uartSession || !uartSize || !videoSession || !videoEcho ||
             uartIntr != 2 || !uartSignal ||
             !pad || !mouse || !absent || !kbd || !pressed || !moved || !leds) exit 1
+        print "PASS ntpdate", (ntp == "offline" ? "timeout" : "clock step"), "and lease renewal"
         print "PASS sysetup, hostname, hostname -s and IRIS prompts on UART and TV"
         print "PASS syslogd receives kernel, both login and logger records in /var/adm/SYSLOG"
         print "PASS SRAM kernname, DHCP, simultaneous getty/login on UART and TV, logout and rejected password"
