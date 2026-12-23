@@ -96,7 +96,7 @@ struct Cart : n::PIDevice {
   unsigned replayed = 0;
   CartUSB usb;
   Consoles consoles;
-  bool multi = false;
+  bool multi = false, telnetRoot = false, pingStarted = false;
   unsigned usbWrites = 0;
 
   void load(const char* path) {
@@ -122,6 +122,19 @@ struct Cart : n::PIDevice {
       checkLease = false;
       receive("ls -1 /var /var/adm; cat /etc/resolv.conf /var/adm/proclaim.lease_info_ascii.usbn0\r");
       nextRx += 93750000 / 2;
+    }
+    if (multi && prompts && usb.peer.telnet.phase == TelnetClient::Idle &&
+        usb.stage == usb.serviced && usb.next == ~u64(0) && usb.peer.reply.empty()) {
+      usb.peer.telnet.root = telnetRoot;
+      usb.peer.telnet.password = telnetRoot ? consoles.root : consoles.user;
+      usb.peer.telnet.phase = TelnetClient::Connecting;
+      usb.peer.sendTCP(2);
+      usb.next = now;
+    }
+    // Keep the UART killall test from terminating the Telnet ping.
+    if (multi && prompts == 7 && !pingStarted && usb.peer.telnet.phase == TelnetClient::Done) {
+      pingStarted = true;
+      receive("/usr/etc/ping -n -c 20 192.0.2.1 >/dev/null 2>&1 & p=$!\r");
     }
     // Exercise the shared IP3 line on the first input byte. At sysinit
     // the USB host must already be available for DHCP, so pair that byte
@@ -193,7 +206,7 @@ struct Cart : n::PIDevice {
           case 4: receive("n64input kbd-led 3 5; n64input kbd 3; ls -l /var/adm/conslog /dev/klog\r"); break;
           case 5: receive("cat\ruartcat\r"); break;
           case 6: receive("echo UART-SIGNAL-$?; ls -l /hw/tport /hw/ttyd1; ps -ef; ps; echo SYSLOG-BEGIN; cat /var/adm/SYSLOG; echo SYSLOG-END\r"); break;
-          case 7: receive("/usr/etc/ping -n -c 20 192.0.2.1 >/dev/null 2>&1 & p=$!\r"); break;
+          case 7: break; // tick() starts the signal tests after Telnet logout.
           case 8: receive("/sbin/kill -15 $p; echo KILL-$?-$p; wait $p\r"); break;
           case 9: receive("/usr/etc/ping -n -c 20 192.0.2.1 >/dev/null 2>&1 & p=$!\r"); break;
           case 10: receive("killall -15 ping; echo KILLALL-$?-$p; wait $p\r"); break;
@@ -571,9 +584,14 @@ int main(int argc, char** argv) {
   n::pi.attach(cart, 0);
   if (auto path = std::getenv("IP64_MULTI"); path && *path) {
     cart.multi = true;
+    if (auto login = std::getenv("IP64_TELNET"); login && *login) {
+      if (!std::strcmp(login, "root")) cart.telnetRoot = true;
+      else if (std::strcmp(login, "user")) fail("Unknown Telnet test account");
+    }
     cart.timeMode = EchoPeer::TimeMode::DNS;
     if (auto mode = std::getenv("IP64_NTP"); mode && *mode) {
       if (!std::strcmp(mode, "dhcp")) cart.timeMode = EchoPeer::TimeMode::DHCP;
+      else if (!std::strcmp(mode, "retry")) cart.timeMode = EchoPeer::TimeMode::Retry;
       else if (!std::strcmp(mode, "offline")) cart.timeMode = EchoPeer::TimeMode::Offline;
       else if (std::strcmp(mode, "dns")) fail("Unknown NTP test mode");
     }
@@ -585,7 +603,8 @@ int main(int argc, char** argv) {
   n::rdram.hidden.data = hidden.data();
   // Waiting for T2 without terminal traffic adds idle-loop instructions.
   auto budget = cart.multi ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
-  if (cart.timeMode == EchoPeer::TimeMode::Offline) budget += 700000000ull;
+  if (cart.timeMode == EchoPeer::TimeMode::Offline || cart.timeMode == EchoPeer::TimeMode::Retry)
+    budget += 700000000ull;
   for (unsigned long long i = 0; i < budget; ++i) {
     // The Indy's static init calls .init from 0x405628. Exercise the
     // first partial SPI read for the resulting instruction TLB miss.
@@ -611,7 +630,7 @@ int main(int argc, char** argv) {
     cart.tick(n::cpu.profile.cpuCycles);
     if (cart.multi && !(i & 0xfffff)) {
       cart.consoles.scan(); // Inspect scanout with no guest hooks.
-      if (cart.consoles.tvDone && cart.consoles.uartDone &&
+      if (cart.consoles.tvDone && cart.consoles.uartDone && cart.usb.peer.telnet.phase == TelnetClient::Done &&
           cart.usb.stage == cart.usb.serviced && !cart.usb.pending()) cart.done = true;
     }
     if ((i & 0x1ffffff) == 0 || cart.panic || cart.done) {
@@ -622,9 +641,15 @@ int main(int argc, char** argv) {
   }
   if (cart.multi) {
     auto& peer = cart.usb.peer;
+    if (peer.telnet.phase != TelnetClient::Done) {
+      std::fprintf(stderr, "Telnet phase=%u, received %zu bytes\n", unsigned(peer.telnet.phase), peer.telnet.output.size());
+      fail("Incomplete Telnet session");
+    }
     bool offline = cart.timeMode == EchoPeer::TimeMode::Offline;
-    if (peer.dhcp != 3 || peer.dns != unsigned(cart.timeMode != EchoPeer::TimeMode::DHCP) ||
-        !peer.ntp || (!offline && peer.ntp != 3)) fail("Incomplete DHCP or NTP exchange");
+    bool retry = cart.timeMode == EchoPeer::TimeMode::Retry;
+    unsigned names = cart.timeMode == EchoPeer::TimeMode::DHCP ? 0 : retry ? 2 : 1;
+    if (peer.dhcp != 3 || (offline ? peer.dns < 1 || peer.dns > 2 : peer.dns != names) ||
+        !peer.ntp || (!offline && peer.ntp != (retry ? 6 : 3))) fail("Incomplete DHCP or NTP exchange");
     auto& test = cart.consoles;
     std::fprintf(stderr, "TV phase=%u scans=%u, UART prompts=%u\n%s",
                  test.phase, test.kbd->scans, cart.prompts, test.screen.c_str());

@@ -1,3 +1,5 @@
+#include "telnet.hpp"
+
 // Isolated Ethernet peer for the guest. No host networking.
 struct EchoPeer {
   using Frame = std::vector<unsigned char>;
@@ -8,10 +10,12 @@ struct EchoPeer {
   static constexpr unsigned char dnsIP[] = {192, 168, 2, 1};
   static constexpr unsigned char renewedDNS[] = {203, 0, 113, 53};
   static constexpr unsigned char remoteIP[] = {198, 51, 100, 7};
+  static constexpr unsigned char backupIP[] = {198, 51, 100, 8};
   Frame packet, reply;
+  TelnetClient telnet;
   unsigned arp = 0, echo = 0, dns = 0, remote = 0;
   unsigned dhcp = 0, xid = 0, ntp = 0;
-  enum class TimeMode { None, DNS, DHCP, Offline };
+  enum class TimeMode { None, DNS, DHCP, Retry, Offline };
   TimeMode timeMode = TimeMode::None;
   bool dropRenewal = false, dropped = false;
 
@@ -44,9 +48,11 @@ struct EchoPeer {
     auto* ip = packet.data() + 14;
     auto* udp = ip + 20;
     auto* msg = udp + 8;
-    if (timeMode == TimeMode::None || dhcp != 2 || (timeMode != TimeMode::DHCP && !dns) || ntp >= 3 ||
+    auto* server = dns == 2 ? backupIP : remoteIP;
+    if (timeMode == TimeMode::None || dhcp != 2 || (timeMode != TimeMode::DHCP && !dns) ||
+        ntp >= (dns == 2 ? 6 : 3) ||
         packet.size() != 14 + 20 + 8 + 48 || word(udp + 4) != 56 ||
-        word(udp) == 123 || std::memcmp(ip + 16, remoteIP, 4) ||
+        word(udp) == 123 || std::memcmp(ip + 16, server, 4) ||
         (msg[0] & 7) != 3 || !word(msg + 40))
       fail("Unexpected NTP request");
     std::fprintf(stderr, "ECM NTP %s sample=%u via=%s\n", timeMode == TimeMode::Offline ? "drop" : "reply",
@@ -55,11 +61,12 @@ struct EchoPeer {
     put(udp + 2, word(udp));
     put(udp, 123);
     put(udp + 6, 0);
-    std::memcpy(ip + 12, remoteIP, 4);
+    std::memcpy(ip + 12, server, 4);
     std::memcpy(ip + 16, guestIP, 4);
     unsigned seconds = (word(msg + 40) << 16 | word(msg + 42)) + 789004800u;
     std::memcpy(msg + 24, msg + 40, 8);  // originate
     msg[0] = (msg[0] & 0x38) | 4;
+    if (timeMode == TimeMode::Retry && dns == 1) msg[0] |= 0xc0; // unsynchronized
     msg[1] = 2;
     msg[3] = 0xec;
     std::memset(msg + 4, 0, 20);
@@ -71,38 +78,57 @@ struct EchoPeer {
     std::memcpy(msg + 32, msg + 40, 8);  // receive
   }
 
-  // Only answer fixture A questions, without using the host resolver.
+  // Exercise missing PTRs and the numeric PTR returned by Mac Internet Sharing.
   void answerDNS() {
     static constexpr unsigned char question[] = {
       4, 'i','p','6','4', 4, 't','e','s','t', 0, 0,1, 0,1
     };
-    static constexpr unsigned char pool[] = {
-      4, 'p','o','o','l', 3, 'n','t','p', 3, 'o','r','g', 0, 0,1, 0,1
+    static constexpr unsigned char backup[] = {
+      1,'1', 4, 'p','o','o','l', 3, 'n','t','p', 3, 'o','r','g', 0, 0,1, 0,1
     };
-    auto* expected = timeMode != TimeMode::None ? pool : question;
-    auto length = timeMode != TimeMode::None ? sizeof(pool) : sizeof(question);
+    auto* expected = timeMode != TimeMode::None ? backup + 2 : question;
+    auto length = timeMode != TimeMode::None ? sizeof(backup) - 2 : sizeof(question);
     auto* ip = packet.data() + 14;
     auto* udp = ip + 20;
     auto* q = udp + 8;
+    static constexpr unsigned char reverse[] = {
+      1,'1', 1,'2', 1,'0', 3,'1','9','2', 7,'i','n','-','a','d','d','r', 4,'a','r','p','a',0, 0,12, 0,1
+    };
+    bool ptr = telnet.phase == TelnetClient::Login && packet.size() == 54 + sizeof(reverse) &&
+               !std::memcmp(q + 12, reverse, sizeof(reverse));
+    if (ptr) {
+      expected = reverse;
+      length = sizeof(reverse);
+    } else if (dns == 1 && (timeMode == TimeMode::Retry || timeMode == TimeMode::Offline)) {
+      expected = backup;
+      length = sizeof(backup);
+    }
     if (packet.size() != 14 + 20 + 8 + 12 + length ||
         std::memcmp(ip + 16, dhcp >= 3 ? renewedDNS : dnsIP, 4) || word(udp + 2) != 53 ||
         word(udp + 4) != packet.size() - 34 || word(q + 4) != 1 ||
         std::memcmp(q + 12, expected, length)) fail("Unexpected DNS query");
-    put(q + 2, 0x8180);
-    put(q + 6, 1);
+    bool missing = ptr && !telnet.root;
+    put(q + 2, missing ? 0x8183 : 0x8180);
+    put(q + 6, missing ? 0 : 1);
     put(udp + 2, word(udp));
     put(udp, 53);
     put(udp + 6, 0); // UDP checksum is optional for IPv4.
     std::memcpy(ip + 12, ip + 16, 4);
     std::memcpy(ip + 16, guestIP, 4);
-    packet.insert(packet.end(), {0xc0,12, 0,1, 0,1, 0,0,0,60, 0,4});
-    packet.insert(packet.end(), remoteIP, remoteIP + 4);
+    if (missing) return;
+    if (ptr) {
+      packet.insert(packet.end(), {0xc0,12, 0,12, 0,1, 0,0,0,15, 0,11, 3,'1','9','2',1,'0',1,'2',1,'1',0});
+    } else {
+      packet.insert(packet.end(), {0xc0,12, 0,1, 0,1, 0,0,0,60, 0,4});
+      auto* server = expected == backup ? backupIP : remoteIP;
+      packet.insert(packet.end(), server, server + 4);
+      ++dns;
+    }
     ip = packet.data() + 14;
     put(ip + 24, packet.size() - 34);
     put(ip + 2, packet.size() - 14);
     put(ip + 10, 0);
     put(ip + 10, checksum(ip, 20));
-    ++dns;
   }
 
   // One lease for the console. Check DISCOVER and REQUEST on the wire.
@@ -159,10 +185,13 @@ struct EchoPeer {
     }
     bp[0] = 2;
     std::memcpy(bp + 16, guestIP, 4);
+    // The multiuser image loads ntpdate from cold EFS before renewal.
+    unsigned char t1 = timeMode == TimeMode::None ? 16 : 24;
+    unsigned char t2 = t1 + 6;
     Frame options = {
       53,1,(unsigned char)(dhcp ? 5 : 2), 54,4,192,0,2,1, 51,4,0,0,14,16,
       1,4,255,255,255,0, 3,4,192,0,2,1, 6,4,192,168,2,1,
-      58,4,0,0,0,16, 59,4,0,0,0,22
+      58,4,0,0,0,t1, 59,4,0,0,0,t2
     };
     if (timeMode == TimeMode::DHCP && !renew) options.insert(options.end(), {42,4,198,51,100,7});
     options.push_back(255);
@@ -190,6 +219,78 @@ struct EchoPeer {
     ++dhcp;
   }
 
+  static unsigned read32(const unsigned char* p) { return word(p) << 16 | word(p + 2); }
+  static void put32(unsigned char* p, unsigned v) { put(p, v >> 16); put(p + 2, v); }
+
+  // Reuse the disposable IPv4 header for the TCP pseudo-header. The
+  // checksum is independent of the order of the 16-bit words.
+  static unsigned tcpChecksum(unsigned char* ip, unsigned length) {
+    std::memset(ip, 0, 12);
+    ip[1] = 6;
+    put(ip + 2, length - 20);
+    return checksum(ip, length);
+  }
+
+  void sendTCP(unsigned flags, const std::string& data = {}) {
+    unsigned length = 40 + data.size();
+    reply.assign(std::max(60u, 14 + length), 0);
+    auto* ip = reply.data() + 14;
+    auto* tcp = ip + 20;
+    std::memcpy(reply.data(), guest, 6);
+    std::memcpy(reply.data() + 6, host, 6);
+    put(reply.data() + 12, 0x0800);
+    std::memcpy(ip + 12, hostIP, 4);
+    std::memcpy(ip + 16, guestIP, 4);
+    put(tcp, 49152);
+    put(tcp + 2, 23);
+    put32(tcp + 4, telnet.seq);
+    put32(tcp + 8, telnet.ack);
+    tcp[12] = 0x50;
+    tcp[13] = flags;
+    put(tcp + 14, 8192);
+    std::memcpy(tcp + 20, data.data(), data.size());
+    put(tcp + 16, tcpChecksum(ip, length));
+    ip[0] = 0x45;
+    ip[1] = 0;
+    put(ip + 2, length);
+    ip[8] = 64;
+    ip[9] = 6;
+    put(ip + 10, checksum(ip, 20));
+    telnet.seq += data.size() + !!(flags & 3);
+  }
+
+  void receiveTCP(unsigned char* ip, unsigned length) {
+    auto* tcp = ip + 20;
+    if (length < 40 || std::memcmp(ip + 16, hostIP, 4) || word(tcp) != 23 || word(tcp + 2) != 49152 ||
+        telnet.phase == TelnetClient::Idle || !(tcp[13] & 16) || (tcp[13] & 4)) fail("Unexpected TCP response");
+    unsigned header = (tcp[12] >> 4) * 4, flags = tcp[13], seq = read32(tcp + 4);
+    if (header < 20 || header + 20 > length) fail("Invalid TCP header");
+    unsigned count = length - 20 - header;
+    if (tcpChecksum(ip, length)) fail("Invalid TCP checksum");
+    if (telnet.phase == TelnetClient::Connecting) {
+      if (!(flags & 2) || read32(tcp + 8) != telnet.seq) fail("Expected SYN ACK from inetd");
+      telnet.ack = seq + 1;
+      telnet.phase = TelnetClient::Login;
+      return sendTCP(16);
+    }
+    if (telnet.phase == TelnetClient::Closing && read32(tcp + 8) == telnet.seq) {
+      telnet.phase = TelnetClient::Done;
+      std::fprintf(stderr, "ECM Telnet %s login, uname, ps and logout on ttyq0\n", telnet.root ? "root" : "user");
+      return;
+    }
+    if (!count && !(flags & 1)) return;
+    if (seq != telnet.ack) return sendTCP(16);
+    auto data = telnet.consume(tcp + header, count);
+    telnet.ack += count;
+    if (flags & 1) {
+      if (telnet.phase != TelnetClient::Logout) fail("Premature Telnet disconnect");
+      telnet.phase = TelnetClient::Closing;
+      ++telnet.ack;
+      return sendTCP(17);
+    }
+    sendTCP(data.empty() ? 16 : 24, data);
+  }
+
   void receive() {
     auto* eth = packet.data();
     if (packet.size() < 60 || packet.size() > 1514 || std::memcmp(eth + 6, guest, 6))
@@ -211,9 +312,10 @@ struct EchoPeer {
     } else {
       unsigned len = word(p + 2);
       if (word(eth + 12) != 0x800 || p[0] != 0x45 || len < 28 ||
-          len + 14 != packet.size() || checksum(p, 20)) fail("Invalid guest IPv4 frame");
+          std::max(60u, len + 14) != packet.size() || checksum(p, 20)) fail("Invalid guest IPv4 frame");
       if (p[9] == 17 && word(p + 20) == 68 && word(p + 22) == 67) return answerDHCP();
       if (std::memcmp(eth, host, 6) || std::memcmp(p + 12, guestIP, 4)) fail("Unexpected gateway or sender");
+      if (p[9] == 6) return receiveTCP(p, len);
       if (p[9] == 17) {
         if (word(p + 22) == 123) {
           answerNTP();

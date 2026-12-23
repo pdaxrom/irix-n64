@@ -152,9 +152,45 @@ ip64_apply(u_long addr, u_long mask, u_int lease)
     return 0;
 }
 
+/* All attempts share the same deadline, including resolver time. */
+static int
+ip64_ntpdate(const char *server, clock_t ticks, unsigned budget)
+{
+    struct tms usage;
+    int status;
+    pid_t pid, child;
+
+    pid = fork();
+    if (pid < 0) {
+        syslog(LOG_ERR, "ntpdate fork: %m");
+        return -1;
+    }
+    if (!pid) {
+        execl(IP64_NTPDATE, "ntpdate", "-b", "-u", "-s", "-p", "3",
+              "-t", "2", server, (char *)0);
+        _exit(127);
+    }
+    for (;;) {
+        child = waitpid(pid, &status, WNOHANG);
+        if (child == pid || (child < 0 && errno != EINTR)) break;
+        if ((unsigned)times(&usage) - (unsigned)ticks >= budget) {
+            kill(pid, SIGKILL);
+            do child = waitpid(pid, &status, 0); while (child < 0 && errno == EINTR);
+            syslog(LOG_WARNING, "ntpdate timed out");
+            return -1;
+        }
+        sleep(1);
+    }
+    if (child != pid || !WIFEXITED(status) || WEXITSTATUS(status) == 127) {
+        syslog(LOG_ERR, "cannot run ntpdate");
+        return -1;
+    }
+    return WEXITSTATUS(status);
+}
+
 /* Run once after the address, route and resolver are in place, including
  * when the first ACK arrives after Proclaim has gone into the background.
- * Bound both DNS and NTP waits. A failed time sync is not a DHCP error. */
+ * A failed time sync is not a DHCP error. */
 static void
 ip64_sync_clock(time_t *start, unsigned lease, unsigned t1)
 {
@@ -162,14 +198,9 @@ ip64_sync_clock(time_t *start, unsigned lease, unsigned t1)
     clock_t ticks;
     long hz;
     time_t before;
-    unsigned elapsed, limit, age;
-    int timed_out = 0;
-    int status;
-    pid_t pid, child;
-    const char *server;
+    unsigned elapsed, limit, age, budget;
 
     if (!ip64_ntp_pending || (!ip64_ntp.s_addr && !ip64_servers)) return;
-    server = ip64_ntp.s_addr ? inet_ntoa(ip64_ntp) : "pool.ntp.org";
     hz = sysconf(_SC_CLK_TCK);
     ticks = times(&usage);
     before = time(0);
@@ -180,37 +211,18 @@ ip64_sync_clock(time_t *start, unsigned lease, unsigned t1)
     if (age >= t1) return;
     limit = t1 - age;
     if (limit > 12) limit = 12;
+    budget = limit * hz;
     ip64_ntp_pending = 0;
-    pid = fork();
-    if (pid < 0) {
-        syslog(LOG_ERR, "ntpdate fork: %m");
-        return;
-    }
-    if (!pid) {
-        execl(IP64_NTPDATE, "ntpdate", "-b", "-u", "-s", "-p", "3",
-              "-t", "2", server, (char *)0);
-        _exit(127);
-    }
-    for (;;) {
-        child = waitpid(pid, &status, WNOHANG);
-        if (child == pid || (child < 0 && errno != EINTR)) break;
-        if ((unsigned)times(&usage) - (unsigned)ticks >= limit * hz) {
-            kill(pid, SIGKILL);
-            do child = waitpid(pid, &status, 0); while (child < 0 && errno == EINTR);
-            timed_out = 1;
-            break;
-        }
-        sleep(1);
-    }
+    if (ip64_ntp.s_addr)
+        ip64_ntpdate(inet_ntoa(ip64_ntp), ticks, budget);
+    else if (ip64_ntpdate("pool.ntp.org", ticks, budget) == 1 &&
+             (unsigned)times(&usage) - (unsigned)ticks < budget)
+        ip64_ntpdate("1.pool.ntp.org", ticks, budget);
 
     /* Proclaim stores absolute lease times. Only charge the time actually
      * spent waiting, even if the clock just stepped forward by decades. */
     elapsed = ((unsigned)times(&usage) - (unsigned)ticks) / hz;
     *start += time(0) - before - (time_t)elapsed;
-    if (timed_out)
-        syslog(LOG_WARNING, "ntpdate timed out");
-    else if (child != pid || !WIFEXITED(status) || WEXITSTATUS(status) == 127)
-        syslog(LOG_ERR, "cannot run ntpdate");
 }
 
 static void

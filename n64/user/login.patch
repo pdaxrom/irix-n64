@@ -1,6 +1,16 @@
 --- a/login.c
 +++ b/login.c
-@@ -426,6 +426,12 @@
+@@ -229,7 +229,8 @@
+ 		lang[NL_LANGMAX + 8] = { "LANG=" },
+ 		*incorrectmsg = "Login incorrect\n",
+ 		*incorrectmsgid = ":309",
+-		*envinit[10 + MAXARGS] = {home, path, logname, hertz, timez, term, user, lang, 0, 0};
++		/* Base entries, telnetd -p, login arguments and a terminator. */
++		*envinit[16 + 2*MAXARGS] = {home, path, logname, hertz, timez, term, user, lang, 0, 0};
+ 
+ static	char	zero[]	= { "" };
+ 
+@@ -426,6 +427,12 @@
  	int	i;
  #endif /* EXECSH */
  
@@ -13,7 +23,7 @@
  	if (cap_envl(0, CAP_AUDIT_CONTROL, CAP_AUDIT_WRITE, CAP_CHROOT,
  		     CAP_DAC_WRITE, CAP_FOWNER, CAP_MAC_DOWNGRADE,
  		     CAP_MAC_RELABEL_SUBJ, CAP_MAC_UPGRADE, CAP_MAC_WRITE,
-@@ -866,6 +872,7 @@
+@@ -866,6 +873,7 @@
  		 * Verify the user is within clearance.  If MAC is not
  		 * configured, the user is always within clearance.
  		 */
@@ -21,7 +31,7 @@
  		if (sysconf(_SC_MAC) > 0) {
  			struct clearance *clp;
  			char *mac_requested;
-@@ -931,6 +938,7 @@
+@@ -931,6 +939,7 @@
  				continue;
  			}
  		}
@@ -29,7 +39,7 @@
  
  		/*
  		 * Verify the user's capabilities (privileges)
-@@ -1008,6 +1016,7 @@
+@@ -1008,6 +1017,7 @@
  		/*
  		 * Have to set the process label before the chdir.
  		 */
@@ -37,7 +47,7 @@
  		if (sysconf(_SC_MAC) > 0) {
  			capv = CAP_MAC_RELABEL_SUBJ;
  			ocap = cap_acquire (1, &capv);
-@@ -1026,6 +1035,7 @@
+@@ -1026,6 +1036,7 @@
  			cap_surrender (ocap);
  			mac_free (u_mac);
  		}
@@ -45,7 +55,16 @@
  
  #ifdef EXECSH
  		if (*ia_shellp == '*') {
-@@ -2407,6 +2417,7 @@
+@@ -1241,7 +1252,7 @@
+ 		exit(1);
+ 	}
+ 	cap_surrender (ocap);
+-#ifdef DCE
++#if defined(DCE) || defined(IP64)
+ 	/*
+ 	 * This routine sets up the basic environment.
+ 	 */
+@@ -2407,6 +2418,7 @@
  		cap_surrender (ocap);
  		(void) chmod(fname, (S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH));
  
@@ -53,7 +72,7 @@
  		if (sysconf (_SC_MAC) > 0) {
  			mac_t dblow_label = mac_from_text ("dblow");
  
-@@ -2425,6 +2436,7 @@
+@@ -2425,6 +2437,7 @@
  			cap_surrender(ocap);
  			mac_free(dblow_label);
  		}
@@ -61,3 +80,16 @@
  	}
  	capv = CAP_MAC_WRITE, ocap = cap_acquire (1, &capv);
  	if ((fd1 = open(fname, O_RDWR)) < 0) {
+@@ -2731,8 +2744,11 @@
+ 	/* xxx=yyy, then add the string "Ln=" to the beginning. */
+ 
+ 		if ((endptr = strchr(*envp,'=')) == (char*)NULL) {
++			size_t left = sizeof(envblk) - (ptr - envblk);
++			if (left < strlen(*envp) + sizeof("L99="))
++				break;
+ 			envinit[basicenv+k] = ptr;
+-			(void) snprintf(ptr, (int)MAXENV, "L%d=%s",l_index,*envp);
++			(void) snprintf(ptr, left, "L%d=%s",l_index,*envp);
+ 
+ 	/* Advance "ptr" to the beginning of the next argument.	*/
+ 

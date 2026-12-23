@@ -38,7 +38,7 @@ All output below is relative to `out/macos-efs/`.
 | `ido-probe` | 1 MiB `probe.efs` with `/probe`, independent of installed binaries |
 | `rootfs` | 4 MiB `irix.efs` and a separate copy of `init` for the debugger |
 | `net-rootfs` | 4 MiB `net.efs` for the USB Ethernet tests |
-| `multi-rootfs` | 9 MiB `multi.efs` with DHCP, [boot time synchronization](../ip64/console.md#time-synchronization), separate TV and UART logins, [procfs and process tools](../ip64/console.md#processes) and the kernel ELF |
+| `multi-rootfs` | 9 MiB `multi.efs` with DHCP, [boot time synchronization](../ip64/console.md#time-synchronization), TV, UART and [Telnet logins](../ip64/console.md#telnet-login), [procfs and process tools](../ip64/console.md#processes) and the kernel ELF |
 | `multi-cart-kit` | Matching ROM and EFS in `multi-cart/` with `SHA256SUMS` |
 | `check-multi` | Compare the installed login files, tools and kernel against the build inputs |
 | `all` (default) or `cart-kit` | `n64cart/irix.z64`, `n64cart/irix.efs` and `n64cart/SHA256SUMS` |

@@ -1,0 +1,18 @@
+--- a/mac_cleared.c
++++ b/mac_cleared.c
+@@ -443,6 +443,7 @@
+ 	if (keylen == 0 || keylen > FIELD_SIZE)
+ 		return(NULL);
+ 
++#ifndef IP64
+ 	/* update cache time */
+ 	if (stat(CLEARANCE, &st) == 0)
+ 		_map_byname.m_version = st.st_mtim.tv_sec;
+@@ -461,6 +462,7 @@
+ 		case NS_NOTFOUND:
+ 			return(NULL);
+ 	}
++#endif
+ 
+ 	/* fall back to local files */
+ 	fp = fopen(CLEARANCE, "r");

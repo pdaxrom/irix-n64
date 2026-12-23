@@ -1,4 +1,4 @@
-# IP64 local consoles
+# IP64 consoles and network login
 
 ## Build and boot
 
@@ -47,14 +47,62 @@ The first multiuser build creates random passwords for `root` and
 The image contains the corresponding IRIX shadow entries. Builds reuse
 this pair until the accounts directory is removed. A fresh build after
 cleaning `out/` creates new credentials. Emulator tests use separate
-accounts. Use this historical login stack only on a trusted local console.
+accounts. Keep the USB Ethernet link private when running the multiuser image.
 
 The [user build](../user/Makefile) compiles SGI getty, login and suattr
 against the nonshared o32 runtime. It uses the original gettydefs,
 capability defaults and login defaults. The [login](../user/login.patch)
 and [suattr](../user/suattr.patch) adaptations require a kernel with MAC
 disabled. The minimal kernel uses SAT stubs, so login can report a
-failed audit write. The shell is `/sbin/sh`.
+failed audit write. The shell is `/sbin/sh`. The IP64 build calls SGI's
+`setup_environ()` even without DCE, so each login sets its own `HOME`,
+`LOGNAME`, `SHELL` and `PATH`. The default root path includes `/usr/etc`
+for commands such as `ping` and `ifconfig`. The regular user path omits
+that directory.
+
+## Telnet login
+
+The multiuser image starts `/usr/etc/inetd` after Proclaim. The only
+configured service is Telnet on TCP port 23. The single-user images
+do not start a listener. **Telnet sends credentials and session data in
+clear text.** Use a trusted, isolated USB Ethernet link. Do not forward
+port 23 or reuse these passwords elsewhere.
+
+On the TV or UART console, run `/usr/etc/ifconfig usbn0` and read the
+`inet` address. From the attached computer, substitute that address
+in the following example.
+
+```sh
+telnet 192.168.2.2
+```
+
+Sign in as `user` with its password from `out/macos-efs/accounts/passwords`.
+Run `uname -a` and `ps -f`, then `exit` to close the session.
+To stop accepting new connections for this boot, run
+`/sbin/sh /etc/init.d/network stop` on a local root console.
+
+`make inetd telnetd` builds SGI's `eoe/cmd/bsd/inetd.c` and
+`eoe/cmd/bsd/telnetd`. The EFS build selects the matching entries from
+SGI's `inetd.conf`, `inetd.conf.sec` and `services`. The small
+[network startup script](../efs/multi/network) uses the `suattr`
+capabilities from SGI's network script. The daemon launches `telnetd`
+on demand. It uses the existing STREAMS PTY driver and the same
+`/usr/lib/iaf/scheme` and shadow file as the local logins.
+The [telnetd patch](../user/telnetd.patch) preserves the verified peer
+name during terminal negotiation. When the IRIX resolver returns an
+empty name for a numeric PTR record, login receives the peer's IPv4
+address from the connection.
+
+The controller clone `/dev/ptc` (10, 14) must open for writing.
+The slave devices `/dev/ttyq0` through `/dev/ttyq3` (15, 0 through 3)
+must allow ownership and mode changes. All five names point to
+nodes created in RAM under `/var`. The SVR4 `/dev/pts` aliases point
+to the same slaves. Available memory also limits active sessions.
+
+The minimal kernel has SAT stubs. A connection can log
+`satwrite failure: inetd` when the daemon tries to write an audit record.
+Check `/var/adm/SYSLOG` for the separate login record with the client
+address and account.
 
 ## Host name
 
@@ -112,9 +160,12 @@ absent and DHCP supplied DNS, it resolves `pool.ntp.org`. This also works
 when the first lease arrives after login. The one-shot command is
 `/usr/etc/ntpdate -b -u -s -p 3 -t 2 SERVER`. It requests three samples
 from an unprivileged UDP port, steps the clock and logs through syslogd.
+If the pool lookup or server selection fails with status 1, Proclaim
+tries `1.pool.ntp.org` once within the original deadline. A server
+specified by DHCP takes precedence and disables the public pool.
 Use a trusted network for this unauthenticated time source.
 
-Proclaim caps the wait at 12 seconds or the time left until the first
+Proclaim caps the total wait at 12 seconds or the time left until the first
 renewal, whichever is shorter. A timeout leaves the network configured
 and boot continues. The lease start time is corrected for the clock
 step using elapsed ticks from `times(2)`. Renewals do not run the client
@@ -205,3 +256,23 @@ provided a 3600-second lease and DNS at `192.168.2.1`. The boot log
 showed a single `ntpdate` step. Over UART, `date -u` reported
 `2026-12-23 08:52:46` within the Mac's UTC measurement interval of
 `08:52:44` to `08:52:46`. Proclaim remained running under PID 1.
+
+With the first Telnet image, a Mac connected to the N64 at
+`192.168.2.3` over USB Ethernet. Two `user` sessions ran on `ttyq0`
+and `ttyq2` while `ttyq1` was in use. Ctrl+C interrupted `cat` and a
+fresh login reused `ttyq0` after logout. The first image lacked a
+Telnet login path, and the boot time server selection failed. Running
+`/usr/etc/ntpdate -b -u -s -p 3 -t 2 pool.ntp.org` from UART brought the
+clock into agreement with the Mac.
+
+The next hardware boot used the queued USB receiver and the updated
+login environment. Proclaim started `ntpdate` after DHCP and the first
+server supplied the time. The guest and Mac both showed
+`2026-12-23 09:47:52` UTC at the end of the root Telnet test. UART
+reported one `inetd` under PID 1 and zero configuration errors from
+`inetd -s`. Both `root` and `user` logged in from the Mac in succession
+on `ttyq0`. Both sessions set `REMOTEHOST=192.168.2.1` and SYSLOG
+recorded the client address. As root, `ping -n -c 3 192.168.2.1` and
+`ping -c 3 ya.ru` received all three replies each, at 8 ms and
+47–48 ms respectively. After logout the listener remained and the
+per-connection processes exited.

@@ -16,6 +16,8 @@ multi && /^UX:login: ERROR: Login incorrect$/ { rejected = 1 }
 multi && /^TV phase=7 .*UART prompts=12/ { videoSession = 1 }
 multi && $1 == "root" && $2 == 1 && $3 == 0 && $NF == "/etc/init" { initSeen = 1 }
 multi && $1 == "root" && $3 == 1 && $NF == "/usr/etc/syslogd" { syslogd++ }
+multi && $1 == "root" && $3 == 1 && $NF == "/usr/etc/inetd" { inetd++ }
+multi && $3 == account && /^ECM Telnet (root|user) login, uname, ps and logout on ttyq0$/ { telnet = 1 }
 multi && /^crw-rw-rw- .* 10, *80 .* \/var\/adm\/conslog$/ { logDevice = 1 }
 multi && /^crw-r--r-- .* 41, *0 .* \/dev\/klog$/ { kernelDevice = 1 }
 multi && /^SYSLOG-BEGIN$/ { inLog = 1 }
@@ -29,7 +31,7 @@ multi && $1 == "user" && $6 == "tport" && $8 == "-sh" { tvShell = 1 }
 multi && $1 == "root" && $6 == "ttyd1" && $8 == "-sh" { uartShell = 1 }
 multi && $1 ~ /^[0-9]+$/ && $2 == "ttyd1" && $4 == "ps" { uartPs = 1 }
 multi && /^(2000|2025)$/ { clockYear = $1 }
-inLog && /:IRIS ntpdate\[[0-9]+\]: step time server 198\.51\.100\.7 offset / { steps++ }
+inLog && /:IRIS ntpdate\[[0-9]+\]: step time server 198\.51\.100\.[78] offset / { steps++; backup = /\.8 offset / }
 inLog && /ntpdate.*(timed out|no server suitable)/ { timeFailure = 1 }
 multi && /^ECM DHCP RENEW ACK$/ { renewed = 1 }
 multi && /^KILL-0-[0-9]+$/ { killPid = substr($0, 8) }
@@ -106,13 +108,15 @@ first && /^# / { first = 0 }
 END {
     if (multi) {
         if (hostnames != 2) { print "Expected IRIS from hostname and hostname -s"; exit 1 }
+        if (inetd != 1 || !telnet) { print "Missing inetd or Telnet session"; exit 1 }
         if (syslogd != 1 || !logDevice || !kernelDevice || inLog || !logStarted ||
             !logKernel || !logUart || !logTv || !logMessage) {
             print "Missing syslogd, log devices or kernel, login and logger records in /var/adm/SYSLOG"
             exit 1
         }
         if (!renewed || (ntp == "offline" && (clockYear != 2000 || steps || !timeFailure)) ||
-            (ntp != "offline" && (clockYear != 2025 || steps != 1 || timeFailure))) {
+            (ntp != "offline" && (clockYear != 2025 || steps != 1 ||
+             (ntp == "retry" ? !timeFailure || !backup : timeFailure || backup)))) {
             print "Missing DHCP renewal or unexpected ntpdate result", clockYear, steps, timeFailure
             exit 1
         }
@@ -126,6 +130,7 @@ END {
             uartIntr != 2 || !uartSignal ||
             !pad || !mouse || !absent || !kbd || !pressed || !moved || !leds) exit 1
         print "PASS ntpdate", (ntp == "offline" ? "timeout" : "clock step"), "and lease renewal"
+        print "PASS inetd, Telnet password rejection,", account, "login, environment, uname, ps and logout on ttyq0"
         print "PASS sysetup, hostname, hostname -s and IRIS prompts on UART and TV"
         print "PASS syslogd receives kernel, both login and logger records in /var/adm/SYSLOG"
         print "PASS SRAM kernname, DHCP, simultaneous getty/login on UART and TV, logout and rejected password"

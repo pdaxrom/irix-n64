@@ -1,0 +1,27 @@
+--- a/telnetd.c
++++ b/telnetd.c
+@@ -746,6 +746,8 @@
+ 	int t;
+ #ifdef sgi
+ 	int on = 1;
++	char peer[MAXHOSTNAMELEN + 1];
++	struct hostent *verified;
+ 	extern struct hostent * __getverfhostent(struct in_addr, int);
+ #else
+ 	struct hostent *hp;
+@@ -764,7 +766,14 @@
+ 	 */
+ 	(void) ioctl(pty, TIOCPKT, (char *)&on);
+ 
+-	host = __getverfhostent(who->sin_addr, 1)->h_name;
++	/* Preserve the verified name across terminal negotiation. The 6.2
++	 * resolver can return an empty name for a numeric PTR record. */
++	verified = __getverfhostent(who->sin_addr, 1);
++	host = verified ? verified->h_name : NULL;
++	if (!host || !*host || strlen(host) >= sizeof(peer))
++		host = inet_ntoa(who->sin_addr);
++	strcpy(peer, host);
++	host = peer;
+ #else
+ 	/* get name of connected client */
+ 	hp = gethostbyaddr((char *)&who->sin_addr, sizeof (struct in_addr),

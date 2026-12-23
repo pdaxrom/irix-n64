@@ -41,6 +41,7 @@ Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latc
 make -j6 ares-multi
 make ares-multi ARES_VIDEO=640x480 ARES_DEPTH=32
 make ares-multi ARES_VIDEO=320x240 ARES_DEPTH=16 ARES_NTP=dhcp
+make ares-multi ARES_VIDEO=320x240 ARES_DEPTH=16 ARES_NTP=retry ARES_TELNET=root
 make ares-multi ARES_VIDEO=320x240 ARES_DEPTH=16 ARES_NTP=offline
 ```
 
@@ -62,11 +63,28 @@ SGI `logger`.
 The isolated ECM peer serves a synthetic NTP clock 25 years ahead of
 the initial 2000 date. With `ARES_NTP=dns` (default) it resolves
 `pool.ntp.org` locally. With `ARES_NTP=dhcp` it supplies DHCP option 42
-and expects no DNS traffic. Both tests require three requests, a single
-step in SYSLOG and `date +%Y` reporting 2025. `ARES_NTP=offline` drops
+and expects no DNS query for the pool. Both tests require three requests, a single
+step in SYSLOG and `date +%Y` reporting 2025. With `ARES_NTP=retry` the
+first server sets the unsynchronized leap indicator. The test requires
+three further samples from `1.pool.ntp.org` at a second address and
+one clock step from that address. `ARES_NTP=offline` drops
 the time replies and checks for a logged failure and the original year.
 All modes require DHCP renewal and successful logins. No test sends
-packets to the public pool.
+packets to the public pool. The multiuser fixture sets T1 to 24 seconds
+and T2 to 30 seconds to accommodate cold EFS reads during DHCP setup
+and time synchronization.
+
+The [Telnet client](telnet.hpp) connects from the isolated peer to TCP
+port 23 while the local sessions are active. The guest handles the TCP
+handshake and the client negotiates echo. The 16-bit runs use
+`ARES_TELNET=user` and an NXDOMAIN reverse lookup. The 32-bit runs use
+`ARES_TELNET=root` and a numeric PTR like Mac Internet Sharing. Either
+account can be selected explicitly. Both tests check that `inetd` runs
+under PID 1, `login` rejects a wrong password, the shell receives the
+login environment and client address, and `hostname -s`, `uname -a`
+and `ps -f` run on `ttyq0`. Root also runs `ping` by name. The UART
+signal tests wait for Telnet logout so `killall` cannot interrupt this
+ping. This exchange uses no host socket or cartridge credentials.
 
 A user logs in on TV through an emulated Randnet keyboard on port four.
 The test reads the rendered glyphs in RDRAM, checks the window size and

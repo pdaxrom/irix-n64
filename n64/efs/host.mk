@@ -60,11 +60,18 @@ ido-rootfs: $(EFS_DIR)/irix.efs
 ido-net-rootfs: $(EFS_DIR)/net.efs
 ido-probe: $(EFS_DIR)/probe.efs
 
-MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf) \
+# Install just the SGI telnet service, with its matching capability set.
+TELNET_CONFIG = $(addprefix $(OUT)/multi-root/,inetd.conf inetd.conf.sec services)
+$(TELNET_CONFIG): $(OUT)/multi-root/%: orig/eoe/cmd/bsd/% n64/efs/host.mk
+	mkdir -p $(@D)
+	grep '^telnet[[:space:]]' $< > $@
+	test "$$(wc -l < $@)" -eq 1
+
+MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf network) $(TELNET_CONFIG) \
     $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
     orig/eoe/cmd/login/login.dfl orig/eoe/cmd/initpkg/init.d/sysetup
 MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login suattr n64input ps kill killall mount mntproc \
-    hostname syslogd logger mknod ntpdate)
+    hostname syslogd logger mknod ntpdate inetd telnetd)
 MULTI_GEOMETRY = 18432 256 1 32 511 1 1
 MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))
 .PHONY: multi-rootfs
@@ -91,7 +98,7 @@ $(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
 MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
 $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
 $(MULTI_IMAGES): $(OUT)/multi-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(MULTI_CONFIG) \
-    route proclaim terminals process-tools hostname syslogd ntpdate ido-kernel
+    route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd ido-kernel
 
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
 # or SOURCE_DATE_EPOCH. Publish only complete, changed files.
@@ -193,14 +200,19 @@ check-multi: multi-rootfs $(EFSCAT)
 	test "$$($(EFSCAT) "$$disk" /etc/rc2.d/S20sysetup)" = ../init.d/sysetup; \
 	test "$$($(EFSCAT) "$$disk" /dev/log)" = ../var/adm/conslog; \
 	test "$$($(EFSCAT) "$$disk" /dev/conslog)" = log; \
+	test "$$($(EFSCAT) "$$disk" /dev/ptc)" = ../var/ptc; \
+	for i in 0 1 2 3; do \
+	    test "$$($(EFSCAT) "$$disk" /dev/ttyq$$i)" = ../var/ttyq$$i; \
+	    test "$$($(EFSCAT) "$$disk" /dev/pts/$$i)" = ../ttyq$$i; \
+	done; \
 	for file in $(MULTI_CONFIG); do \
-	    case "$$file" in */login.dfl) path=default/login;; */sysetup) path=init.d/sysetup;; *) path=$${file##*/};; esac; \
+	    case "$$file" in */login.dfl) path=default/login;; */sysetup|*/network) path=init.d/$${file##*/};; *) path=$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/etc/$$path" | cmp - "$$file"; \
 	done; \
 	for file in $(MULTI_TOOLS); do \
 	    case "$$file" in */login) path=lib/iaf/scheme;; */mntproc) path=etc/mntproc;; \
-	        */hostname|*/logger) path=usr/bsd/$${file##*/};; */syslogd|*/ntpdate) path=usr/etc/$${file##*/};; \
+	        */hostname|*/logger) path=usr/bsd/$${file##*/};; */syslogd|*/ntpdate|*/inetd|*/telnetd) path=usr/etc/$${file##*/};; \
 	        *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
 	done; \
-	echo 'PASS multi.efs kernel, accounts, consoles, input, procfs, process utilities, sysetup, hostname, logging and ntpdate'
+	echo 'PASS multi.efs kernel, accounts, consoles, input, procfs, process utilities, sysetup, hostname, logging, ntpdate and Telnet'

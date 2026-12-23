@@ -30,10 +30,11 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make ntpdate` | Build the SGI Freeware o32 client for [time synchronization after DHCP](n64/ip64/console.md#time-synchronization) |
 | `make hostname` | Build SGI's `/usr/bsd/hostname` for [multiuser startup](n64/ip64/console.md#host-name) |
 | `make syslogd` | Build SGI's `syslogd`, `logger` and `mknod` for [multiuser logging](n64/ip64/console.md#system-log) |
+| `make inetd`, `make telnetd` | Build the IRIX daemons for [Telnet login over USB Ethernet](n64/ip64/console.md#telnet-login) |
 | `make process-tools` | Build `ps`, `kill`, `killall` and the procfs startup tools in `out/ip64-user/` |
 | `make net-rootfs` | Network EFS image with automatic DHCP in `out/macos-efs/net.efs` (set `DHCP=0` for static configuration) |
 | `make multi-rootfs`, `make check-multi` | Build or verify the 9 MiB network EFS with SGI getty, login, [process tools](n64/ip64/console.md#processes) and matching `/unix` |
-| `make multi-cart-kit` | [Separate TV and UART logins](n64/ip64/console.md) in `out/macos-efs/multi-cart/` |
+| `make multi-cart-kit` | [TV, UART and Telnet logins](n64/ip64/console.md) in `out/macos-efs/multi-cart/`. Use an isolated link because Telnet sends passwords in clear text. |
 | `make test` | Host checks and QEMU tests using the local kernel and EFS images |
 | `make test-efs` | Boot the EFS probe in QEMU without installed IRIX files |
 | `make test-user` | Test PID 1 and the UART shell in QEMU with the minimal EFS root |

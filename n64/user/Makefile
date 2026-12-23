@@ -24,13 +24,17 @@ REBSD ?= $(HOME)/Work/N64/retrobsd
 TERMINALS := $(D)/getty $(D)/login $(D)/suattr $(D)/n64input
 PROCESS := $(D)/ps $(D)/killall $(D)/mount
 LOGGING := $(D)/syslogd $(D)/logger $(D)/mknod
-PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS) $(LOGGING) $(D)/ntpdate
+SERVERS := $(D)/inetd $(D)/telnetd
+PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS) $(LOGGING) $(D)/ntpdate $(SERVERS)
 include n64/user/ntpdate/Makefile
 
 terminals: $(TERMINALS)
 process-tools: $(PROCESS) $(D)/kill $(D)/mntproc
 hostname: $(D)/hostname
 syslogd: $(LOGGING)
+.PHONY: inetd telnetd
+inetd: $(D)/inetd
+telnetd: $(D)/telnetd
 all: route proclaim
 route: $(D)/route
 proclaim: $(D)/proclaim
@@ -39,9 +43,9 @@ runtime: $(D)/.runtime
 $(D):
 	mkdir -p $@
 
-# crt1.o is a hard link to acrt1.o in the archive.
+# crt1.o and libtermlib.a are hard links to acrt1.o and libcurses.a.
 $(D)/.runtime: $(SDK)/$(IDO_HEADERS)/.headers $(RULES) | $(D)
-	tar -xf $(SDK)/$(ARCHIVE) -C $(D) $(addprefix usr/lib/nonshared/,acrt1.o crt1.o crtn.o libc.a libPW.a libgen.a)
+	tar -xf $(SDK)/$(ARCHIVE) -C $(D) $(addprefix usr/lib/nonshared/,acrt1.o crt1.o crtn.o libc.a libPW.a libgen.a libcurses.a libtermlib.a)
 	touch $@
 
 # Generate the table included by route.c in the order of SGI's keywords file.
@@ -81,6 +85,9 @@ $(D)/suattr.o: EXTRA := -DIP64
 $(D)/getty.o: orig/eoe/cmd/getty/getty.c
 $(D)/login.o: $(D)/login.c
 $(D)/login.o: EXTRA := -DEXECSH -DIP64
+# login's setup_environ needs the 6.5 formatter missing from libc.a.
+$(D)/snprintf.o: $(LIBC)/src/print/snprintf.c $(LIBC)/src/print/prt_extern.h $(LIBC)/inc/synonyms.h
+$(D)/snprintf.o: EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
 $(D)/ia.o: orig/eoe/lib/libiaf/src/ia.c
 $(D)/deflt.o: orig/eoe/lib/libcmd/src/deflt.c
 $(D)/cap_env.o: $(LIBC)/src/mls/cap_env.c
@@ -100,6 +107,20 @@ $(D)/hostname.o: orig/eoe/cmd/bsd/hostname.c
 $(D)/syslogd.o: orig/eoe/cmd/bsd/syslogd.c
 $(D)/logger.o: orig/eoe/cmd/bsd/logger.c
 
+$(D)/inetd.o: orig/eoe/cmd/bsd/inetd.c
+$(D)/inetd.o: EXTRA := -D_BSD_TIME
+# Use SGI's normal PTY path. IP64 includes spty and does not load tsd.
+TELNET_SRC := orig/eoe/cmd/bsd/telnetd
+TELNET := $(addprefix $(D)/tn-,global.o slc.o setenv.o state.o sys_term.o telnetd.o termstat.o utility.o)
+$(D)/telnetd.c: $(TELNET_SRC)/telnetd.c n64/user/telnetd.patch | $(D)
+	cp $< $@
+	git apply --directory=$(D) --whitespace=error n64/user/telnetd.patch
+$(D)/tn-telnetd.o: $(D)/telnetd.c
+$(filter-out $(D)/tn-telnetd.o,$(TELNET)): $(D)/tn-%.o: $(TELNET_SRC)/%.c
+$(TELNET): $(wildcard $(TELNET_SRC)/*.h)
+$(TELNET): EXTRA := -D_BSD_SIGNALS -DUSE_TERMIO -D_OLD_TERMIOS -DNO_GETTYTAB -DNO_SETSID -DNEED_GETTOS
+$(D)/tn-telnetd.o: EXTRA += -I$(TELNET_SRC)
+
 # mknod includes the generated message catalog header via ../messages.
 $(D)/messages/uxsgicore/uxsgicore.h: $(SDK)/62/.headers
 	mkdir -p $(@D)
@@ -111,18 +132,19 @@ $(D)/kill: orig/eoe/cmd/kill/kill.sh | $(D)
 $(D)/mntproc: orig/eoe/cmd/initpkg/mntproc.sh | $(D)
 	install -m 755 $< $@
 
-# ps and syslogd share the MAC label routines from the 6.5 C library.
+# ps, syslogd and inetd use the MAC routines from the 6.5 C library.
 MAC := $(addprefix $(D)/,mac_posix.o mac_label.o mac_util.o)
 mac-runtime: $(MAC)
-$(D)/mac_util.c: $(LIBC)/src/mls/mac_util.c n64/user/mac_util.patch | $(D)
+$(D)/mac_util.c $(D)/mac_cleared.c: $(D)/%.c: $(LIBC)/src/mls/%.c n64/user/%.patch | $(D)
 	install -m 644 $< $@
-	git apply --directory=$(D) --whitespace=error n64/user/mac_util.patch
+	git apply --directory=$(D) --whitespace=error n64/user/$*.patch
 $(D)/mac_util.o: $(D)/mac_util.c
+$(D)/mac_cleared.o: $(D)/mac_cleared.c
 $(D)/mac_label.o: $(LIBC)/src/mls/mac_label.c
 $(D)/mac_posix.o: $(LIBC)/src/mls/mac_posix.c
 $(D)/mac_dup.o: $(LIBC)/src/mls/mac_dup.c
-$(MAC) $(D)/mac_dup.o: EXTRA := -D_SGI_COMPILING_LIBC -DIP64 -I$(LIBC)/inc -I$(LIBC)/src/mls
-$(MAC) $(D)/mac_dup.o: $(LIBC)/inc/synonyms.h $(LIBC)/src/mls/mac_util.h
+$(MAC) $(D)/mac_dup.o $(D)/mac_cleared.o: EXTRA := -D_SGI_COMPILING_LIBC -DIP64 -I$(LIBC)/inc -I$(LIBC)/src/mls
+$(MAC) $(D)/mac_dup.o $(D)/mac_cleared.o: $(LIBC)/inc/synonyms.h $(LIBC)/src/mls/mac_util.h
 
 # syslogd calls tsix_on(), which is missing from the 6.2 static runtime.
 T6 := $(D)/sesmgr_t6net.o $(D)/sesmgr_t6api.o
@@ -130,6 +152,7 @@ T6_HEADERS := $(addprefix $(D)/compat/sys/,sesmgr.h t6api_private.h t6attrs.h t6
 $(T6_HEADERS): $(D)/compat/sys/%.h: $(K)/bsd/sesmgr/%.h
 	mkdir -p $(@D)
 	install -m 644 $< $@
+$(D)/inetd.o: $(T6_HEADERS)
 $(T6): $(D)/%.o: $(LIBC)/src/sesmgr/%.c $(T6_HEADERS) $(LIBC)/inc/synonyms.h
 $(T6): EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
 # The original syscall macros paste tokens using traditional cpp comments.
@@ -137,14 +160,14 @@ $(D)/sgi_sesmgr.o: $(LIBC)/src/sesmgr/sgi_sesmgr.s orig/eoe/include/sys.s $(K)/s
     $(RULES) $(ICC) $(SDK)/62/.headers | $(D)
 	$(ICC) -cckr $(CF) -c $< -o $@
 
-$(addprefix $(D)/,getty.o login.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o \
-    mount.o hostname.o syslogd.o logger.o mknod.o mac_dup.o) $(MAC) $(T6): \
+$(addprefix $(D)/,getty.o login.o snprintf.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o \
+    mount.o hostname.o syslogd.o logger.o mknod.o mac_dup.o mac_cleared.o inetd.o) $(MAC) $(T6) $(TELNET): \
     $(D)/compat/ctype.h $(RULES) $(ICC)
 	$(ICC) -I$(D)/compat $(CF) $(EXTRA) -c $(filter %.c,$^) -o $@
 
 $(D)/getty.elf: $(D)/getty.o $(D)/cap_acquire.o $(D)/cap_posix.o
 $(D)/suattr.elf: $(addprefix $(D)/,suattr.o cap_env.o cap_acquire.o cap_posix.o)
-$(D)/login.elf: $(addprefix $(D)/,login.o ia.o deflt.o cap_env.o cap_acquire.o cap_posix.o)
+$(D)/login.elf: $(addprefix $(D)/,login.o snprintf.o ia.o deflt.o cap_env.o cap_acquire.o cap_posix.o)
 $(D)/login.elf: EXTRA_LIB := $(LIB)/libgen.a
 $(D)/n64input.elf: $(D)/n64input.o
 $(D)/ps.elf: $(D)/ps.o $(MAC)
@@ -153,8 +176,14 @@ $(D)/mount.elf: $(D)/mount.o
 $(D)/hostname.elf: $(D)/hostname.o
 $(D)/logger.elf: $(D)/logger.o
 $(D)/mknod.elf: $(D)/mknod.o
-$(D)/syslogd.elf: $(D)/syslogd.o $(T6) $(D)/sgi_sesmgr.o $(D)/mac_dup.o $(MAC)
-$(addsuffix .elf,$(PROCESS) $(D)/hostname $(D)/syslogd): $(D)/cap_acquire.o $(D)/cap_posix.o
+$(D)/syslogd.elf: $(D)/syslogd.o
+$(D)/inetd.elf: $(D)/inetd.o $(D)/mac_cleared.o
+$(D)/syslogd.elf $(D)/inetd.elf: $(T6) $(D)/sgi_sesmgr.o $(D)/mac_dup.o $(MAC)
+.PHONY: server-runtime
+server-runtime: $(T6) $(D)/sgi_sesmgr.o $(D)/mac_dup.o
+$(D)/telnetd.elf: $(TELNET)
+$(D)/telnetd.elf: EXTRA_LIB := $(LIB)/libtermlib.a
+$(addsuffix .elf,$(PROCESS) $(D)/hostname $(D)/syslogd $(SERVERS)): $(D)/cap_acquire.o $(D)/cap_posix.o
 $(D)/ps.elf $(D)/killall.elf: EXTRA_LIB := $(LIB)/libgen.a
 $(D)/route.elf: $(OBJS)
 $(D)/proclaim.elf: $(CLIENT)

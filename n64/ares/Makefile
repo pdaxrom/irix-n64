@@ -59,6 +59,8 @@ ARES_NET ?= 0
 ARES_ROUTE ?= 0
 ARES_DHCP ?= $(if $(filter 0,$(DHCP)),0,$(ARES_ROUTE))
 ARES_REBIND ?= 0
+# Cover both test accounts in the standard multiuser video matrix.
+ARES_TELNET ?= $(if $(filter 32,$(ARES_DEPTH)),root,user)
 SUFFIX = $(if $(filter 1,$(ARES_NET)),-net)
 FLASH = $(B)/cart$(SUFFIX).bin
 $(B)/pack: n64/tests/root.c n64/ip64/romfs.c n64/ip64/cart.h $(ROMFS)/romfs.c $(ROMFS)/romfs.h | $(B)
@@ -105,9 +107,9 @@ test: $(B)/ip64 $(FLASH) $(ROM).z64 $(ROM).elf $(B)/$(ARES_IMAGE).sum $(B)/$(ARE
 	for mode in $(ARES_MODES); do \
 	    log=$(B)/$(ARES_IMAGE)-$$mode-$(PI_CYCLES)$(SUFFIX)$(if $(BOOT_IO),-$(BOOT_IO)); \
 	    echo "Booting $(ROM).z64 mode=$$mode PI=$(PI_CYCLES) log=$$log.log"; \
-	    IP64_VIDEO=$(ARES_VIDEO) IP64_DEPTH=$(ARES_DEPTH) IP64_MULTI=$(ARES_MULTI) IP64_NTP=$(ARES_NTP) IP64_BOOT_IO=$(BOOT_IO) IP64_NET=$(ARES_NET) IP64_ROUTE=$(ARES_ROUTE) IP64_DHCP=$(ARES_DHCP) IP64_REBIND=$(ARES_REBIND) IP64_CART_USB=$(CART_USB) IP64_FRAME=$$log.png \
+	    IP64_VIDEO=$(ARES_VIDEO) IP64_DEPTH=$(ARES_DEPTH) IP64_MULTI=$(ARES_MULTI) IP64_TELNET=$(ARES_TELNET) IP64_NTP=$(ARES_NTP) IP64_BOOT_IO=$(BOOT_IO) IP64_NET=$(ARES_NET) IP64_ROUTE=$(ARES_ROUTE) IP64_DHCP=$(ARES_DHCP) IP64_REBIND=$(ARES_REBIND) IP64_CART_USB=$(CART_USB) IP64_FRAME=$$log.png \
 	        $(B)/ip64 "$(PIF)" $(ROM).z64 $(FLASH) $$mode $(PI_CYCLES) $$pcs \
 	        >$$log.log 2>$$log.trace || { tail -15 $$log.log; tail -10 $$log.trace; exit 1; }; \
-	    awk -v multi="$(ARES_MULTI)" -v ntp="$(ARES_NTP)" -v mode=$$mode -v io=$(BOOT_IO) -v net=$(ARES_NET) -v routed=$(ARES_ROUTE) -v dhcp=$(ARES_DHCP) -v cartUSB=$(CART_USB) \
+	    awk -v multi="$(ARES_MULTI)" -v account="$(ARES_TELNET)" -v ntp="$(ARES_NTP)" -v mode=$$mode -v io=$(BOOT_IO) -v net=$(ARES_NET) -v routed=$(ARES_ROUTE) -v dhcp=$(ARES_DHCP) -v cartUSB=$(CART_USB) \
 	        -v sum=$$(cat $(B)/$(ARES_IMAGE).sum) -f n64/ares/check.awk $$log.log $$log.trace; \
 	done

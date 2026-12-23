@@ -21,8 +21,7 @@ static struct etheraddr mac;
 static unsigned char tx[MAXFRAME];
 static volatile int busy, running;
 int n64_usb_active;
-static unsigned char rx[MAXFRAME];
-static volatile unsigned pending;
+static struct ifqueue rxq;
 
 void
 n64_usb_start(void)
@@ -87,8 +86,11 @@ static struct etherifops ops = {
 void
 usbnattach(int unit)
 {
-    if (n64_usb_active)
+    if (n64_usb_active) {
+        IFQ_INITLOCK(&rxq);
+        rxq.ifq_maxlen = 8;
         ether_attach(&net, "usbn", unit, (caddr_t)&net, &ops, &mac, 0, 0);
+    }
 }
 
 void usbn_link_reset(int unit) { busy = 0; }
@@ -99,40 +101,67 @@ void usbn_tx_done(int unit, int error)
 }
 void usbn_input_error(int unit) { eiftoifp(&net)->if_ierrors++; }
 
-/* Deliver after the USB IRQ has released PI and the stack can take a lock. */
+/* Detach one bounded batch. New arrivals schedule the next callout.
+ * The USB interrupt must release PI before we take the interface mutex. */
 static void
 usb_receive(void *arg)
 {
     struct ifnet *ifp = eiftoifp(&net);
-    unsigned len = sizeof(struct etherbufhead) + pending - HDR;
-    struct mbuf *m = m_vget(M_DONTWAIT, len, MT_DATA);
-    struct etherbufhead *h;
+    struct mbuf *m, *next;
+    int s;
+
+    IFQ_LOCK(&rxq, s);
+    m = rxq.ifq_head;
+    rxq.ifq_head = rxq.ifq_tail = 0;
+    rxq.ifq_len = 0;
+    IFQ_UNLOCK(&rxq, s);
     IFNET_LOCK(ifp);
-    if (m && running) {
-        h = mtod(m, struct etherbufhead *);
-        bzero(h, sizeof(*h));
-        IF_INITHEADER(h, ifp, sizeof(*h));
-        bcopy(rx, &h->ebh_ether, pending);
-        m->m_len = len;
-        ifp->if_ipackets++;
-        ether_input(&net, 0, m);
-    } else {
-        if (m) m_freem(m);
-        ifp->if_ierrors++;
+    for (; m; m = next) {
+        next = m->m_act;
+        m->m_act = 0;
+        if (running) {
+            ifp->if_ipackets++;
+            ether_input(&net, 0, m);
+        } else {
+            m_freem(m);
+            ifp->if_ierrors++;
+        }
     }
-    pending = 0;
     IFNET_UNLOCK(ifp);
 }
 
 void
 usbn_input(int unit, const unsigned char *frame, unsigned len)
 {
+    struct mbuf *m;
+    struct etherbufhead *h;
+    int first, s;
+
     if (!running) return;
-    if (pending || len < HDR || len > MAXFRAME) {
+    if (len < HDR || len > MAXFRAME) {
         usbn_input_error(unit);
         return;
     }
-    bcopy(frame, rx, len);
-    pending = len;
-    timeout(usb_receive, 0, 1);
+    m = m_vget(M_DONTWAIT, sizeof(*h) + len - HDR, MT_DATA);
+    if (!m) {
+        usbn_input_error(unit);
+        return;
+    }
+    h = mtod(m, struct etherbufhead *);
+    bzero(h, sizeof(*h));
+    IF_INITHEADER(h, eiftoifp(&net), sizeof(*h));
+    bcopy(frame, &h->ebh_ether, len);
+
+    IFQ_LOCK(&rxq, s);
+    if (IF_QFULL(&rxq)) {
+        IF_DROP(&rxq);
+        IFQ_UNLOCK(&rxq, s);
+        m_freem(m);
+        usbn_input_error(unit);
+        return;
+    }
+    first = rxq.ifq_len == 0;
+    IF_ENQUEUE_NOLOCK(&rxq, m);
+    IFQ_UNLOCK(&rxq, s);
+    if (first) timeout(usb_receive, 0, 1);
 }

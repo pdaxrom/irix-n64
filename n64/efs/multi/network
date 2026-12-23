@@ -1,0 +1,18 @@
+#!/sbin/sh
+# _getpty opens the master for writing and login changes slave ownership.
+# Both operations need writable EFS. Only inetd's telnetd opens the clone.
+case "$1" in
+start)
+    umask 077
+    test -c /var/ptc || /sbin/mknod /var/ptc c 10 14 || exit 1
+    for i in 0 1 2 3
+    do
+        test -c /var/ttyq$i || /sbin/mknod /var/ttyq$i c 15 $i || exit 1
+    done
+    umask 022
+    exec /sbin/suattr -C CAP_NETWORK_MGT,CAP_PRIV_PORT+ip -c "exec /usr/etc/inetd"
+    ;;
+stop)
+    exec /sbin/killall inetd
+    ;;
+esac

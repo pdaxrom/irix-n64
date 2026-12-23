@@ -72,6 +72,21 @@ The [ROM build](Makefile) uses the unmodified libdragon IPL3 header. Both the RO
 * **Root storage** uses a separate top-level `irix.efs` file of type MISC on the cartridge ROMFS. Supply an EFS partition image with its superblock at byte 512. Keep the SGI volume header outside the file. The [reader](ip64/romfs.c) checks the length, sector chain, terminating self-link and EFS magic before publishing the size. A 2 KiB table holds every 4 KiB sector number for images up to 4 MiB. This removes flash map reads into the process stack during file I/O. Larger images index every 32nd sector and follow links between entries. Data always goes directly to the caller’s buffer. [SPI transactions](ip64/flash.c) read up to 256 bytes while holding PI and restore quad mode. The [block driver](ip64/romdisk.c) rejects writes to the cartridge. The later devinit path registers /hw/disk/root with the iprd driver and VFS selects read-only EFS. The root image must contain an empty /hw directory for the hwgfs mount. An absent or rejected image stops startup before vfs_mountroot. The minimal and network roots also need a `/var` directory. IP64 has no swap partition.
 * **USB networking** uses the ReBSD CDC ECM transport from `sys/mips/n64/n64cart_usbnet.c` (tested source revision 3d527db9). [The adaptation](ip64/usbecm.patch) selects ECM and connects the PI and interrupt functions. [The IRIX adapter](ip64/usbn.c) uses ether_attach, mbufs and deferred receive delivery. USB and UART share CART/IP3. Early code starts the USB controller on capable boards. The device initialization path calls usbnattach when the transport is active. The [ares network test](ares/README.md#usb-network-test) exercises `ifconfig`, `ping`, `route` and Proclaim against an isolated peer. On a physical 8 MiB N64, `usbn0` exchanged ICMP with the Mac Internet Sharing bridge in both directions, including 1500-byte IP packets. The kernel dedicates the USB controller to ECM during the session.
 
+### USB receive queue
+
+The [usbn0 driver](ip64/usbn.c) queues up to eight received frames in
+an IRIX `ifqueue`. It allocates an mbuf for each frame with
+`m_vget(M_DONTWAIT)`. The first frame schedules a callout for the next
+tick. The callout detaches the batch under the queue spinlock, releases
+that lock, then takes the interface mutex and calls `ether_input` in
+arrival order. Network processing can now use PI after the interrupt
+has released the cartridge bus.
+
+The previous single buffer dropped a 98-byte ICMP reply when a 60-byte
+frame was still awaiting delivery in ares. The [multiuser test](ares/README.md#multiuser-console-test)
+runs `ping` inside a Telnet session so the same interface carries TCP
+and ICMP together.
+
 ### Writable /var
 
 After mounting `/hw`, process 0 mounts a second EFS filesystem from
