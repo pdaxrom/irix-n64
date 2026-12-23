@@ -7,9 +7,8 @@ TOOLROOT=
 TMPDIR=/var
 PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
 export PATH ROOT TOOLROOT TMPDIR
-# nld reserves more address space than it touches. Allow 2048 additional
-# 512-byte blocks of IRIX virtual swap. No page can be written to this file.
-if test ! -f /var/vswap; then
+# Kernels without compressed swap still need virtual reservations for nld.
+if test ! -b /hw/disk/zram && test ! -f /var/vswap; then
     : > /var/vswap
     swap -a -v 2048 /var/vswap || { rm -f /var/vswap; exit 1; }
 fi

@@ -31,10 +31,11 @@ CC_HDR := alloca float inttypes math stdarg svr4_math values varargs
 ifeq ($(CART_TEST),1)
 IMAGE := $(D)/romfs-test
 install_test = load base/eoe sw usr/bin/cmp usr/bin/rmdir usr/lib/libw.so; cp "$(CURDIR)"/n64/tests/cart-test sdk/;
+else
+TOOLS += swap
 endif
 
 ifeq ($(WITH_N64),1)
-TOOLS += swap
 BASE_FILES += $(addprefix $(MEDIA)/base/c++_eoe.,idb sw)
 DEV_FILES += $(MEDIA)/ido71/dev
 SDK_BASE := usr/sbin/showprods usr/lib/libinst.so
@@ -63,6 +64,9 @@ cp "$(abspath $(IPL3_COMPAT))" sdk/ipl3_compat.z64; \
 cp "$(CURDIR)"/n64/sdk/spec "$(CURDIR)"/n64/sdk/video.c "$(CURDIR)"/n64/sdk/build sdk/; \
 cp "$(CURDIR)"/n64/sdk/Makefile sdk/N64.mk;
 endef
+else ifeq ($(ZRAM_TEST),1)
+IMAGE := $(D)/zram
+install_sdk = cp "$(CURDIR)/n64/tests/zram" sdk/build; cp "$(CURDIR)/n64/tests/zram.c" sdk/;
 else
 install_sdk = ln -s irix sdk/build;
 endif

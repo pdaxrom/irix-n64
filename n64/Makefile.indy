@@ -14,6 +14,8 @@ CART_POLL=0
 CART_USB=1
 VAR_KB=128
 VAR_COMPRESS=0
+ZRAM_KB=0
+ZRAM_LIMIT_KB=384
 BOARD=bootenv.o si.o joybus.o romfs.o flash.o usbecm.o usbn.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o
 VAROBJS=vardisk.o ram.o $(BASE)/../out/cartstore.o $(BASE)/../out/rom_restart.o
 VECTORS=-u utlbmiss -u first_address -u VEC_tlbmiss -u VEC_tlbmod -u VEC_addrerr -u VEC_ibe -u VEC_dbe -u VEC_trap -u VEC_cpfault -u VEC_int -u VEC_unexp -u VEC_nofault -u VEC_breakpoint -u VEC_fpe -u _physmem_start
@@ -119,13 +121,16 @@ stream.a: strmon.o
 exit.o: overlay/os/exit.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c overlay/os/exit.c -o $@
 
-os.a: startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o exit.o
-	ar cr $@ startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o exit.o
+swapalloc.o: overlay/os/swapalloc.c $(RULES) FORCE
+	/usr/bin/cc $(KCFLAGS) -DIP64_ZRAM_KB=$(ZRAM_KB) -c overlay/os/swapalloc.c -o $@
+
+os.a: startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o exit.o swapalloc.o
+	ar cr $@ startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o exit.o swapalloc.o
 
 FORCE:
 
 vardisk.o: $(CFG)/vardisk.c $(RULES) FORCE
-	/usr/bin/cc $(KCFLAGS) -DIP64_VAR_KB=$(VAR_KB) -DIP64_VAR_COMPRESS=$(VAR_COMPRESS) -I$(BASE)/../out/ramcomp -c $(CFG)/vardisk.c -o $@
+	/usr/bin/cc $(KCFLAGS) -DIP64_VAR_KB=$(VAR_KB) -DIP64_VAR_COMPRESS=$(VAR_COMPRESS) -DIP64_ZRAM_KB=$(ZRAM_KB) -DIP64_ZRAM_LIMIT_KB=$(ZRAM_LIMIT_KB) -I$(BASE)/../out/ramcomp -c $(CFG)/vardisk.c -o $@
 
 ram.o: overlay/io/ram.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c overlay/io/ram.c -o $@

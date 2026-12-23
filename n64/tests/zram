@@ -1,0 +1,14 @@
+#!/sbin/sh
+set -e
+cd /var
+PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+TMPDIR=/var
+ROOT=
+TOOLROOT=
+export PATH TMPDIR ROOT TOOLROOT
+test -b /hw/disk/zram
+swap -l
+cc -32 -mips2 -old_ld -O1 -o ztest /sdk/zram.c
+./ztest
+swap -l
+echo ZRAM-OK

@@ -929,3 +929,90 @@
  #ifdef IP32
  	{ "ec0mode",	 arg_ec0mode,	  sizeof(arg_ec0mode),	   1, },
  	{ "bump_leds", arg_bump_leds, sizeof(arg_bump_leds), 0, },
+--- a/irix/kern/os/swapalloc.c
++++ b/irix/kern/os/swapalloc.c
+@@ -60,6 +60,14 @@
+ #include <ksys/vmmacros.h>
+ #include <sys/nodepda.h>
+ 
++#if IP64_ZRAM_KB
++extern dev_t ip64_zdev;
++extern int ip64_zreserve(unsigned);
++extern int ip64_zio(unsigned, char *, int);
++extern void ip64_zdiscard(unsigned, unsigned);
++#define IP64_ZSWAP(st) ((st)->st_vp->v_type == VBLK && (st)->st_vp->v_rdev == ip64_zdev)
++#endif
++
+ #define	EMISER -2
+ 
+ /*
+@@ -2024,7 +2032,13 @@
+ 			gen = st->st_gen;
+ 			swapunlock(s);
+ 
+-			swappg = swapfind(st, *npgs, &fsize);
++			/* Bound synchronous compression latency to one page. */
++#if IP64_ZRAM_KB
++			if (IP64_ZSWAP(st))
++				swappg = swapfind(st, 1, &fsize);
++			else
++#endif
++				swappg = swapfind(st, *npgs, &fsize);
+ 
+ 			s = swaplock();
+ 			st->st_allocs--;
+@@ -2053,6 +2067,13 @@
+ 				goto find_again;
+ 			}
+ 
++#if IP64_ZRAM_KB
++			if (fsize > 0 && IP64_ZSWAP(st) &&
++			    !ip64_zreserve(st->st_swppglo + swappg)) {
++				fsize = 0;
++				continue;
++			}
++#endif
+ 			if (fsize > 0)
+ 				/* XXX search for best??? */
+ 				break;
+@@ -2125,6 +2146,9 @@
+ 	pgnbr = sw.sm_pageno - st->st_swppglo;
+ 	ASSERT(bftstset(st->st_bmap, (bitnum_t)pgnbr, npgs));
+ 	bfclr(st->st_bmap, (bitnum_t)pgnbr, npgs);
++#if IP64_ZRAM_KB
++	if (IP64_ZSWAP(st)) ip64_zdiscard(sw.sm_pageno, npgs);
++#endif
+ 	st->st_nfpgs += npgs;
+ 	ASSERT(st->st_nfpgs <= st->st_npgs);
+ 
+@@ -2169,6 +2193,9 @@
+ 		pgnbr = sw.sm_pageno - st->st_swppglo;
+ 		ASSERT(btst(st->st_bmap, (bitnum_t)pgnbr));
+ 		bclr(st->st_bmap, (bitnum_t)pgnbr);
++#if IP64_ZRAM_KB
++		if (IP64_ZSWAP(st)) ip64_zdiscard(sw.sm_pageno, 1);
++#endif
+ 		st->st_nfpgs++;
+ 		ASSERT(st->st_nfpgs <= st->st_npgs);
+ #ifdef DEBUG
+@@ -2280,6 +2307,20 @@
+ 		SYSINFO.bswapout += npgs;
+ 	}
+ 
++#if IP64_ZRAM_KB
++	/* Complete through the synchronous path below. A failed allocation
++	 * returns to swapchunk before swapdone, so IRIX restores the PTE. */
++	if (IP64_ZSWAP(st)) {
++		rw &= ~B_ASYNC;
++		bp->b_flags &= ~B_ASYNC;
++		for (i = 0, error = 0; i < npgs; ++i) {
++			error = ip64_zio(sw.sm_pageno + i,
++			    (char *)PHYS_TO_K0(pfdattophys(pfd)), rw & B_READ);
++			if (error || i + 1 == npgs) break;
++			pfd = pfd->pf_pchain;
++		}
++	} else
++#endif
+ 	if (vp->v_type == VBLK) {
+ 		if (rw & B_ASYNC)
+ 			bp->b_relse = done;

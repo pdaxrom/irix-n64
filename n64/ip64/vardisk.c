@@ -26,8 +26,37 @@ struct mounta ip64_var_mount;
 extern int efs_fstype;
 extern void ip64_efs_mkfs(char *, int);
 extern void flush_cache(void);
-#if IP64_VAR_COMPRESS
+#if IP64_VAR_COMPRESS || IP64_ZRAM_KB
 #include "varcomp.h"
+#endif
+#if IP64_VAR_COMPRESS
+#define VC_START (2 * NBPC)
+static unsigned var_data_pages;
+VC_STORE(varstore, VAR_BYTES - VC_START, VAR_BYTES / NBPC - 2,
+         pages + 2, &var_data_pages);
+#endif
+
+dev_t ip64_zdev = NODEV;
+int ip64_zblocks = IP64_ZRAM_KB * 1024 / BBSIZE;
+#if IP64_ZRAM_KB
+#include "zram.h"
+
+static void
+ip64_start_zram(void)
+{
+    extern int addkswap(char *, off_t, off_t, vnode_t **);
+    vertex_hdl_t disk;
+    vnode_t *vp;
+    int error;
+    if (hwgraph_block_device_add(hwgraph_root, "disk/zram", "iprd", &disk)
+            != GRAPH_SUCCESS) panic("IP64 cannot register /hw/disk/zram");
+    hwgraph_chmod(disk, 0600);
+    ip64_zdev = vhdl_to_dev(disk);
+    error = addkswap("/hw/disk/zram", 0, ip64_zblocks, &vp);
+    if (error) panic("IP64 zram swap error %d", error);
+    printf("IP64 zram swap=%d KiB limit=%d KiB allocated=%d pages\n",
+           IP64_ZRAM_KB, IP64_ZRAM_LIMIT_KB, ip64_zstats.pages);
+}
 #endif
 
 int
@@ -67,8 +96,9 @@ ip64_var_io(buf_t *bp)
     if (remain && offset + remain > VC_START) {
         unsigned skip = offset < VC_START ? VC_START - offset : 0;
         int s = splhi();
-        error = vc_io(offset + skip - VC_START, data + skip, remain - skip,
+        error = vc_io(&varstore, offset + skip - VC_START, data + skip, remain - skip,
                       bp->b_flags & B_READ);
+        ip64_var_pages = 2 + var_data_pages;
         splx(s);
         remain = error ? 0 : skip;
     }
@@ -122,4 +152,7 @@ ip64_mount_var(void)
     VN_RELE(vp);
     printf("IP64 /var EFS limit=%d KiB allocated=%d pages\n",
            IP64_VAR_KB, ip64_var_pages);
+#if IP64_ZRAM_KB
+    ip64_start_zram();
+#endif
 }

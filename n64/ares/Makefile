@@ -199,8 +199,9 @@ development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
 	$(B)/pack $(DEV)/test.efs "$$tmp/flash.bin"; \
 	mem=$$("$(N64_INST)/bin/mips64-elf-objdump" -t --disassemble=global_freemem_calculate $(ROM).elf | \
 	    awk '$$NF == "Nodepdaindr" { node=$$1 } $$NF == "ip64_var_pages" { pages=$$1 } \
+	        $$NF == "ip64_zstats" { zram=$$1 } \
 	        $$3=="lw" && $$4 ~ /,[0-9]+\([a-z][0-9]\)/ { split($$4,a,/[,()]/); offset=a[2]; loads++ } \
-	        END { if (!node || !pages || !offset || loads!=1) exit 1; print node,offset,pages }'); \
+	        END { if (!node || !pages || !offset || loads!=1) exit 1; print node,offset,pages,zram }'); \
 	log=$(DEV)/build; echo "Booting $(ROM).z64 with $(DEV)/test.efs, log=$$log.log"; \
 	$(LOGIN_ENV) IP64_INITSTATE="$(ARES_INITSTATE)" \
 	IP64_BUILD_MEMORY="$$mem" IP64_SDK="$$tmp" \
@@ -209,8 +210,17 @@ development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
 	grep '^RDRAM end=00800000 ' $$log.log; \
 	grep '^IP64 /var EFS limit=$(DEV_VAR_KB) KiB ' $$log.log; \
 	grep '^Sampled minimum free ' $$log.trace; \
+	if grep -E 'Swap (in|out) failed on logical swap|PANIC:' $$log.log; then exit 1; fi; \
+	if grep -q '^ZRAM ' $$log.trace; then \
+	    grep '^IP64 zram swap=.* allocated=0 pages' $$log.log; \
+	    grep '^ZRAM .* failures=0 ' $$log.trace; \
+	fi; \
 	grep '^ARES-DONE' $$log.log; \
-	if test "$(WITH_N64)" = 1; then \
+	if test "$(ZRAM_TEST)" = 1; then \
+	    grep '^ZRAM-OK' $$log.log; \
+	    grep -Eq '^ZRAM .* writes=[1-9][0-9]* reads=[1-9][0-9]* frees=[1-9][0-9]* failures=0 ' $$log.trace; \
+	    echo 'PASS compressed swap page-out, readback and release'; \
+	elif test "$(WITH_N64)" = 1; then \
 	    grep -E '^I +dev +[^ ]+ +Development System, 7\.1 ' $$log.log; \
 	    if grep 'showprods:' $$log.log; then exit 1; fi; \
 	    for demo in bars tiles; do \

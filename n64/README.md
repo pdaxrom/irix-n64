@@ -147,6 +147,47 @@ To change it, run `make rom VAR_KB=256` or
 covers all 4096 sectors. The limit reserves no space for future writes,
 so leave headroom on the 8 MiB console.
 
+### Compressed swap
+
+The development kernel registers `/hw/disk/zram` with IRIX `addkswap()`
+before PID 1 starts. The standard kernel leaves it off by default.
+Use these build settings to change either profile.
+
+```sh
+make sdk-rootfs ZRAM_KB=1024 ZRAM_LIMIT_KB=384
+make sdk-rootfs ZRAM_KB=0
+make rom ZRAM_KB=1024 ZRAM_LIMIT_KB=384
+make native-n64 INDY=user@indy ZRAM_KB=1024 ZRAM_LIMIT_KB=384
+```
+
+`ZRAM_KB` sets the logical capacity in KiB. Zero disables the device.
+Positive sizes must be multiples of 4 up to 8192. `ZRAM_LIMIT_KB` caps
+RAM used for page contents, in multiples of 4 from 4 to the logical
+size. Lower both settings together for a device smaller than 384 KiB.
+`VAR_COMPRESS` controls the RAM disk independently.
+
+IRIX still selects pages, handles faults and owns the swap bitmap.
+The [swap hooks](ip64/board.patch) reserve room for one uncompressed
+4 KiB page before committing a slot. If the pool is full or a nonblocking
+allocation fails, IRIX can try another device or reclaim memory. A
+successful read leaves the swap copy intact for shared or clean pages.
+`sm_free()` and `sm_dealloc()` release the corresponding slots.
+
+The [swap store](ip64/zram.h) shares the [ReBSD codec and packing
+code](ip64/varcomp.h) with `/var` and has its own page pool. Its payload
+starts at zero. Empty blocks use no storage. The driver packs the other
+blocks into 256-byte units and returns unused 4 KiB pages to the kernel.
+The index and kernel code take space even when the pool is empty.
+Compression costs CPU time during page-out. No swap traffic goes to flash.
+
+On the development images, `swap -l` shows logical space in 512-byte
+blocks. Incompressible pages can exhaust the RAM limit while logical
+slots are still free. Leave room for the active working set, the
+framebuffer and `/var`.
+
+Run `make test-varcomp` for host tests and [`make ares-zram`](dev/README.md#compressed-swap-test)
+to exercise the IRIX pager on an emulated 8 MiB N64.
+
 ### Comparing cartridge modes
 
 P0-11 reached a shell on the console with polling and USB disabled. P12 and P14 used CART interrupts and USB. P14 mounted hwgfs and reached the PID 1 startup code. The kernel then reported `init died (why = 2, what = 0xb)`. The original panic only identifies SIGSEGV. It does not establish which instruction ran or whether the ELF entry point was reached.

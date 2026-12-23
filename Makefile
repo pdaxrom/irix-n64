@@ -4,6 +4,7 @@ INDY ?=
 CART_POLL ?= 0
 CART_USB ?= $(if $(filter 1,$(CART_POLL)),0,1)
 VAR_KB ?= 128
+ZRAM_LIMIT_KB ?= 384
 ifdef VAR_COMPRESS
 ifneq ($(VAR_COMPRESS),0)
 ifneq ($(VAR_COMPRESS),1)
@@ -39,7 +40,7 @@ USB_SRC = $(N64_SRC)/n64cart_usbnet.c
 INPUT_SRC = $(addprefix $(N64_SRC)/,si.c si.h joybus.c joybus.h)
 INPUT_STAGE = $(OUT)/input/.stage
 RAMCOMP_STAGE = $(OUT)/ramcomp/.stage
-RAMCOMP_INPUT = $(if $(filter 1,$(VAR_COMPRESS)),$(RAMCOMP_STAGE))
+RAMCOMP_INPUT = $(if $(filter-out 0,$(VAR_COMPRESS) $(ZRAM_KB)),$(RAMCOMP_STAGE))
 FONT = $(N64_INST)/mips64-elf/include/font.h
 BOARD = n64/Makefile.indy n64/entry.s n64/early.c n64/ip64
 TAR = COPYFILE_DISABLE=1 tar --format ustar
@@ -82,14 +83,16 @@ include n64/efs/host.mk
 
 # Use the same multiuser prototype with the installer-supplied base system.
 DEV_IMAGES = dev-rootfs sdk-rootfs
-DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs
+DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs zram-test-rootfs
 .PHONY: $(DEV_IMAGES) $(DEV_TEST_IMAGES) dev-rom ares-dev ares-sdk
 DEV_VAR_KB ?= 512
 DEV_COMPRESS = $(or $(VAR_COMPRESS),1)
+DEV_ZRAM = $(or $(ZRAM_KB),1024)
 $(DEV_IMAGES): $(EFS_DIR)/accounts/shadow
 $(DEV_TEST_IMAGES): $(EFS_DIR)/test-accounts/shadow
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(MULTI_INPUTS) dev-rom
 	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-%,$@),1,0) MKFS_EFS=$(MKFS_EFS) \
+	    ZRAM_TEST=$(if $(filter zram-%,$@),1,0) \
 	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/irix-dev.unix \
 	    MULTI_FILES="$(NET_CONFIG) $(NET_TOOLS) $(MULTI_CONFIG) $(MULTI_TOOLS) $(filter %/shadow,$^)" \
 	    DISK=$(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
@@ -97,8 +100,8 @@ $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(MULTI_INPUTS) dev
 
 # The two kernels have different /var limits and may be built in parallel.
 dev-rom: ido-setup out/usbecm.c out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(FONT) \
-    $(if $(filter 1,$(DEV_COMPRESS)),$(RAMCOMP_STAGE))
-	$(MAKE) ido-rom ido-fetch VAR_KB=$(DEV_VAR_KB) VAR_COMPRESS=$(DEV_COMPRESS) \
+    $(if $(filter-out 0,$(DEV_COMPRESS) $(DEV_ZRAM)),$(RAMCOMP_STAGE))
+	$(MAKE) ido-rom ido-fetch VAR_KB=$(DEV_VAR_KB) VAR_COMPRESS=$(DEV_COMPRESS) ZRAM_KB=$(DEV_ZRAM) \
 	    IDO_IMAGE=irix-dev IDO_DIR=out/ido-dev-$(IDO_HEADERS)
 
 .PHONY: ares-power
@@ -113,6 +116,10 @@ ares-romfs: ido-rom ido-rootfs ares-tools $(MKFS_EFS) $(EFSCAT)
 
 ares-dev: dev-test-rootfs
 ares-sdk: sdk-test-rootfs
+.PHONY: ares-zram
+ares-zram: zram-test-rootfs ares-tools
+	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev DEV=out/dev/zram \
+	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords ZRAM_TEST=1 DEV_VAR_KB=$(DEV_VAR_KB)
 ares-dev ares-sdk: ares-tools
 	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev \
 	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
@@ -201,7 +208,7 @@ native-ip20: native-check-indy
 
 native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(INPUT_STAGE) $(RAMCOMP_INPUT) $(FONT)
 	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(OUT)/input $(dir $(RAMCOMP_INPUT)) $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
-	    $(SSH) "$(INDY)" 'cd $(TREE) && tar xmf - && bash n64/ip64/build $(CART_POLL) $(CART_USB) $(VAR_KB) $(or $(VAR_COMPRESS),0)'
+	    $(SSH) "$(INDY)" 'cd $(TREE) && tar xmf - && bash n64/ip64/build $(CART_POLL) $(CART_USB) $(VAR_KB) $(or $(VAR_COMPRESS),0) $(or $(ZRAM_KB),0) $(ZRAM_LIMIT_KB)'
 
 native-fetch: native-check-indy | $(OUT)
 	$(SSH) "$(INDY)" 'cd $(REMOTE) && gzip -1c unix.n64' > $(OUT)/kernel.gz
@@ -222,6 +229,7 @@ IDO_DIR = out/ido-$(IDO_HEADERS)
 IDO_OUT = $(IDO_DIR)/out
 IDO_MK = n64/ido/Makefile
 IDO_MODE = CART_POLL=$(CART_POLL) CART_USB=$(CART_USB) VAR_KB=$(VAR_KB) VAR_COMPRESS=$(or $(VAR_COMPRESS),0)
+IDO_MODE += ZRAM_KB=$(or $(ZRAM_KB),0) ZRAM_LIMIT_KB=$(ZRAM_LIMIT_KB)
 .PHONY: ido ido-setup ido-stage ido-upload ido-ip20 ido-master ido-kernel ido-board ido-fetch
 .PHONY: ido-n64 ido-rom ido-diag-rom ido-measure ido-audit
 .PHONY: native-rom native-diag-rom native-measure native-audit

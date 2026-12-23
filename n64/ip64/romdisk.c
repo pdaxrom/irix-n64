@@ -13,6 +13,8 @@ extern dev_t rootdev;
 extern dev_t ip64_vardev;
 extern int ip64_var_blocks;
 extern int ip64_var_io(buf_t *);
+extern dev_t ip64_zdev;
+extern int ip64_zblocks;
 extern void flush_cache(void);
 #include "cart.h"
 
@@ -32,6 +34,7 @@ int
 iprdopen(dev_t *dev, int flag, int otype, cred_t *cred)
 {
     if (*dev == ip64_vardev && *dev != NODEV) return 0;
+    if (*dev == ip64_zdev && *dev != NODEV) return 0;
     if ((*dev != rootdev) || !ip64_root_bytes) return ENXIO;
     return (flag & FWRITE) && !ip64_efs_rw ? EROFS : 0;
 }
@@ -40,6 +43,7 @@ int iprdclose(dev_t dev, int flag, int otype, cred_t *cred) { return 0; }
 int iprdsize(dev_t dev)
 {
     if (dev == ip64_vardev && dev != NODEV) return ip64_var_blocks;
+    if (dev == ip64_zdev && dev != NODEV) return ip64_zblocks;
     return (dev != rootdev) ? -1 : ip64_root_bytes / 512;
 }
 

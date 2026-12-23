@@ -1,12 +1,12 @@
 // Sample the running uniprocessor kernel without faulting in pages or
 // evicting dirty lines. Resolve the layout from the matching kernel ELF.
 struct BuildMemory {
-  unsigned node = 0, offset = 0, pages = 0;
+  unsigned node = 0, offset = 0, pages = 0, zram = 0;
   unsigned leastFree = 2049, mostVar = 0;
 
   BuildMemory() {
     if (auto symbols = std::getenv("IP64_BUILD_MEMORY")) {
-      if (std::sscanf(symbols, "%x %u %x", &node, &offset, &pages) != 3)
+      if (std::sscanf(symbols, "%x %u %x %x", &node, &offset, &pages, &zram) < 3)
         fail("Invalid kernel memory symbols");
     }
   }
@@ -30,6 +30,13 @@ struct BuildMemory {
     if (leastFree > 2048 || !mostVar) fail("Missing IP64 memory samples");
     std::fprintf(stderr, "Sampled minimum free %u KiB, maximum /var backing %u KiB\n",
                  4*leastFree, 4*mostVar);
+    if (zram) {
+      unsigned s[10];
+      for (unsigned i=0; i<10; ++i) s[i] = read(zram + i*4);
+      std::fprintf(stderr, "ZRAM backing=%u KiB peak=%u KiB slots=%u peak_slots=%u "
+                   "writes=%u reads=%u frees=%u failures=%u full=%u deferred=%u\n",
+                   4*s[0], 4*s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9]);
+    }
   }
 };
 

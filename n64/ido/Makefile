@@ -9,6 +9,8 @@ CART_POLL ?= 0
 CART_USB ?= $(if $(filter 1,$(CART_POLL)),0,1)
 VAR_KB ?= 128
 VAR_COMPRESS ?= 0
+ZRAM_KB ?= 0
+ZRAM_LIMIT_KB ?= 384
 IDO_TARGET ?= IP64
 ifeq ($(IDO_TARGET),IP20)
 D := out/ip20-$(IDO_HEADERS)
@@ -71,9 +73,9 @@ ifeq ($(IDO_TARGET),IP64)
 	if ! cmp -s $(D)/mode.new $(D)/mode; then \
 	    rm -f $(D)/obj/cart.o; mv $(D)/mode.new $(D)/mode; \
 	fi
-	@echo '$(VAR_KB) $(VAR_COMPRESS)' >$(D)/varsize.new; \
+	@echo '$(VAR_KB) $(VAR_COMPRESS) $(ZRAM_KB) $(ZRAM_LIMIT_KB)' >$(D)/varsize.new; \
 	if ! cmp -s $(D)/varsize.new $(D)/varsize; then \
-	    rm -f $(D)/obj/vardisk.o; mv $(D)/varsize.new $(D)/varsize; \
+	    rm -f $(D)/obj/vardisk.o $(D)/obj/swapalloc.o; mv $(D)/varsize.new $(D)/varsize; \
 	fi
 endif
 master: prepare
@@ -126,7 +128,12 @@ INPUTS := $(D)/.stage $(SDK)/$(IDO_HEADERS)/.headers $(ICC) $(if $(BOARD_HEADER)
 $(D)/obj/priface.o: EXTRA = -D_INTERFACE_NATIVE
 $(D)/obj/cart.o: EXTRA = -DIP64_CART_POLL=$(CART_POLL) -DIP64_CART_USB=$(CART_USB)
 $(D)/obj/vardisk.o: EXTRA = -DIP64_VAR_KB=$(VAR_KB) -DIP64_VAR_COMPRESS=$(VAR_COMPRESS) -Iout/ramcomp
-$(D)/obj/vardisk.o: $(D)/varsize $(if $(filter 1,$(VAR_COMPRESS)),out/ramcomp/.stage)
+$(D)/obj/vardisk.o: EXTRA += -DIP64_ZRAM_LIMIT_KB=$(ZRAM_LIMIT_KB)
+$(D)/obj/vardisk.o: $(if $(filter-out 0,$(VAR_COMPRESS) $(ZRAM_KB)),out/ramcomp/.stage)
+ifeq ($(IDO_TARGET),IP64)
+$(D)/obj/vardisk.o $(D)/obj/swapalloc.o: EXTRA += -DIP64_ZRAM_KB=$(ZRAM_KB)
+$(D)/obj/vardisk.o $(D)/obj/swapalloc.o: $(D)/varsize
+endif
 $(D)/obj/video.o: EXTRA = -I$(N64_INST)/mips64-elf/include
 $(call obj,$(MASTER)): EXTRA = -DDEFAULTSEMAMETER=1 -DNOPROBE
 $(call obj,$(filter $(K)/bsd/%,$(FILES))): EXTRA = -I$(K)/bsd -signed
@@ -160,7 +167,7 @@ ALL_OBJS := $(OBJS) $(call obj,$(EXTRA_SRC))
 # the previous link. Track which configuration reached the final ELF.
 LINK_CONFIG := $(CONFIG)
 ifeq ($(IDO_TARGET),IP64)
-LINK_CONFIG += $(CART_POLL) $(CART_USB) $(VAR_KB) $(VAR_COMPRESS)
+LINK_CONFIG += $(CART_POLL) $(CART_USB) $(VAR_KB) $(VAR_COMPRESS) $(ZRAM_KB) $(ZRAM_LIMIT_KB)
 endif
 ifneq ($(LINK_CONFIG),$(shell cat $(D)/linked 2>/dev/null))
 $(D)/out/$(IMAGE): force-sysgen

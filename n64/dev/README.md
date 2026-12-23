@@ -68,6 +68,12 @@ compresses its data blocks by default in the development kernel. Use
 `make sdk-rootfs VAR_COMPRESS=0` to disable this. Files in RAM disappear
 on reset. The standard kernel defaults to 128 KiB without compression.
 
+Both development images include the IRIX `swap` utility. The development
+kernel enables [compressed swap](../README.md#compressed-swap) by default
+with 1 MiB of logical space and a 384 KiB limit on dynamically allocated
+page storage. Check `swap -l` for `/hw/disk/zram` and 2048 logical blocks.
+Use `make dev-rootfs ZRAM_KB=0` or `make sdk-rootfs ZRAM_KB=0` to disable it.
+
 The kernel can boot either image by its [ROMFS path](../ip64/romfs.md).
 Use `/romfs` to save individual outputs across boots. Use `halt` before
 switching off the console or `reboot` to reload the ROM. Both follow
@@ -114,11 +120,11 @@ copies bytes 64 through 4095 of the libdragon image into each result with
 `dd` so ares can start it through the retail PIF. The SDK header and program
 payload are preserved.
 
-The [SDK test script](../sdk/build) uses IRIX `swap -a -v 2048` on an empty
-file. This permits 1 MiB of additional virtual reservations for `nld`.
-`swap -l` reports zero physical swap blocks. Virtual swap cannot store pages
-and larger builds can still exhaust physical RAM. This setting lasts until
-reset. The SDK test script enables it automatically.
+The linker `nld` reserves more address space than it uses. The default
+swap device covers the extra reservation. When booted without that device,
+the [SDK test script](../sdk/build) falls back to `swap -a -v 2048` on an
+empty file. This allows 1 MiB of virtual reservations until reset.
+The empty file cannot store pages.
 
 `makerom` checks the installed development tools with
 `/usr/sbin/showprods -D 1 dev`. The SDK image includes the IRIX 6.2
@@ -139,7 +145,8 @@ trigger its "Trying 6.x" message. The tool then follows the same code
 path as for the recognized 6.x releases.
 
 For an interactive SDK build as root after a fresh boot, run the following
-commands. The virtual swap setup is needed once per boot.
+commands. The conditional adds the virtual reservation only on kernels
+without compressed swap.
 
 ```sh
 cd /var
@@ -148,8 +155,10 @@ ROOT=
 TOOLROOT=
 TMPDIR=/var
 export PATH ROOT TOOLROOT TMPDIR
-: > /var/vswap
-swap -a -v 2048 /var/vswap
+if test ! -b /hw/disk/zram && test ! -f /var/vswap; then
+    : > /var/vswap
+    swap -a -v 2048 /var/vswap
+fi
 make -f /sdk/N64.mk onetri.z64
 ```
 
@@ -174,13 +183,51 @@ hardware builds byte for byte. Those earlier ROMs ran on the console.
 The multiuser run also verified concurrent UART and Telnet shells with
 a separate TV login prompt.
 
+### Compressed swap test
+
+`make ares-zram` builds a separate test image under `out/dev/zram/`.
+The [guest script](../tests/zram) uses IDO 7.1 to compile and run a
+[4.5 MiB memory test](../tests/zram.c) in multiuser mode. It fills 1152
+pages, checks every word while writing a second pattern, checks the
+second pattern and frees the allocation. The host requires successful
+page-out, readback and slot release with no swap I/O errors.
+
+Inspect `build.log` for the guest's `swap -l` listings and `build.trace`
+for the kernel counters. `peak` includes temporarily reserved pages.
+`full` counts reservations refused at the configured RAM cap.
+`deferred` counts nonblocking allocation failures. Both occur before
+IRIX assigns a slot. The final slot count can include other processes.
+To exercise the cap separately from RAM disk compression, run
+`make ares-zram ZRAM_LIMIT_KB=192 VAR_COMPRESS=0`. Rebuild the desired
+development image afterwards to restore the default kernel settings.
+
+The following runs used 8 MiB of RDRAM and the same 1 MiB logical device.
+Both completed all three passes without a data mismatch or swap I/O error.
+
+| RAM cap | RAM disk compression | Peak occupied slots | Peak swap backing | Swap backing at exit | Reservations refused at cap |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 384 KiB | On | 256 | 240 KiB | 60 KiB | 0 |
+| 192 KiB | Off | 219 | 192 KiB | 60 KiB | 70 |
+
+The test deliberately uses compressible data and drove the sampled free
+page count to zero. The two peaks are independent. At the default settings,
+the kernel code and static data for swap added about 16 KiB compared with
+the same development configuration built with `ZRAM_KB=0`.
+
 ### SDK build memory on 8 MiB
 
-The 29 MiB image with `showprods` passed both ares runs with the default
-compressed RAM disk. All three ROMs matched the physical builds byte for
-byte. The single-user run reached 716 KiB minimum free RAM and 200 KiB
-peak RAM disk backing. The multiuser run reached 232 KiB and 220 KiB,
-respectively.
+With the default compressed swap device, a multiuser `make ares-sdk`
+run wrote 53 pages, read 14 and released 43 slots. Swap backing peaked
+at 104 KiB and fell to 20 KiB by the end of the test. The RAM disk
+peaked at 196 KiB. The minimum sampled free RAM was 84 KiB. All three
+ROMs matched the earlier physical builds byte for byte. Paging depends
+on memory pressure and can vary between runs.
+
+Before compressed swap was added, the 29 MiB image with `showprods` passed
+both ares runs with the default compressed RAM disk. All three ROMs matched
+the physical builds byte for byte. The single-user run reached 716 KiB
+minimum free RAM and 200 KiB peak RAM disk backing. The multiuser run
+reached 232 KiB and 220 KiB, respectively.
 
 The table below compares compression settings on the earlier 28 MiB image.
 These runs built all three demos with UART interrupts, USB enabled,
