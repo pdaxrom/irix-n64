@@ -7,6 +7,7 @@
 #define IP64_VIDEO_ROWS(h) (((h) - 32) / 8)
 extern int ip64_video_private;
 extern unsigned ip64_fb_base, ip64_fb_width, ip64_fb_height, ip64_fb_depth;
+extern unsigned ip64_tv_type(void);
 extern void ip64_video_start(void);
 extern void ip64_video_init(const char *, const char *);
 extern void ip64_video_clear(void);

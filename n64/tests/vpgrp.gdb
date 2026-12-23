@@ -27,12 +27,14 @@ if *(unsigned int*)$pc != 0x27bdffc8 || *(unsigned int*)($pc+12) != 0xafb20020
   echo Review mrupdatef frame layout\n
   quit 1
 end
-thbreak *($k | (unsigned long long)&splhi) if *(unsigned int*)0xffffffffffffa014 == $grouput
+# Stop immediately after the verified store. A timer interrupt can call
+# splhi with the same curuthread while using the interrupt stack.
+set $aftersave=$pc+16
+thbreak *$aftersave if *(unsigned int*)0xffffffffffffa014 == $grouput
 continue
-expect-kernel splhi
 set $slot=(unsigned int*)($sp+32)
-if $sp+56 != $groupsp || *$slot != $queue
-  echo Incorrect mrupdatef saved s2\n
+if $pc != $aftersave || $sp+56 != $groupsp || *$slot != $queue
+  printf "Incorrect mrupdatef saved s2: pc=%x sp=%x entry=%x saved=%x queue=%x\n", $pc, $sp, $groupsp, *$slot, $queue
   quit 1
 end
 printf "VPGRP pgid=%u queue=%08x slot=%08x stackpte=%08x\n", $pgid, $queue, $slot, $kpte

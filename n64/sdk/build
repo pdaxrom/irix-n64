@@ -1,0 +1,26 @@
+#!/sbin/sh
+# ares test entry point. Use the same tools and makefile as an interactive build.
+set -e
+cd /var
+ROOT=
+TOOLROOT=
+TMPDIR=/var
+PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+export PATH ROOT TOOLROOT TMPDIR
+# nld reserves more address space than it touches. Allow 2048 additional
+# 512-byte blocks of IRIX virtual swap. No page can be written to this file.
+if test ! -f /var/vswap; then
+    : > /var/vswap
+    swap -a -v 2048 /var/vswap || { rm -f /var/vswap; exit 1; }
+fi
+swap -l
+if test "$#" = 0; then set -- bars tiles onetri; fi
+for name
+do
+    make -f /sdk/N64.mk "$name.z64"
+    stty -opost
+    echo SDK-ROM "$name" `wc -c < "$name.z64"`
+    cat "$name.z64"
+    stty opost
+    make -f /sdk/N64.mk clean
+done

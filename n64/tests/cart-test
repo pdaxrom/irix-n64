@@ -1,0 +1,57 @@
+#!/sbin/sh
+# Run only on the ares test cartridge, with romfs://dev/sdk.efs selected as root.
+PATH=/sbin:/usr/bin
+export PATH
+cd /romfs || exit 1
+ls -l
+ls -l dev
+test -s dev/sdk.efs || exit 2
+if test "$1" = rw
+then
+    if rm -f dev/sdk.efs; then exit 14; fi
+    if sh -c 'echo corrupt > dev/sdk.efs'; then exit 15; fi
+    set -e
+    echo EFS-PERSISTED > /sdk/proof
+    sync
+    cat /sdk/proof
+    exec /sbin/halt
+fi
+if test "$1" = ro
+then
+    if sh -c 'echo bad > /sdk/proof'; then exit 16; fi
+    cat /sdk/proof
+    exit $?
+fi
+if test "$1" = write
+then
+    if rm -f dev/sdk.efs; then exit 10; fi
+    if sh -c 'echo corrupt > dev/sdk.efs'; then exit 11; fi
+    if sh -c 'echo corrupt >> dev/sdk.efs'; then exit 12; fi
+    if mv dev/sdk.efs dev/other; then exit 13; fi
+    if mv dev renamed; then exit 17; fi
+    set -e
+    echo ROMFS-PINNED
+    mkdir builds
+    mkdir builds/empty
+    rmdir builds/empty
+    cat /sbin/sync > builds/payload
+    echo first > builds/log
+    echo second >> builds/log
+    cat builds/log
+    echo third > builds/log
+    mv builds/log builds/done
+    cat /sdk/hello.c > builds/hello.c
+    echo trash > builds/trash
+    rm -f builds/trash
+    echo ROMFS-WRITE
+fi
+set -e
+test ! -f builds/trash
+test ! -f builds/log
+test ! -d builds/empty
+cmp /sbin/sync builds/payload
+test -s dev/sdk.efs
+test -s irix.efs
+cat builds/done
+grep 'Hello from IRIX' builds/hello.c
+echo ROMFS-VERIFIED

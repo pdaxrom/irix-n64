@@ -54,6 +54,9 @@ efs-import efs-import-min native-efs-import native-efs-import-min: $(EFSCAT)
 	    case "/$$path/" in */../*) exit 1;; esac; \
 	    $(EFSCAT) "$(IMPORT_EFS)" "/$$path" > "$$tmp/$$path"; \
 	done; \
+	for p in sync sleep uadmin; do \
+	    $(EFSCAT) "$(IMPORT_EFS)" /sbin/$$p > "$$tmp/sbin/$$p" 2>/dev/null || rm -f "$$tmp/sbin/$$p"; \
+	done; \
 	mv "$$tmp" irix-root; echo "Imported IRIX files from $(IMPORT_EFS) into irix-root/"
 
 ido-rootfs: $(EFS_DIR)/irix.efs
@@ -118,6 +121,18 @@ $(EFS_DIR)/probe.efs: EFS_GEOMETRY = 2048 128 1 32 512 1 1
 $(EFS_DIR)/probe.efs: n64/tests/efs.proto
 $(EFS_DIR)/irix.efs: n64/ip64/root.proto $(EFS_DIR)/init
 $(EFS_DIR)/net.efs: $(OUT)/net-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(NET_INIT) route proclaim
+
+POWER_BIN = $(IRIX_ROOT)/sbin
+ifneq ($(words $(wildcard $(addprefix $(IRIX_ROOT)/sbin/,sync sleep uadmin))),3)
+POWER_BIN = $(POWER_DIR)/bin
+.PHONY: efs-power-tools
+efs-power-tools:
+	$(MAKE) -f n64/dev/host.mk power-tools
+$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): efs-power-tools
+endif
+POWER_TOOLS = $(addprefix $(POWER_BIN)/,sync sleep uadmin)
+$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): $(POWER_STAGE) n64/efs/inittab.power
+
 $(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): $(MKFS_EFS) efs-force
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(EFS_DIR)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
@@ -125,6 +140,7 @@ $(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): $(M
 	root=.; $(if $(filter %/init,$^),root=$$(cd "$(IRIX_ROOT)" && pwd -P); cp $(EFS_DIR)/init "$$tmp/init";) \
 	$(if $(filter route,$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
 	$(if $(filter terminals,$^),cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
+	$(if $(filter %/init,$^),cp $(POWER_SCRIPTS) $(POWER_TOOLS) "$$tmp/"; cat n64/efs/inittab.power >> "$$tmp/inittab";) \
 	(cd "$$tmp" && SOURCE_DATE_EPOCH="$(EFS_EPOCH)" ../mkfs_efs -q -R "$$root" \
 	    image $(EFS_GEOMETRY) "$(CURDIR)/$(filter %.proto,$^)"); \
 	cmp -s "$$tmp/image" $@ || mv "$$tmp/image" $@; \
@@ -166,6 +182,11 @@ check-efs: mkfs_efs n64/tests/efs.proto $(EFS_ORIG)/mkfs/testproto
 	    if ../efscat two /a/data >read 2>err; then exit 1; fi; grep -q 'bad EFS checksum' err; \
 	); echo 'PASS mkfs_efs disk format, prototypes, round trip and failure handling'
 
+define check_power
+for p in $(POWER_SCRIPTS); do $(EFSCAT) "$$disk" "/etc/$${p##*/}" | cmp - "$$p"; done; \
+for p in $(POWER_TOOLS); do $(EFSCAT) "$$disk" "/sbin/$${p##*/}" | cmp - "$$p"; done
+endef
+
 check-rootfs: check-efs ido-rootfs ido-net-rootfs
 	@set -eu; umask 077; \
 	tmp=$$(mktemp $(EFS_DIR)/read.XXXXXX); trap 'rm -f "$$tmp"' EXIT; \
@@ -178,7 +199,8 @@ check-rootfs: check-efs ido-rootfs ido-net-rootfs
 	    done; \
 	    $(EFSCAT) "$$disk" /etc/init >"$$tmp"; printf %s ../sbin/init | cmp - "$$tmp"; \
 	    $(EFSCAT) "$$disk" /etc/inittab >"$$tmp"; \
-	    if test "$$image" = net; then cmp $(NET_INIT) "$$tmp"; else echo 'is:s:initdefault:' | cmp - "$$tmp"; fi; \
+	    { if test "$$image" = net; then cat $(NET_INIT); else echo 'is:s:initdefault:'; fi; cat n64/efs/inittab.power; } | cmp - "$$tmp"; \
+	    $(check_power); \
 	    $(EFSCAT) "$$disk" /etc/TIMEZONE >"$$tmp"; echo TZ=UTC0 | cmp - "$$tmp"; \
 	    if test "$$image" = net; then \
 	        $(EFSCAT) "$$disk" /etc/resolv.conf >"$$tmp"; printf %s ../var/resolv.conf | cmp - "$$tmp"; \
@@ -205,7 +227,9 @@ check-multi: multi-rootfs $(EFSCAT)
 	    test "$$($(EFSCAT) "$$disk" /dev/ttyq$$i)" = ../var/ttyq$$i; \
 	    test "$$($(EFSCAT) "$$disk" /dev/pts/$$i)" = ../ttyq$$i; \
 	done; \
-	for file in $(MULTI_CONFIG); do \
+	$(check_power); \
+	test "$$($(EFSCAT) "$$disk" /etc/inittab)" = "$$(cat n64/efs/multi/inittab n64/efs/inittab.power)"; \
+	for file in $(filter-out %/inittab,$(MULTI_CONFIG)); do \
 	    case "$$file" in */login.dfl) path=default/login;; */sysetup|*/network) path=init.d/$${file##*/};; *) path=$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/etc/$$path" | cmp - "$$file"; \
 	done; \

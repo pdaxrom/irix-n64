@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "bootenv.h"
+#ifdef BOOTENV_HOST_TEST
+#include <core/bootenv.h>
+#endif
 static struct ip64_bootenv sram;
 static unsigned reads;
 static unsigned read_word(unsigned);
@@ -56,6 +59,17 @@ int main(void)
     assert(!strcmp(LOAD("videodepth=32\0videotiming=320x240\0"), "videotiming=320x240"));
     assert(!strcmp(ip64_environ[1], "videodepth=32") && !ip64_environ[2]);
     assert(!LOAD("videodepth=32\0videodepth=16\0"));
+    assert(!strcmp(LOAD("root=romfs://dev/cc.efs\0"), "root=romfs://dev/cc.efs"));
+    assert(!LOAD("root=romfs://a\0root=romfs://b\0"));
+    assert(!LOAD("root=\0"));
+    assert(!strcmp(LOAD("rootrw=1\0"), "rootrw=1"));
+    assert(!LOAD("rootrw=10\0"));
+    assert(!LOAD("root=romfs://\0"));
+    assert(!strcmp(LOAD("rootrw=1\0root=romfs://dev/sdk.efs\0videotiming=320x240\0"
+                        "videodepth=16\0kernname=/unix\0"), "kernname=/unix"));
+    assert(!strcmp(ip64_environ[3],"root=romfs://dev/sdk.efs"));
+    assert(!strcmp(ip64_environ[4],"rootrw=1") && !ip64_environ[5]);
+    assert(!LOAD("rootrw=0\0rootrw=1\0"));
     put32(sram.length_be, 0xffffffffu);
     assert(!ip64_read_bootenv());
     assert(!LOAD("kernname=/unix"));
@@ -71,5 +85,15 @@ int main(void)
     assert(load(data, 110));
     data[108] = 'x';
     assert(!load(data, sizeof(data)));
+#ifdef BOOTENV_HOST_TEST
+    bootenv_list_t vars;
+    bootenv_init(&vars);
+    assert(bootenv_set_var(&vars,-1,"root","romfs://dev/sdk.efs",NULL,0));
+    assert(bootenv_set_var(&vars,-1,"rootrw","1",NULL,0));
+    assert(bootenv_encode_block(&vars,(unsigned char *)&sram,NULL,NULL));
+    assert(!strcmp(ip64_read_bootenv(),"root=romfs://dev/sdk.efs"));
+    assert(!strcmp(ip64_environ[1],"rootrw=1") && !ip64_environ[2]);
+    puts("PASS N64cart manager root and rootrw SRAM encoding");
+#endif
     puts("PASS IP64 SRAM record, CRC, bounds, option allowlist and fallback");
 }

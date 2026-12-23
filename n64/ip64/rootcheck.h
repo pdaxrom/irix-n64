@@ -1,6 +1,8 @@
 /* Included by the private IP64 copy of os/main.c. */
 #include <sys/errno.h>
 extern unsigned ip64_root_bytes;
+extern int ip64_efs_rw;
+extern void ip64_prepare_root(void);
 extern void n64_stop(void), ip64_wait_for_init(void), ip64_root_report(unsigned, unsigned);
 
 volatile unsigned ip64_mount_state, ip64_mount_free, ip64_init_pid;
@@ -27,13 +29,14 @@ ip64_before_root(void)
         ip64_progress(1);
         n64_stop();
     }
+    ip64_prepare_root();
 }
 
 static void
 ip64_after_root(void)
 {
     if (!rootdir || rootdir->v_type != VDIR || rootvfs->vfs_dev != rootdev ||
-        !(rootvfs->vfs_flag & VFS_RDONLY) || strcmp(rootfstype, "efs"))
+        !!(rootvfs->vfs_flag & VFS_RDONLY) == ip64_efs_rw || strcmp(rootfstype, "efs"))
         panic("IP64 invalid root mount");
     ip64_progress(2);
 }
@@ -48,7 +51,9 @@ ip64_after_hwgfs(void)
     ip64_progress(3);
     if (!ip64_probe_path[0]) {
         extern void ip64_mount_var(void);
+        extern void ip64_mount_romfs(void);
         ip64_mount_var();
+        ip64_mount_romfs();
         return;
     }
 

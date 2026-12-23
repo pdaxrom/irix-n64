@@ -1,7 +1,7 @@
 /* Read-only, before the first SPI transaction and before CART interrupts. */
 #include "bootenv.h"
 
-char *ip64_environ[4];
+char *ip64_environ[6];
 static struct ip64_bootenv record;
 
 static unsigned
@@ -25,7 +25,8 @@ decode(struct ip64_bootenv *env)
 {
     unsigned char *p = env->payload;
     unsigned i, start, eq, n = be32(env->length_be);
-    char *name = 0, *video = 0, *depth = 0;
+    char *name = 0, *video = 0, *depth = 0, *root = 0;
+    char *rw = 0;
     unsigned count = 0;
     if (!prefix(env->magic, IP64_ENV_MAGIC) || n < 2 || n > sizeof(env->payload)
         || p[n-1] || p[n-2] || ip64_env_crc32(p, n) != be32(env->crc32_be))
@@ -39,6 +40,18 @@ decode(struct ip64_bootenv *env)
             ++i;
         }
         if (eq == n || eq == start) return 0;
+        if (prefix(p + start, IP64_ENV_ROOTRW)) {
+            if (rw || i != eq + 2 || (p[eq+1] != '0' && p[eq+1] != '1')) return 0;
+            rw = (char *)p + start;
+            continue;
+        }
+        if (prefix(p + start, IP64_ENV_ROOT)) {
+            /* IRIX stores root in arg_root[MAXDEVNAME]. Never truncate. */
+            if (root || i - eq <= 9 || i - eq > 256 ||
+                !prefix(p + eq + 1,"romfs://")) return 0;
+            root = (char *)p + start;
+            continue;
+        }
         if (prefix(p + start, IP64_ENV_VIDEO)) {
             if (video) return 0;
             video = (char *)p + start;
@@ -60,6 +73,8 @@ decode(struct ip64_bootenv *env)
     }
     if (video) ip64_environ[count++] = video;
     if (depth) ip64_environ[count++] = depth;
+    if (root) ip64_environ[count++] = root;
+    if (rw) ip64_environ[count++] = rw;
     ip64_environ[count] = 0;
     return ip64_environ[0];
 }

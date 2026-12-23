@@ -1,0 +1,17 @@
+#!/sbin/sh
+set -e
+PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+TMPDIR=/var
+export PATH TMPDIR
+cd /var
+uname -a
+for opt in -O0 -O1 -O2
+do
+    echo "IRIX BUILD $opt"
+    make -f /sdk/Makefile OPT=$opt hello
+    ls -l hello
+    ./hello
+    rm -f hello
+done
+make -f /sdk/Makefile echo
+./echo IRIX ECHO OK

@@ -68,7 +68,34 @@ ares-test: ido-ares-test
 ares-net: ido-ares-net
 ares-io: ido-ares-io
 
+include n64/efs/power.mk
 include n64/efs/host.mk
+
+# These single-user images use installation media instead of an Indy tree.
+# Share one development kernel between the two compiler images.
+.PHONY: dev-rootfs sdk-rootfs dev-rom ares-dev ares-sdk
+DEV_VAR_KB ?= 512
+dev-rootfs sdk-rootfs: $(MKFS_EFS) $(POWER_STAGE)
+	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-rootfs,$@),1,0) MKFS_EFS=$(MKFS_EFS)
+
+dev-rom:
+	$(MAKE) ido-rom VAR_KB=$(DEV_VAR_KB) IDO_IMAGE=irix-dev
+
+.PHONY: ares-power
+ares-power: ido-rom ido-rootfs ares-tools $(EFSCAT) $(if $(filter 1,$(CART_USB)),$(EFS_DIR)/multi-test.efs)
+	$(MAKE) -f n64/ares/Makefile power ARES_IMAGE=$(IDO_IMAGE) EFSCAT=$(EFSCAT) \
+	    EFS=$(EFS_DIR)/irix.efs POWER_MULTI=$(EFS_DIR)/multi-test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
+
+.PHONY: ares-romfs
+ares-romfs: ido-rom ido-rootfs ares-tools $(MKFS_EFS) $(EFSCAT)
+	$(MAKE) -f n64/dev/host.mk image WITH_N64=0 CART_TEST=1 MKFS_EFS=$(MKFS_EFS)
+	$(MAKE) -f n64/ares/Makefile romfs-test ARES_IMAGE=$(IDO_IMAGE) EFSCAT=$(EFSCAT) EFS=$(EFS_DIR)/irix.efs
+
+ares-dev: dev-rootfs
+ares-sdk: sdk-rootfs
+ares-dev ares-sdk: dev-rom ares-tools
+	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev \
+	    WITH_N64=$(if $(filter ares-sdk,$@),1,0) DEV_VAR_KB=$(DEV_VAR_KB)
 
 PROCLAIM_FILES = dhclient.c funcs.c dhc0.c ui0.c bitswap.c dhcp.h dhcp_common.h
 PROCLAIM_SRC = out/proclaim-src
@@ -138,8 +165,8 @@ native-upload: native-check-indy native-package
 native-ip20: native-check-indy
 	$(SSH) "$(INDY)" 'cd $(TREE) && bash build'
 
-native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(INPUT_STAGE) $(FONT)
-	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(OUT)/input $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
+native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(INPUT_STAGE) $(FONT)
+	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(OUT)/input $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
 	    $(SSH) "$(INDY)" 'cd $(TREE) && tar xmf - && bash n64/ip64/build $(CART_POLL) $(CART_USB) $(VAR_KB)'
 
 native-fetch: native-check-indy | $(OUT)
@@ -200,7 +227,7 @@ native-master: native-check-indy | $(OUT)/native
 
 # Share preparation when several local goals are requested together. Resolve
 # the staged source prerequisites in a submake after the tree exists.
-ido-master: ido-setup ido-stage lboot out/usbecm.c $(INPUT_STAGE) $(FONT)
+ido-master: ido-setup ido-stage lboot out/usbecm.c out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(FONT)
 	$(MAKE) -f $(IDO_MK) master $(IDO_MODE)
 
 ido-kernel: ido-master
@@ -282,6 +309,18 @@ native-test-efs: native-rom native-audit $(OUT)/flash.bin
 
 N64CART ?= $(HOME)/Work/N64/N64cart
 ROMFS = $(N64CART)/fw/romfs
+
+# Reuse ReBSD's IPL2 register setup and SP DMEM copy for both kernel builds.
+$(OUT)/rom_restart.o: $(N64_SRC)/rom_restart.S | $(OUT)
+	$(PREFIX)gcc -EB -mabi=32 -mips3 -G0 -mno-abicalls -fno-pic -c $< -o $@
+
+# The unmodified N64cart library needs C99. Both kernel linkers consume
+# the same freestanding MIPS II o32 object, with no newlib dependencies.
+$(OUT)/cartstore.o: n64/ip64/cartstore.c n64/ip64/cartstore.h n64/ip64/cart.h \
+    $(ROMFS)/romfs.c $(ROMFS)/romfs.h $(ROMFS)/romfs_flash.h Makefile | $(OUT)
+	$(PREFIX)gcc -std=c99 -Os -EB -mabi=32 -mips2 -G0 -mno-abicalls -fno-pic \
+	    -ffreestanding -fno-builtin -fno-stack-protector -I$(ROMFS) -c $< -o $@
+	$(PREFIX)readelf -h $@ | grep -E 'Flags:.*o32, mips2'
 CART_DIR = $(OUT)/n64cart
 KIT_ROM = $(OUT)/irix.z64
 KIT_ROOT = $(OUT)/irix.efs
@@ -309,7 +348,7 @@ native-cart-kit ido-cart-kit multi-cart-kit:
 # Rehearse the Indy patch order on private copies of only the touched files.
 IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
-check-patches: $(INPUT_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
+check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd/telnetd n64/user/telnetd.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/suattr n64/user/suattr.patch
@@ -325,7 +364,7 @@ check-patches: $(INPUT_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-roo
 	    git apply --directory=$(CHECK) --whitespace=error "$$patch"; \
 	done
 
-$(OUT)/test-root: n64/tests/root.c n64/ip64/romfs.c n64/ip64/cart.h $(ROMFS)/romfs.c $(ROMFS)/romfs.h | $(OUT)
+$(OUT)/test-root: n64/tests/root.c n64/ip64/romfs.c n64/ip64/cart.h n64/ip64/bootenv.h $(ROMFS)/romfs.c $(ROMFS)/romfs.h | $(OUT)
 	$(CC) -std=c99 -In64/ip64 -I$(ROMFS) n64/tests/root.c n64/ip64/romfs.c $(ROMFS)/romfs.c -o $@
 
 $(OUT)/user.bin: $(OUT)/irix.efs $(OUT)/test-root
@@ -340,16 +379,21 @@ $(OUT)/usb-host.c: $(OUT)/usbecm.c n64/tests/usb.patch
 	git apply --directory=$(OUT)/usb-test --whitespace=nowarn n64/tests/usb.patch
 	mv $(OUT)/usb-test/usbecm.c $@
 
+# Recent N64cart checkouts also supply the manager's host-testable SRAM encoder.
+MANAGER_ENV := $(wildcard $(N64CART)/rom/src/core/bootenv.c)
 test-cart: $(OUT)/usb-host.c $(OUT)/test-root $(FONT) | $(OUT)
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 -idirafter "$(dir $(FONT))" n64/tests/video.c -o $(OUT)/test-video
 	$(OUT)/test-video
-	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/bootenv.c -o $(OUT)/test-bootenv
+	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/bootenv.c \
+	    $(if $(MANAGER_ENV),-DBOOTENV_HOST_TEST -I$(N64CART)/rom/src $(MANAGER_ENV)) -o $(OUT)/test-bootenv
 	$(OUT)/test-bootenv
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/cart.c -o $(OUT)/test-cart
 	$(OUT)/test-cart
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/flash.c -o $(OUT)/test-flash
 	$(OUT)/test-flash
 	$(OUT)/test-root
+	$(CC) -std=c99 -I$(ROMFS) -In64/ip64 n64/tests/cartstore.c n64/ip64/cartstore.c n64/ip64/romfs.c -o $(OUT)/test-store
+	$(OUT)/test-root --fixture | $(OUT)/test-store
 	$(CC) -std=gnu99 -In64/ip64 -I$(OUT) n64/tests/usb.c -o $(OUT)/test-usb
 	$(OUT)/test-usb
 
@@ -390,15 +434,17 @@ $(OUT)/net-root/inittab: $(NET_INIT) efs-force
 
 $(OUT)/rootfs.tgz: n64/ip64/root.proto
 $(OUT)/net-rootfs.tgz: $(OUT)/net-root/root.proto $(NET_CONFIG) $(OUT)/net-root/inittab $(PROCLAIM_SRC)/.stage
-$(OUT)/rootfs.tgz $(OUT)/net-rootfs.tgz: | $(OUT)
+$(OUT)/rootfs.tgz $(OUT)/net-rootfs.tgz: $(POWER_STAGE) n64/efs/inittab.power | $(OUT)
 	@$(MAKE) native-check-indy
-	umask 077; $(TAR) -cf - $(if $(filter %.stage,$^),$(NET_CONFIG) $(PROCLAIM_INPUTS)) -C $(dir $<) root.proto $(if $(filter %.stage,$^),inittab) | \
+	umask 077; $(TAR) -cf - $(if $(filter %.stage,$^),$(NET_CONFIG) $(PROCLAIM_INPUTS)) -C $(dir $<) root.proto $(if $(filter %.stage,$^),inittab) \
+	    -C $(abspath n64/efs) inittab.power -C $(abspath $(POWER_DIR)) $(POWER_CMDS) | \
 	    $(SSH) "$(INDY)" 'set -e; umask 077; cd $(TREE)/ip64; mkdir root-$$$$; cd root-$$$$; \
 	    $(if $(filter %.stage,$^),mkdir -p n64/efs $(PROCLAIM_SRC);) \
 	    tar xmf -; mv root.proto proto; if test -f n64/efs/netstart; then \
 	        cp $(NET_CONFIG) .; cp /usr/etc/route route; \
 	        cd $(PROCLAIM_SRC); cc -32 -mips2 -O2 -o ../../proclaim $(filter %.c,$(PROCLAIM_FILES)) >&2; cd ../..; \
 	    else echo "is:s:initdefault:" > inittab; fi; \
+	    cat inittab.power >> inittab; cp /sbin/sync /sbin/sleep /sbin/uadmin .; \
 	    cp /sbin/init init; echo "TZ=UTC0" > TIMEZONE; \
 	    cksum init /sbin/sh /sbin/sulogin >&2; dd if=/dev/zero of=irix.efs bs=65536 count=64; \
 	    /sbin/mkfs_efs irix.efs $(if $(filter %.stage,$^),$(NET_GEOMETRY),$(EFS_GEOMETRY)) proto >&2; \

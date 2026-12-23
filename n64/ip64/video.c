@@ -68,6 +68,8 @@ ip64_video_start(void)
     program(0, 16);
 }
 
+unsigned ip64_tv_type(void) { return tv; }
+
 static int
 matches(const char *arg, const char *value)
 {

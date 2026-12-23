@@ -11,6 +11,8 @@
 #include <sys/errno.h>
 #include <sys/syssgi.h>
 #include <sys/ktime.h>
+#include <sys/invent.h>
+#include "cart.h"
 
 short cputype = CPU_IP64;
 int maxcpus = 1;
@@ -19,7 +21,6 @@ struct kmem_ioaddr kmem_ioaddr[] = { { 0, 0 } };
 extern unsigned n64_ram_pages;
 extern unsigned get_r4k_counter(void);
 extern unsigned timer_freq, timer_unit, timer_high_unit, timer_maxsec;
-#include "cart.h"
 #include "video.h"
 
 int cpu_isvalid(int n) { return n == 0; }
@@ -114,7 +115,15 @@ void debug_stop_all_cpus(void *mask) {}
 void da_flush_tlb(void) {}
 void allowboot(void) {}
 void enable_ithreads(void) {}
-void add_cpuboard(void) {}
+/* systeminfo(_MIPS_SI_PROCESSORS) walks the CPU inventory, including
+ * when the native compiler driver determines its default ISA. */
+void add_cpuboard(void)
+{
+    add_to_inventory(INV_PROCESSOR, INV_CPUCHIP, cpuid(), 0,
+                     private.p_cputype_word);
+    add_to_inventory(INV_PROCESSOR, INV_FPUCHIP, cpuid(), 0,
+                     private.p_fputype_word);
+}
 void add_ioboard(void) {}
 void init_all_devices(void) { usbnattach(0); }
 void set_leds(int led) {}
@@ -133,8 +142,71 @@ void idle_err(inst_t *pc, uint cause, void *k1, void *sp)
 void softfp_adderr(void) { panic("IP64 softfp address fault"); }
 void softfp_insterr(void) { panic("IP64 softfp instruction fault"); }
 int sendintr(cpuid_t cpu, unchar code) { panic("IP64 IPI"); return ENODEV; }
-void prom_reinit(void) { for (;;) {} }
-void prom_autoboot(void) { prom_reinit(); }
+extern void n64_rom_restart(unsigned);
+static volatile int reset_pending;
+static unsigned sector_writers;
+#define REPORT(msg) n64_write(msg, sizeof(msg)-1)
+
+static void
+ip64_stop(int restart)
+{
+    int idle, warm;
+    (void)spl7();
+    /* Mask MI sources before touching VI or handing off to IPL3. */
+    *(volatile unsigned *)0xa430000cu = 0x555;
+    /* IRIX mdboot runs here after the final filesystem sync. The IPL3
+     * handoff uses the same ROM mapping and TV standard as cold boot. */
+    if (n64_usb_active && !panicstr) {
+        n64cart_usb_shutdown();
+        n64_usb_active = 0;
+    }
+    if (n64_caps & CAP_IRQ) n64_uart_control(0);
+    idle = ip64_flash_idle();
+    warm = restart && idle && !panicstr && !reset_pending;
+    if (reset_pending || warm) *(volatile unsigned *)0xa4400000u = 0;
+    if (reset_pending) {
+        /* Never block on a full UART ring in the pre-NMI interval. */
+        static const unsigned char msg[] =
+            "\r\nIP64 RESET pre-NMI\r\nIP64 waiting for RESET\r\n";
+        ip64_video_private = 1;
+        n64_try_write(msg, sizeof(msg)-1);
+    } else {
+        ip64_video_private = 0;
+        if (warm)
+            REPORT("\r\nIP64 restarting through ROM IPL3\r\n");
+        else if (!idle)
+            REPORT("\r\nIP64 cartridge busy, restart cancelled\r\n");
+        else
+            REPORT("\r\nIP64 halted\r\n");
+    }
+    n64_pi_sync();
+    if (warm) n64_rom_restart(ip64_tv_type());
+    for (;;) {}
+}
+
+void prom_reinit(void) { ip64_stop(0); }
+void prom_autoboot(void) { ip64_stop(1); }
+
+/* Each PI transaction masks interrupts. Between transactions, a sector
+ * that has been erased still needs its remaining pages programmed. Keep
+ * UART and timer interrupts enabled while it finishes. There is no time
+ * for a VFS-wide sync or a clean unmount during physical RESET. */
+int ip64_sector_begin(void)
+{
+    unsigned sr = n64_pi_lock();
+    int ok = !reset_pending;
+    if (ok) ++sector_writers;
+    n64_pi_unlock(sr);
+    return ok;
+}
+
+void ip64_sector_end(void)
+{
+    unsigned sr = n64_pi_lock();
+    if (!--sector_writers && reset_pending) ip64_stop(0);
+    n64_pi_unlock(sr);
+}
+
 /* The first fast timeout installs fastick_maint under spl7. */
 static void (*fast_handler)(struct eframe_s *);
 volatile unsigned ip64_fast_ticks;
@@ -155,6 +227,13 @@ int intr(struct eframe_s *ep, uint code, uint sr, uint cause)
     uint pending = sr & cause & SR_IMASK;
     int check_kp = 0;
 
+    if (pending & CAUSE_IP5) {
+        /* The PIF holds IP4 asserted until reset. IRIX numbers it IP5. */
+        ep->ef_sr &= ~SR_IBIT5;
+        n64_irq_mask &= ~SR_IBIT5;
+        reset_pending = 1;
+        if (!sector_writers) ip64_stop(0);
+    }
     if (pending & CAUSE_IP8) {
         r4kcount_intr(ep);
         ++ip64_compare_irqs;
@@ -184,7 +263,7 @@ int intr(struct eframe_s *ep, uint code, uint sr, uint cause)
         timein();
         ++ip64_soft_irqs;
     }
-    if (pending & ~(CAUSE_IP8 | CAUSE_IP4 | CAUSE_IP3 | CAUSE_SW1))
+    if (pending & ~(CAUSE_IP8 | CAUSE_IP5 | CAUSE_IP4 | CAUSE_IP3 | CAUSE_SW1))
         panic("IP64 unexpected interrupt %x", pending);
     return check_kp;
 }
@@ -202,6 +281,8 @@ void ip64_checkpoint(void)
     /* The no-disk smoke test exercises K2 and both interrupt paths.
      * A real boot has no reason to allocate a test page or wait for ticks. */
     if (ip64_root_bytes) {
+        /* Arm PIF pre-NMI before the first writable root transaction. */
+        n64_irq_mask |= SR_IBIT5;
         ip64_free_pages = global_freemem_calculate(0);
         ip64_main_ready = 1;
         return;

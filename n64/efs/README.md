@@ -10,8 +10,8 @@ Use **one** of these options.
 
 | Files on hand | Command |
 |---|---|
-| Saved network image containing all 19 files | `make efs-import IMPORT_EFS=/path/to/net.efs` |
-| Saved minimal image containing 16 files | `make efs-import-min IMPORT_EFS=/path/to/irix.efs` |
+| Saved network image | `make efs-import IMPORT_EFS=/path/to/net.efs` |
+| Saved minimal image | `make efs-import-min IMPORT_EFS=/path/to/irix.efs` |
 | Local copy of installed files with the original directory layout | `export IRIX_ROOT=/path/to/irix-root` |
 
 The import targets read existing images. `efs-import` and `efs-import-min` default to `out/macos-efs/net.efs` and `out/macos-efs/irix.efs`. For saved Indy images at `out/net.efs` or `out/irix.efs`, run `make native-efs-import` or `make native-efs-import-min`. All four commands accept `IMPORT_EFS` and work offline.
@@ -19,6 +19,19 @@ The import targets read existing images. `efs-import` and `efs-import-min` defau
 The importer reads only the required files and creates a private, Git-ignored `irix-root/` outside `out/`. It refuses to replace an existing directory. Subsequent builds read this directory directly. Keep a private backup of these files.
 
 For a manually prepared tree, copy `sbin/init` and the absolute regular-file inputs from [root.proto](../ip64/root.proto) under `IRIX_ROOT`. The [network variant](../tests/net-root.patch) also needs `etc/protocols`, `usr/etc/ifconfig` and `usr/etc/ping`. Keep the file contents intact. The prototype supplies ownership, modes and symbolic links. Make supplies `inittab`, `TIMEZONE` and the probe marker.
+
+All bootable profiles also need the original o32 `sbin/sync`, `sbin/sleep`
+and `sbin/uadmin`. Imports copy these files when present. When an older
+tree lacks them, the host build extracts the three tools from `eoe.idb`
+and `eoe.sw` under `$(INST_ROOT)/IRIX/irix62/1/dist`. The default
+`INST_ROOT` is `/Volumes/Distr/IRIX/inst`. The native build uses the
+installed files on the IRIX host.
+
+Both builds apply [the initpkg patch](initpkg.patch) to private copies
+of SGI's `halt`, `reboot` and `shutdown` scripts. The patch uses shell
+prompts and `uname -n` on small images without message catalogs or
+`hostname`. The scripts and `uadmin` have mode 0700. All profiles share
+[run levels 0 and 6](inittab.power).
 
 ## Build
 

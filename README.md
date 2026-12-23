@@ -41,6 +41,8 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make ares-test` | Build and boot the local ROM in [ares](n64/ares/README.md#running-the-test) |
 | `make ares-multi` | Test simultaneous logins, Joybus input and all four [video modes](n64/ip64/console.md#video-modes) |
 | `make ares-net` | Test USB Ethernet with the network EFS in ares |
+| `make ares-power` | Test [warm IPL3 restart, shutdown and RESET](n64/ares/README.md#power-tests) on disposable emulated flash |
+| `make ares-romfs` | Test [cartridge file access and EFS root selection](n64/ip64/romfs.md) across four ares boots |
 | `make ares-io` | Run six cartridge I/O fault tests with the minimal EFS in ares |
 | `make native INDY=user@indy` | [Native IRIX build](n64/README.md#native-irix-build) with MIPSpro and smake, kernel in `out/unix.n64` and verified pair in `out/n64cart/` |
 | `make native-n64 INDY=user@indy` | Build the kernel on the Indy, fetch it to `out/unix.n64` and package `out/irix.z64` locally |
@@ -51,6 +53,11 @@ The short targets use macOS even when `INDY` is set. For the [native IRIX build]
 
 ## Boot and test
 
+The default is `root=romfs://irix.efs`. A [boot variable](n64/ip64/bootenv.md) can select another image. The [ROMFS driver](n64/ip64/romfs.md) mounts the cartridge at `/romfs` and protects the active EFS file.
+
+To switch off the console, run `halt` as root, wait for `IP64 halted` on UART or TV, then use the power switch. Run `reboot` to reload the current ROM through IPL3. The [physical RESET button](n64/ip64/romfs.md#shutdown-and-reset) can leave a writable volume dirty.
+
+* [Build C programs inside IRIX on an 8 MiB N64 in ares](n64/dev/README.md) with `make ares-dev`. Use `make ares-sdk` to compile Nintendo 64 SDK 2.0L demos in the guest and boot the resulting ROMs.
 * [Prepare the N64cart and boot from ROM Manager](n64/README.md#first-boot-on-hardware) with an Expansion Pak and a serial terminal.
 * [Select the display resolution and depth](n64/ip64/bootenv.md) through N64cart save SRAM.
 * [Bring up USB Ethernet on the console](n64/efs/README.md#usb-networking) or [run the isolated DHCP, route, DNS and ping test in ares](n64/ares/README.md#usb-network-test).

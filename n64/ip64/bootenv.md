@@ -27,18 +27,26 @@ one `kernname` (also spelled `Kernname`) starting with `/unix` and at most
 99 characters in the value. `make multi-cart-kit` supplies the matching
 `/unix`. Omit `kernname` for the 4 MiB single-user images.
 
-The manager can offer two independent selectors. Omit either key to use
-its default. The kernel passes the values through IRIX `getargs()` and
-reserves the framebuffer before starting VM.
+The manager can pass the following independent settings through the same
+record. The kernel calls IRIX `getargs()` before reserving the framebuffer
+and looking up the selected EFS image.
 
 | Key | Accepted values | Default and fallback |
 | --- | --- | --- |
 | `videotiming` | `320x240` progressive or `640x480` interlaced | `320x240` |
 | `videodepth` | `16` for RGBA5551 or `32` for RGBA8888 | `16` |
+| `root` | `romfs://` followed by the image path, up to 255 bytes including the prefix | `romfs://irix.efs` |
+| `rootrw` | `0` for read-only EFS or `1` to request writes inside the EFS image | `0` |
 
-An unrecognized value falls back for that key only. Unknown keys are
-ignored. Duplicate supported keys, bad framing or a failed CRC discard
-the entire record. See [display geometry and RAM use](console.md#video-modes).
+Omit either storage key to use its default. The first path component
+follows the second slash directly. An alternate image can live in a
+subdirectory, for example `root=romfs://dev/sdk.efs`. A valid selection
+that cannot be opened stops boot. See [ROMFS and EFS](romfs.md) before
+enabling writes.
+
+Unknown keys are ignored. Unsupported display values fall back individually.
+Duplicate supported keys, bad framing, a failed CRC, an invalid root prefix
+or size, or a rootrw value other than 0 or 1 discard the entire record. See [display geometry and RAM use](console.md#video-modes).
 
 For example, a manager can build the high-resolution 32-bit record from
 this C array. Its implicit final NUL terminates the list.

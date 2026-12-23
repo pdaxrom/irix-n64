@@ -129,8 +129,8 @@ After setting the host name, `sysetup` uses `suattr` to stop any existing
 `/sbin/mknod`. The static build takes the TSIX routines required by
 `syslogd` from the IRIX 6.5 C library sources.
 
-IRIX rejects write opens on a read-only filesystem even for character
-devices. During `sysinit`, `mknod` creates the STREAMS clone device
+IP64 allows the system console (58, 0) to open for writing on a read-only
+root. Other character devices still require a writable filesystem for write opens. During `sysinit`, `mknod` creates the STREAMS clone device
 `/var/adm/conslog` (10, 80, mode 0666) on writable EFS. Both `/dev/log`
 and `/dev/conslog` resolve to it. The daemon opens `/dev/klog` (41, 0)
 for reading, so that device can stay on the cartridge.

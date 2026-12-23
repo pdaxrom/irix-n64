@@ -1,5 +1,4 @@
-/* N64cart SPI read path. Never enable programs, erase or change flash mode
- * permanently. Limit each PI critical section to 256 bytes for USB and RX. */
+/* N64cart SPI. Keep the save settings intact across all commands. */
 #include "cart.h"
 #ifndef CART_TEST
 #define PI_STATUS (*(volatile unsigned *)0xa4600010u)
@@ -18,6 +17,7 @@
 static char flash_owner;
 static unsigned capacity, idle_ctrl;
 static int reported_resample;
+static unsigned writable_from;
 
 static int
 pi_ready(void)
@@ -186,6 +186,7 @@ unsigned
 ip64_flash_info(unsigned *fw)
 {
     unsigned char id[3];
+    writable_from = 0;
     if (!n64_caps || !pi_ready()) return 0;
     *fw = READ(FW_SIZE);
     if (!*fw || transfer(0, id, sizeof(id), 1) != COMPLETE) return 0;
@@ -195,6 +196,13 @@ ip64_flash_info(unsigned *fw)
         capacity = 1u << id[2];
     else return 0;
     if (capacity > (16u << 20) && !(n64_caps & CAP_ADDR32)) return 0;
+    /* Only enable writes for devices handled by N64cart ROM Manager.
+     * Confirm the firmware boundary independently before allowing erase. */
+    if (((id[0] == 0xc2 && id[1] == 0x20 && id[2] == 0x1b) ||
+        (id[0] == 0xef && id[1] == 0x40 && (id[2] == 0x20 ||
+         (id[2] >= 0x15 && id[2] <= 0x19)))) &&
+        *fw < capacity && pi_ready() && READ(FW_SIZE) == *fw)
+        writable_from = (*fw + 32767u) & ~32767u;
     return capacity;
 }
 
@@ -217,4 +225,129 @@ ip64_flash_read(unsigned addr, unsigned char *dst, unsigned len)
         len -= n;
     }
     return 1;
+}
+
+/* SPI operations are synchronous and always restore the original SYS_CTRL.
+ * Don't fetch IPL3 through the cart if PI or the ROM mapping is unavailable. */
+int ip64_flash_idle(void)
+{
+    unsigned ctrl, rejected = 0;
+    return pi_ready() && (!idle_ctrl || read_idle(&ctrl,&rejected) > 0);
+}
+
+int ip64_flash_writable(void) { return writable_from != 0; }
+
+/* One CS pulse, with the PI already owned and quad mode disabled. */
+static int
+command(unsigned ctrl, unsigned op, unsigned addr,
+        const unsigned char *page, unsigned *sr)
+{
+    unsigned i, n, v, tries, status;
+    unsigned width = n64_caps & CAP_ADDR32 ? 4 : 3;
+    if (!pi_ready()) return 0;
+    WRITE(SYS_CTRL, ctrl & ~CS_HIGH);
+    n = op == 5 ? 2 : (op == 6 || op == 4) ? 1 : 1 + width + (page ? 256 : 0);
+    for (i = 0; i < n; i++) {
+        if (!i) v = op;
+        else if (op == 5) v = 0;
+        else if (i <= width) v = (addr >> (8 * (width - i))) & 255;
+        else v = page[i - width - 1];
+        for (tries = 10000; tries; --tries) {
+            if (!pi_ready()) return 0;
+            status = READ(SSI_SR);
+            if (status == 1) break;
+        }
+        if (!tries || !pi_ready()) return 0;
+        WRITE(SSI_DR, v);
+        for (tries = 10000; tries; --tries) {
+            if (!pi_ready()) return 0;
+            status = READ(SSI_SR);
+            if (status == 2 || status == 3) break;
+        }
+        if (!tries || !pi_ready()) return 0;
+        v = READ(SSI_DR);
+        if (v > 255) return 0;
+    }
+    if (sr) *sr = v;
+    if (!pi_ready()) return 0;
+    WRITE(SYS_CTRL, ctrl);
+    return pi_ready();
+}
+
+/* Keep readers out while the chip is busy. Release PI between pages.
+ * Never replay a partially sent program or erase. */
+static int
+change(unsigned addr, const unsigned char *page)
+{
+    unsigned ctrl, rejected = 0, op, sr, tries;
+    int usb = n64_usb_active, ok = 0;
+    if (n64pi_bus_enter(&flash_owner)) return 0;
+    if (usb && !usb_irq(0)) goto leave;
+    if (read_idle(&ctrl, &rejected) <= 0 || !pi_ready()) goto leave;
+    ctrl &= ~QUAD;
+    WRITE(SYS_CTRL, ctrl);
+    op = page ? 0x02 : 0x20;
+    if (n64_caps & CAP_ADDR32) op |= page ? 0x10 : 0x01;
+    if (!command(ctrl, 5, 0, 0, &sr) || (sr & 1) ||
+        !command(ctrl, 6, 0, 0, 0) || !command(ctrl, 5, 0, 0, &sr) ||
+        (sr & 3) != 2 || !command(ctrl, op, addr, page, 0)) goto restore;
+    for (tries = 100000; tries; --tries) {
+        if (!command(ctrl, 5, 0, 0, &sr)) break;
+        if (!(sr & 1)) {
+            ok = !(sr & 2);
+            break;
+        }
+    }
+restore:
+    if (!pi_ready()) { ok = 0; goto leave; }
+    WRITE(SYS_CTRL, ctrl);
+    if (!ok) command(ctrl, 4, 0, 0, 0);
+    if (!pi_ready()) { ok = 0; goto leave; }
+    WRITE(SYS_CTRL, idle_ctrl);
+    if (!pi_ready() || read_idle(&ctrl, &rejected) <= 0) ok = 0;
+leave:
+    if (usb && !usb_irq(USB_IRQ_ENABLE)) ok = 0;
+    n64pi_bus_leave(&flash_owner);
+    return ok;
+}
+
+/* Unchanged pages need no programming. A transition from 0 to 1 requires
+ * an erase followed by restoring every non-blank page of the sector. */
+int
+ip64_flash_replace(unsigned addr, const unsigned char *src)
+{
+    unsigned char old[256];
+    unsigned i, j, dirty = 0, nonempty = 0, erase = 0;
+    if (!writable_from || !src || (addr & 4095) || addr < writable_from ||
+        addr > capacity - 4096) return 0;
+    for (i = 0; i < 4096; i += 256) {
+        if (!ip64_flash_read(addr+i, old, 256)) goto fail;
+        for (j = 0; j < 256; j++) {
+            unsigned v = src[i+j];
+            if (v != old[j]) dirty |= 1u << (i/256);
+            if (v != 255) nonempty |= 1u << (i/256);
+            if (v & ~old[j]) erase = 1;
+        }
+    }
+    if (!dirty) return 1;
+    if (!ip64_sector_begin()) return 0;
+    if (erase) {
+        if (!change(addr, 0)) goto failed_change;
+        dirty = nonempty;
+    }
+    for (i = 0; i < 4096; i += 256)
+        if ((dirty & (1u << (i/256))) && !change(addr+i, src+i)) goto failed_change;
+    ip64_sector_end();
+    for (i = 0; i < 4096; i += 256) {
+        if (!ip64_flash_read(addr+i, old, 256)) goto fail;
+        for (j = 0; j < 256; j++)
+            if (old[j] != src[i+j]) goto fail;
+    }
+    return 1;
+failed_change:
+    ip64_sector_end();
+fail:
+    writable_from = 0;
+    ip64_io_report("flash write disabled", addr, i, dirty);
+    return 0;
 }

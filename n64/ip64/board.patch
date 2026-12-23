@@ -99,7 +99,16 @@
  /**************************************************************************
   *									  *
   * 		 Copyright (C) 1989-1996 Silicon Graphics, Inc.		  *
-@@ -509,153 +510,25 @@
+@@ -130,7 +131,7 @@
+ 				 * set to (cachecolormask + 1)
+ 				 */
+ 
+-#ifdef R4600
++#if defined(R4600) || defined(IP64)
+ int	two_set_pcaches = 0;	/* xor bit for two-set cache selection */
+ #endif
+ #ifdef _VCE_AVOIDANCE
+@@ -509,153 +510,26 @@
  {
  	pfn_t fpage;	/* first free physical page */
  	__psunsigned_t newsp;
@@ -264,6 +273,7 @@
 +    boot_sidcache_size = boot_sdcache_size = boot_sicache_size = 0;
 +    cachecolorsize = 2;
 +    cachecolormask = 1;
++    vce_avoidance = 1;
 +    physmem = n64_ram_pages;
 +    maxclick = physmem - 1;
 +    pdaindr[0].pda = (pda_t *)pda_k0;
@@ -272,7 +282,7 @@
  	/*
  	 * wirepda, plug in exc handlers vecs, set interrupt stack
  	 * kernel starts handling exceptions in initmasterpda
-@@ -1637,25 +1510,6 @@
+@@ -1637,25 +1511,6 @@
  	/*
  	 * Allocate space for vme_ivec[] and vmevec_alloc[]
  	 */
@@ -298,7 +308,7 @@
  
  	/*
  	 * Allocate space for semaphore history.
-@@ -1817,30 +1671,6 @@
+@@ -1817,30 +1672,6 @@
   * devnm_to_dev
   * Convert 'dks?d?s?' to dev_t (i.e. a hwgraph vertex handle).
   */
@@ -329,7 +339,7 @@
  
  /* XXX- should operate on the graph, not the name.
   */
-@@ -1877,12 +1707,6 @@
+@@ -1877,12 +1708,6 @@
  devinit(void)
  {
  	extern int icode_file[];
@@ -342,7 +352,7 @@
  
  	if (is_specified(arg_initfile)) {
  		/*
-@@ -1909,239 +1733,23 @@
+@@ -1909,239 +1734,23 @@
  			      (char *) icode_file);
  	}
  
@@ -593,7 +603,7 @@
 +        hwgraph_chmod(tty, 0666);
 +        if (hwgraph_block_device_add(hwgraph_root,
 +                "disk/root", "iprd", &block) != GRAPH_SUCCESS)
-+            panic("IP64 cannot register romfs:/irix.efs");
++            panic("IP64 cannot register root disk");
 +        rootdev = vhdl_to_dev(block);
 +    }
  }
@@ -679,17 +689,6 @@
  #define MIN_FASTHZ	900
  #define DEF_FASTHZ	1200
  #define MAX_FASTHZ	1800
---- a/irix/kern/os/as/region.c
-+++ b/irix/kern/os/as/region.c
-@@ -1831,7 +1831,7 @@
- 	} else {
- 		flags = 0;
- 		pcolor = vcache2(c_prp, p_attr, apn); 
--#ifdef _VCE_AVOIDANCE
-+#if defined(_VCE_AVOIDANCE) || defined(IP64)
- 		vcolor = colorof(cvaddr);
- #else /* _VCE_AVOIDANCE */
- 		vcolor = NOCOLOR;
 --- a/irix/kern/ml/ml.h
 +++ b/irix/kern/ml/ml.h
 @@ -296,7 +296,7 @@
@@ -906,36 +905,27 @@
  	}
 --- a/irix/kern/os/kopt.c
 +++ b/irix/kern/os/kopt.c
-@@ -164,6 +164,10 @@
+@@ -164,6 +164,11 @@
  
  char arg_kernname[100];		/* arcs pathnames can be very long */	
  
 +#ifdef IP64
 +char arg_videotiming[16];
 +char arg_videodepth[16];
++char arg_rootrw[4];
 +#endif
  #ifdef IP32
  char arg_ec0mode[5];
  char arg_bump_leds[4];
-@@ -360,6 +364,10 @@
+@@ -360,6 +365,11 @@
  	{ "mrconfig", arg_mrconfig, sizeof(arg_mrconfig), 1, },
  	{ "netmask", arg_netmask, sizeof(arg_netmask), 1, },
  	{ "kernname", arg_kernname, sizeof(arg_kernname), 1, },
 +#ifdef IP64
 +	{ "videotiming", arg_videotiming, sizeof(arg_videotiming), 0, },
 +	{ "videodepth", arg_videodepth, sizeof(arg_videodepth), 0, },
++	{ "rootrw", arg_rootrw, sizeof(arg_rootrw), 0, },
 +#endif
  #ifdef IP32
  	{ "ec0mode",	 arg_ec0mode,	  sizeof(arg_ec0mode),	   1, },
  	{ "bump_leds", arg_bump_leds, sizeof(arg_bump_leds), 0, },
---- a/irix/kern/os/elf.c
-+++ b/irix/kern/os/elf.c
-@@ -367,5 +367,7 @@
- 	 * if size breaks avail[rs]mem limits.
- 	 */
--#ifdef _VCE_AVOIDANCE
-+#if defined(_VCE_AVOIDANCE) || defined(IP64)
-+	/* pas_addstackexec remaps these pages directly into the user
-+	 * stack. Keep the same D-cache index on the VR4300. */
- 	vwinadr = kvpalloc(size, VM_VACOLOR | VM_VM,
- 			colorof((DEFUSRSTACK_32 - ctob(size))));

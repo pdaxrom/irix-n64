@@ -31,6 +31,54 @@ Skip the fetch with an existing checkout at the pinned revision. Set `ARES` to i
 
 The UART model schedules characters at 115200 8N1, with a 32-byte RX FIFO, a 4 KiB TX ring, a TX FIFO and the shared cartridge interrupt. It feeds commands after seeing prompts. The firmware menu, RP2040 execution, precise FIFO interrupt thresholds, SSI delays, a physical USB link, save devices and analog behavior are outside this boot test. The console's sector layout and warm restart state can differ. The upstream PI warning on the first UART status read reflects the posted write and bus latch. The guest still has to pass all output checks.
 
+### ROMFS test
+
+Run `make ares-romfs` with both the minimal root inputs and the
+[IRIX 6.2 development media](../dev/README.md#inputs). The test creates a
+private 128 MiB cartridge with a fragmented `irix.efs` and a second EFS at
+`dev/sdk.efs`. It selects the second image through the SRAM boot record.
+The emulator implements write enable, busy status, sector erase and page
+programming. The ROMFS and power tests can update the private NOR copy. Each output flash file
+is created separately and the test removes temporary files on exit.
+
+1. Write files under `/romfs` and check that the selected image and its
+   parent resist destructive operations. Compare both EFS files with the
+   inputs byte for byte.
+2. Boot the saved flash in a fresh process. Read the files and require
+   zero erases and page programs.
+3. Request `rootrw=1`, write through EFS, test the raw image lock again
+   and run `halt` through the IRIX shutdown scripts. Extract the selected file and check
+   the clean superblock and saved data using `efscat`. Compare the other
+   EFS with its original.
+4. Reboot read-only, check the saved data and require write rejection and
+   zero NOR updates.
+
+The four UART logs and SPI counters are in `out/dev/romfs-test/`.
+This test models the NOR protocol. Erase times, power failure and wear on
+real flash are outside its scope.
+
+### Power tests
+
+`make -j4 ares-power` runs four cases with the normal ROM and 8 MiB of
+RDRAM. UART logs and traces go to `out/ip64-ares/*-power-*`.
+
+* Write a file on a disposable writable EFS and run `sync && reboot`.
+  Check the jump to SP DMEM, the IPL2 register values, the PI mapping
+  and the USB shutdown. Require two kernel boots and two shells in one
+  emulator process. Read the file back, run `halt`, then check the clean
+  superblock and file contents independently with `efscat`.
+* Log in on UART with the multiuser test account and run
+  `shutdown -y -g0 -i0`. Builds without USB use the single-user shell.
+* Assert the VR4300 pre-NMI line from an idle shell.
+* Assert the same line during a NOR erase on a writable EFS. Check that
+  all 16 pages in the test sector are programmed in order and no further
+  sector is erased.
+
+Both RESET cases require VI and USB to stop within the 200 ms budget
+used by libdragon. The test ends at the wait for hardware reset. It
+does not emulate the subsequent physical NMI, RP2040 execution or real
+flash programming delays.
+
 ### USB control transfers
 
 Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latch, the RP2040 register aliases, the byte swap option, DPRAM and a shared interrupt with the UART. The host resets the bus, reads the device descriptor, assigns address 5 and fetches the configuration header, the 79-byte configuration in two packets and the UTF-16 MAC string. It selects configuration 1, sets the directed and broadcast packet filter and reads the link and speed notifications on EP3. The test checks 24 events, including the delayed address change, endpoint controls and completion interrupts. The timing is synthetic. No traffic leaves the emulator.

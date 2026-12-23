@@ -6,8 +6,9 @@ define expect-kernel
     quit 1
   end
 end
+# Userspace must run with PIF pre-NMI (0x1000) enabled in both UART modes.
 define check-user
-  if $pc != $arg0 || ($sr & 0xff1f) != ($mode == 7 ? 0x8911 : 0x8111)
+  if $pc != $arg0 || ($sr & 0xff1f) != ($mode == 7 ? 0x9911 : 0x9111)
     printf "Unexpected user PC %lx or Status %x\n", $pc, $sr
     quit 1
   end

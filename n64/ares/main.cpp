@@ -67,9 +67,10 @@ struct Host : ares::Platform {
 
 #include "usb.hpp"
 #include "multi.hpp"
+#include "sdk.hpp"
 
 // N64cart fw/n64_pi.c transfers 32-bit registers as high then low halves.
-// The SSI engine accepts only identification and read commands.
+// Writes are confined to the private in-memory copy of the test cartridge.
 struct Cart : n::PIDevice {
   std::vector<u8> flash;
   std::string rx, input, line;
@@ -82,8 +83,18 @@ struct Cart : n::PIDevice {
   unsigned peak = 0, irqs = 0;
   unsigned reg = 0, word = 0, half = 0, control = 0, sys = 17;
   unsigned pos = 0, cmd = 0, addr = 0, reply = 0, bytes = 0, transfers = 0;
+  const char *romfsTest = nullptr;
+  enum class Power { None, Reboot, Shutdown, Reset } power = Power::None;
+  unsigned boots = 0, resets = 0, usbStops = 0, warmIPL = 0, shells = 0;
+  u64 resetAt = 0;
+  unsigned resetSector = 0, resetPages = 0;
+  bool halted = false, waiting = false, powerRW = false, persisted = false;
+  bool wel = false;
+  unsigned busy = 0, erases = 0, programs = 0;
+  u8 page[256];
   bool ready = false, pending = false, panic = false, done = false;
   unsigned prompts = 0;
+  SdkTransfer sdk;
   char mode = 'P';
   bool legacy = false;
   EchoPeer::TimeMode timeMode = EchoPeer::TimeMode::None;
@@ -103,6 +114,33 @@ struct Cart : n::PIDevice {
     auto file = vfs::disk::open(path, vfs::read);
     if (!file || file->size() != 128 << 20) fail("Expected the 128 MiB ROMFS fixture");
     flash.assign(file->data(), file->data() + file->size());
+    if (auto p = std::getenv("IP64_POWER")) {
+      if (!std::strcmp(p,"reboot")) power = Power::Reboot;
+      else if (!std::strcmp(p,"shutdown")) power = Power::Shutdown;
+      else if (!std::strcmp(p,"reset")) power = Power::Reset;
+      else fail("Unknown power test");
+    }
+    romfsTest = std::getenv("IP64_ROMFS");
+    if (romfsTest && std::strcmp(romfsTest,"write") && std::strcmp(romfsTest,"verify") &&
+        std::strcmp(romfsTest,"rw") && std::strcmp(romfsTest,"ro")) fail("Unknown ROMFS test");
+    if (auto rootPath = std::getenv("IP64_ROOT")) {
+      auto p = consoles.sram;
+      std::memcpy(p,IP64_ENV_MAGIC,8);
+      auto value = std::string("root=") + rootPath;
+      powerRW = power == Power::Reboot || power == Power::Reset;
+      if (powerRW || (romfsTest && !std::strcmp(romfsTest,"rw"))) {
+        value += '\0';
+        value += "rootrw=1";
+      }
+      unsigned n = value.size()+2;
+      if (n > IP64_ENV_CAPACITY) fail("Test root path too long");
+      std::memcpy(p+16,value.c_str(),n-1);
+      unsigned crc = ip64_env_crc32(p+16,n);
+      for (int j=0; j<4; j++) {
+        p[8+j] = n >> (24-8*j);
+        p[12+j] = crc >> (24-8*j);
+      }
+    }
   }
 
   void irq() {
@@ -170,7 +208,13 @@ struct Cart : n::PIDevice {
     }
   }
 
+  void preNMI() {
+    resetAt = n::cpu.profile.cpuCycles;
+    n::cpu.setInterruptPending(n::CPU::Interrupt::Reset, true);
+  }
+
   void output(char c) {
+    if (sdk.dir && sdk.payload(c)) return;
     std::putchar((unsigned char)c);
     if (c == '\r' || c == '\n') {
       if (line.starts_with("P0 3s:") && mode != 'T') {
@@ -181,13 +225,55 @@ struct Cart : n::PIDevice {
       if ((line.starts_with("PANIC:") && !line.starts_with("PANIC: init died")) ||
           line.starts_with("IP64 PID 1 ra=") || line.starts_with("FAULT ") ||
           line.starts_with("IP64 sample failed")) panic = true;
+      if (line.starts_with("IRIX 6.5.7m o32 IP64")) ++boots;
+      if (power == Power::Reset && !powerRW && line == "RESET-READY" && !resetAt) preNMI();
+      if (line == "WARM-PERSISTED" && boots == 2) persisted = true;
+      if (line == "IP64 RESET pre-NMI") ++resets;
+      if (line == "IP64 halted") halted = true;
+      if (line == "IP64 waiting for RESET") waiting = true;
+      if (power != Power::None && (halted || waiting)) done = true;
       if (line == "ARES-DONE" || line == "# ARES-DONE") done = true;
+      if (sdk.dir) sdk.header(line);
+      if (romfsTest) {
+        if (line == "ROMFS-FAILED" || line == "# ROMFS-FAILED") fail("Guest ROMFS test failed");
+        if (!std::strcmp(romfsTest,"rw") && line == "IP64 halted") done = true;
+      }
       // One copy from the tty echo, one from the foreground cat.
       if (multi && line == "uartcat" && ++consoles.catLines == 2) receive("\003");
       line.clear();
       std::fflush(stdout);
     } else {
       line += c;
+      if (power != Power::None) {
+        if (!consoles.root.empty()) {
+          if (line.find(consoles.root) != std::string::npos) fail("Password echoed on UART");
+          if (line == "IRIS console login: " && ++consoles.logins == 1) receive("root\r");
+          if (line == "Password:") receive((consoles.root + "\r").c_str());
+        }
+        if (line == "# " && boots > shells) {
+          ++shells;
+          if (power == Power::Reset)
+            receive(powerRW ? "echo RESET-DATA >/proof && sync\r" : "echo RESET-READY\r");
+          else if (power == Power::Shutdown) receive("shutdown -y -g0 -i0\r");
+          else if (powerRW)
+            receive(boots == 1 ? "echo WARM-PERSISTED >/proof && sync && reboot\r" : "cat /proof && halt\r");
+          else receive(boots == 1 ? "sync && reboot\r" : "halt\r");
+        }
+        return;
+      }
+      if (romfsTest && line == "# " && !prompts) {
+        ++prompts;
+        receive((std::string("/sbin/sh /sdk/cart-test ") + romfsTest +
+            " && echo ARES-DONE || echo ROMFS-FAILED\r").c_str());
+        return;
+      }
+      if (romfsTest) return;
+      if (sdk.dir && line == "# " && !prompts) {
+        ++prompts;
+        receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
+        return;
+      }
+      if (sdk.dir) return;
       if (multi) {
         if (line.find(consoles.root) != std::string::npos || line.find(consoles.user) != std::string::npos)
           fail("Password echoed on UART");
@@ -248,6 +334,36 @@ struct Cart : n::PIDevice {
     }
   }
 
+  void commitSpi() {
+    if (!pos) return;
+    if (cmd == 6 || cmd == 4) {
+      if (busy || pos != 1) fail("Bad WREN/WRDI");
+      wel = cmd == 6;
+    } else if (cmd == 0x21 || cmd == 0x12) {
+      unsigned size = cmd == 0x21 ? 4096 : 256;
+      if (!(romfsTest || powerRW) || !wel || busy || addr < 65536 || addr > flash.size()-size ||
+          addr % size || pos != (cmd == 0x21 ? 5 : 261)) fail("Unsafe SPI write");
+      if (cmd == 0x21) {
+        std::memset(flash.data()+addr,255,size);
+        erases++;
+        // Assert IP4 during an erase, while the guest has PI locked. The
+        // first modified sector on the test EFS has 16 nonblank pages.
+        if (power == Power::Reset && shells) {
+          if (resetAt) fail("New NOR erase after RESET");
+          resetSector = addr;
+          preNMI();
+        }
+      } else {
+        if (resetAt && powerRW && addr != resetSector + 256 * resetPages++)
+          fail("Unexpected page after RESET");
+        for (unsigned i=0;i<size;++i) flash[addr+i] &= page[i];
+        programs++;
+      }
+      wel = false;
+      busy = 2;
+    }
+  }
+
   void spi(unsigned byte) {
     if (sys & 17 || ready) fail("Invalid SSI transaction");
     ready = true;
@@ -256,7 +372,17 @@ struct Cart : n::PIDevice {
       cmd = byte;
       addr = 0;
       ++transfers;
-      if (cmd != 0x9f && cmd != 0x0c && cmd != 0x0b) fail("Unexpected flash opcode");
+      if (busy && cmd != 5) fail("Command while NOR busy");
+      if (cmd != 0x9f && cmd != 0x0c && cmd != 0x0b &&
+          !((romfsTest || powerRW) && (cmd == 6 || cmd == 4 || cmd == 5 || cmd == 0x21 || cmd == 0x12)))
+        fail("Unexpected flash opcode");
+    } else if (cmd == 5) {
+      reply = (wel ? 2 : 0) | (busy ? 1 : 0);
+      if (busy) --busy;
+    } else if (cmd == 0x21 || cmd == 0x12) {
+      if (pos <= 4) addr = (addr << 8) | byte;
+      else if (pos < 261) page[pos-5] = byte;
+      else fail("Oversized NOR page program");
     } else if (cmd == 0x9f) {
       static constexpr u8 id[] = {0, 0xc2, 0x20, 0x1b};
       if (pos < sizeof(id)) reply = id[pos];
@@ -340,6 +466,11 @@ struct Cart : n::PIDevice {
 
   void write(unsigned data) {
     if (reg == USB_CTRL || reg >= CartUSB::ramBase) {
+      if (reg == USB_CTRL && (data & 1) && usb.stage) {
+        if (usb.ctl || usb.stage != usb.serviced || usb.stage < CartUSB::enumeration)
+          fail("USB reset before quiescence");
+        ++usbStops;
+      }
       ++usbWrites;
       usb.write(reg, data);
       irq();
@@ -360,6 +491,7 @@ struct Cart : n::PIDevice {
       break;
     case 0x0c:
       if ((data ^ sys) & ~17u) fail("Flash access changed the cartridge save mode");
+      if (data & 1) commitSpi();
       sys = data;
       if (sys & 1) pos = 0, ready = stall = false;
       break;
@@ -386,7 +518,7 @@ struct Cart : n::PIDevice {
     if (reg >= IP64_ENV_PI && reg < IP64_ENV_PI + IP64_ENV_BYTES) {
       auto offset = reg - IP64_ENV_PI + 2 * half++;
       if (offset + 2 > IP64_ENV_BYTES) fail("SRAM read out of range");
-      return multi ? u16(consoles.sram[offset] << 8 | consoles.sram[offset+1]) : u16(0);
+      return u16(consoles.sram[offset] << 8 | consoles.sram[offset+1]);
     }
     if (!half++) { word = read(); return u16(word >> 16); }
     return u16(word);
@@ -524,9 +656,11 @@ struct Trace {
 };
 
 int main(int argc, char** argv) {
-  if ((argc != 6 && argc != 13 && argc != 15) || std::strlen(argv[4]) != 1 || !std::strchr("PRICTFUM", *argv[4]))
-    fail("usage: ip64 pif.ntsc.rom irix.z64 cart.bin P|R|I|C|T|F|U|M read_cycles [save restore lookup vn_call splhi copy_locked_page page_copy [elf_call kvpalloc]]");
-  n::cartReadCycles = std::strtoul(argv[5], nullptr, 10);
+  bool demo = (argc == 5 || argc == 6) && !std::strcmp(argv[3], "--demo");
+  if (!demo && ((argc != 6 && argc != 13 && argc != 15) || std::strlen(argv[4]) != 1 || !std::strchr("PRICTFUM", *argv[4])))
+    fail("usage: ip64 pif.ntsc.rom irix.z64 cart.bin P|R|I|C|T|F|U|M read_cycles [save restore lookup vn_call splhi copy_locked_page page_copy [elf_call kvpalloc]]\n"
+         "       ip64 pif.ntsc.rom sample.z64 --demo bars|tiles|onetri [output.png]");
+  n::cartReadCycles = demo ? 250 : std::strtoul(argv[5], nullptr, 10);
   if (!n::cartReadCycles || n::cartReadCycles > 1000) fail("Invalid PI read latency");
   Trace trace;
   if (argc >= 13) {
@@ -550,6 +684,8 @@ int main(int argc, char** argv) {
   host.files->setAttribute("region", "NTSC");
   host.files->setAttribute("cic", "CIC-NUS-6102");
   Cart cart;
+  cart.sdk.dir = std::getenv("IP64_SDK");
+  BuildMemory memory;
   trace.inject = *argv[4] == 'F';
   cart.mode = trace.inject ? 'R' : *argv[4];
   auto rom = host.files->read("program.rom");
@@ -574,16 +710,16 @@ int main(int argc, char** argv) {
     if (cart.rebind && !cart.dhcp) fail("Rebinding requires DHCP");
     if (cart.dhcp && !cart.routed) fail("DHCP requires the routed network test");
   }
-  if (!cart.legacy && !std::strchr("PIUM", *argv[4])) fail("Select P, I, U or M for the normal kernel");
-  cart.load(argv[3]);
+  if (!demo && !cart.legacy && !std::strchr("PIUM", *argv[4])) fail("Select P, I, U or M for the normal kernel");
+  if (!demo) cart.load(argv[3]);
   ares::Node::System node;
   if (!n::load(node, "[Nintendo] Nintendo 64 (NTSC)")) fail("Failed to load N64");
   n::system.expansionPak = true;
   n::cartridgeSlot.port->allocate();
   n::cartridgeSlot.port->connect();
-  n::pi.attach(cart, 0);
+  if (!demo) n::pi.attach(cart, 0);
   if (auto path = std::getenv("IP64_MULTI"); path && *path) {
-    cart.multi = true;
+    cart.multi = cart.power == Cart::Power::None;
     if (auto login = std::getenv("IP64_TELNET"); login && *login) {
       if (!std::strcmp(login, "root")) cart.telnetRoot = true;
       else if (std::strcmp(login, "user")) fail("Unknown Telnet test account");
@@ -601,8 +737,12 @@ int main(int argc, char** argv) {
   // With no Vulkan backend the frontend owns the extra bits of RDRAM.
   std::vector<u8> hidden(n::rdram.ram.size / 2);
   n::rdram.hidden.data = hidden.data();
+  if (demo) return testDemo(argv[4], argv[5]);
   // Waiting for T2 without terminal traffic adds idle-loop instructions.
   auto budget = cart.multi ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
+  if (cart.power != Cart::Power::None) budget = 1800000000ull;
+  if (cart.sdk.dir) budget = 10000000000ull;
+  if (cart.romfsTest) budget = 900000000ull;
   if (cart.timeMode == EchoPeer::TimeMode::Offline || cart.timeMode == EchoPeer::TimeMode::Retry)
     budget += 700000000ull;
   for (unsigned long long i = 0; i < budget; ++i) {
@@ -611,9 +751,19 @@ int main(int argc, char** argv) {
     if (cart.watchPage && !cart.faultArmed && u32(n::cpu.scc.epc) == 0x43956c &&
         n::cpu.scc.cause.exceptionCode == 2 && u32(n::cpu.scc.badVirtualAddress) == 0x43956c)
       cart.faultArmed = true;
+    if (cart.power != Cart::Power::None && u32(n::cpu.ipu.pc) == 0xa4000040 && cart.shells) {
+      if (u32(n::cpu.ipu.r[21].u64) != 1 || u32(n::cpu.ipu.r[20].u64) != 1 ||
+          cart.sys != 17 || cart.wel || cart.busy || cart.control & RX_IRQ || cart.usb.ctl)
+        fail("Invalid warm IPL3 handoff");
+      if (++cart.warmIPL > 1) fail("Unexpected extra IPL3 restart");
+      std::fprintf(stderr,"Warm IPL3 entry verified\n");
+    }
+    if (cart.resetAt && n::cpu.profile.cpuCycles - cart.resetAt > 93750000 / 5)
+      fail("RESET exceeded the 200 ms pre-NMI budget");
     if (trace.save) trace.step(n::cpu.ipu.pc);
     if (trace.alloc && (u32(n::cpu.ipu.pc) == trace.alloc || u32(n::cpu.ipu.pc) == trace.execReturn))
       trace.execStack(n::cpu.ipu.pc);
+    if (memory.node && cart.prompts && !(i & 65535)) memory.sample();
     if (trace.call && cart.prompts == 1) trace.vnode(n::cpu.ipu.pc);
     if (cart.prompts && (u32(n::cpu.ipu.pc) == 0xfb63ea8 || u32(n::cpu.ipu.pc) == 0xfb63eb8)
         && u32(n::cpu.ipu.r[3].u64) == 0x10006720) trace.got(cart.prompts);
@@ -637,6 +787,33 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "insn=%llu pc=%08x count=%08x spi=%u bytes=%u\n", i,
                    unsigned(n::cpu.ipu.pc), unsigned(n::cpu.scc.count), cart.transfers, cart.bytes);
       if (cart.panic || cart.done) break;
+    }
+  }
+  memory.report();
+  if (cart.power != Cart::Power::None) {
+    bool reboot = cart.power == Cart::Power::Reboot;
+    bool reset = cart.power == Cart::Power::Reset;
+    std::fprintf(stderr,"Power: boots=%u shells=%u IPL3=%u pre-NMI=%u USB stops=%u reset cycles=%llu\n",
+      cart.boots,cart.shells,cart.warmIPL,cart.resets,cart.usbStops,
+      (unsigned long long)(cart.resetAt ? n::cpu.profile.cpuCycles-cart.resetAt : 0));
+    if (reset && (!cart.resetAt || n::vi.active() || (cart.powerRW && cart.resetPages != 16)))
+      fail("Incomplete pre-NMI shutdown");
+    if (cart.panic || (reboot && cart.powerRW && !cart.persisted) ||
+        cart.boots != 1u + reboot || cart.shells != cart.boots ||
+        cart.warmIPL != reboot || cart.resets != reset || cart.waiting != reset ||
+        cart.halted == reset || cart.sys != 17 || cart.wel || cart.busy || cart.control & RX_IRQ)
+      fail("Incomplete power test");
+  }
+  if (cart.romfsTest || cart.powerRW) {
+    std::fprintf(stderr,"NOR erase=%u program=%u\n",cart.erases,cart.programs);
+    if (cart.wel || cart.busy) fail("NOR left busy or write-enabled");
+    if (cart.done && !cart.panic && (cart.power == Cart::Power::Reboot ||
+        (cart.romfsTest && (!std::strcmp(cart.romfsTest,"write") || !std::strcmp(cart.romfsTest,"rw"))))) {
+      if (!cart.programs || !cart.erases) fail("Expected NOR erase and program");
+      auto path = std::getenv("IP64_FLASH_OUT");
+      auto out = path ? std::fopen(path,"wbx") : nullptr;
+      if (!out || std::fwrite(cart.flash.data(),1,cart.flash.size(),out) != cart.flash.size()
+          || std::fclose(out)) fail("Cannot save test cartridge");
     }
   }
   if (cart.multi) {
@@ -676,6 +853,9 @@ int main(int argc, char** argv) {
   if (cart.mode == 'M' || (cart.mode == 'U' && usb && !std::strcmp(usb, "0"))) {
     std::fprintf(stderr, "USB writes=%u events=%u\n", cart.usbWrites, cart.usb.stage);
     if (cart.usbWrites || cart.usb.stage || cart.usb.pending()) fail("Masked USB controller was used");
+  } else if (cart.mode == 'U' && (cart.halted || cart.waiting)) {
+    if (cart.usbStops != cart.boots || cart.usb.ctl || cart.usb.stage || cart.usb.pending())
+      fail("USB not shut down");
   } else if (cart.mode == 'U') {
     std::fprintf(stderr, "USB events=%u serviced=%u\n", cart.usb.stage, cart.usb.serviced);
     if (cart.usb.serviced < CartUSB::enumeration || cart.usb.serviced != cart.usb.stage ||

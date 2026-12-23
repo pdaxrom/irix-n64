@@ -1,0 +1,254 @@
+--- a/halt
++++ b/halt
+@@ -7,56 +7,6 @@
+ #
+ # $Revision: 1.11 $"
+ 
+-# I18N
+-# ----------------------------------------------------------------------------
+-ask() {
+-#! ask msg default
+-#!  default should be 0 for "no", "yes" otherwise
+-#!  returns 0 for "no", otherwise "yes"
+-#!  because this script is using the -e shell option
+-#!    ask returns it's status via the 'ret' variable.
+-
+-yesstr=`gettxt ${msgfile}:171 "yes"`
+-nostr=`gettxt ${msgfile}:172 "no"`
+-choicefmt=`gettxt ${msgfile}:169 "(%s/%s)"`
+-defaultfmt=`gettxt ${msgfile}:170 "[%s]"`
+-shortyes=`echo $yesstr | cut -c1`
+-shortno=`echo $nostr | cut -c1`
+-
+-fmt=${choicefmt}${defaultfmt}
+-if [ $2 -eq 0 ]
+-then
+-	str=`printf "${choicefmt}${defaultfmt} : " "$yesstr" "$nostr" "$nostr"`
+-else
+-	str=`printf "${choicefmt}${defaultfmt} : " "$yesstr" "$nostr" "$yesstr"`
+-fi
+-printf "%s%s" "$1" "$str"
+-
+-read ans
+-
+-# convert answer to lowercase
+-ans=`echo $ans | tr '[A-Z]' '[a-z]'`
+-
+-case "$ans" in
+-	${yesstr}*)	ret=1
+-			;;
+-	${nostr}*)	ret=0
+-			;;
+-	${shortyes}*)	ret=1
+-			;;
+-	${shortno}*)	ret=0
+-			;;
+-	*)		ret=$2
+-			;;
+-esac
+-
+-return 0
+-} # End of ask
+-
+-ret=0
+-msgfile=uxsgicore
+-# ----------------------------------------------------------------------------
+-
+ poweroff=
+ case $1 in
+ 	-p )
+@@ -66,15 +16,12 @@
+ 
+ if test -n "$REMOTEHOST"
+ then
+-	hostn=`hostname -s`
+-	fmt=`gettxt ${msgfile}:721 "Halt %s ? "`
+-	str=`printf "${fmt}" "${hostn}"`
+-	ask "${str}" 0
+-	if [ ${ret} -eq 0 ]
+-	then
+-		echo `gettxt ${msgfile}:722 "'Halt' cancelled."`
+-		exit 0
+-	fi
++	echo "Halt `/sbin/uname -n`?  \\c"
++	read reply
++	case "$reply" in
++	[yY]*) ;;
++	*) echo "'Halt' cancelled."; exit 0 ;;
++	esac
+ fi
+ 
+ /etc/shutdown -y -g0 -i0 $poweroff
+--- a/reboot
++++ b/reboot
+@@ -6,7 +6,7 @@
+ # $Revision: 1.11 $"
+ 
+ if test -n "$REMOTEHOST"; then
+-	echo "Reboot `hostname -s`?  \c"
++	echo "Reboot `/sbin/uname -n`?  \c"
+ 	read reply
+ 	case "$reply" in
+ 	[yY]*)
+--- a/shutdown
++++ b/shutdown
+@@ -18,64 +18,8 @@
+ # for commands invoked by relative name
+ PATH=/usr/sbin:/usr/bsd:/sbin:/usr/bin:/bin:/etc:/usr/etc:/usr/bin/X11
+ 
+-# I18N
+-# ----------------------------------------------------------------------------
+-ask() {
+-#! ask msg default
+-#!  default should be 0 for "no", "yes" otherwise
+-#!  returns 0 for "no", otherwise "yes"
+-
+-yesstr=`gettxt ${msgfile}:171 "yes"`
+-nostr=`gettxt ${msgfile}:172 "no"`
+-choicefmt=`gettxt ${msgfile}:169 "(%s/%s)"`
+-defaultfmt=`gettxt ${msgfile}:170 "[%s]"`
+-shortyes=`echo $yesstr | cut -c1`
+-shortno=`echo $nostr | cut -c1`
+-
+-fmt=${choicefmt}${defaultfmt}
+-if [ $2 -eq 0 ]
+-then
+-	str=`printf "${choicefmt}${defaultfmt} : " "$yesstr" "$nostr" "$nostr"`
+-else
+-	str=`printf "${choicefmt}${defaultfmt} : " "$yesstr" "$nostr" "$yesstr"`
+-fi
+-printf "%s%s" "$1" "$str"
+-
+-read ans
+-
+-# convert answer to lowercase
+-ans=`echo $ans | tr '[A-Z]' '[a-z]'`
+-
+-case "$ans" in
+-	${yesstr}*)	ret=1
+-			;;
+-	${nostr}*)	ret=0
+-			;;
+-	${shortyes}*)	ret=1
+-			;;
+-	${shortno}*)	ret=0
+-			;;
+-	*)		ret=$2
+-			;;
+-esac
+-
+-return ${ret}
+-} # End of ask
+-
+-msgfile=uxsgicore
+-# ----------------------------------------------------------------------------
+-
+-#	Check the user id.
+-if [ -x /usr/bin/id ]
+-then
+-	eval `id  |  sed 's/[^a-z0-9=].*//'`
+-	if [ "${uid:=0}" -ne 0 ]
+-	then
+-	        printf "`gettxt ${msgfile}:710 '%s:  Only root can run /etc/shutdown.'`\n" $0
+-		exit 2
+-	fi
+-fi
+-
++# IP64 installs the administration scripts mode 0700. The minimal
++# images omit the locale catalogs, id, who and availability monitor.
+ grace=60
+ askconfirmation=yes
+ initstate=0
+@@ -90,7 +34,7 @@
+ 		;;
+ 	-i[2345] )
+ 		initstate=`expr "$1" : '-i\(.*\)'`
+-		printf "`gettxt ${msgfile}:711 '%s:  Initstate $initstate is not for system shutdown'`\n" $0
++		echo "Initstate $initstate is not for system shutdown"
+ 		exit 1
+ 		;;
+ 	-y )
+@@ -100,11 +44,11 @@
+ 		poweroff=yes
+ 		;;
+ 	-* )
+-		printf "`gettxt ${msgfile}:712 'Illegal flag argument \'%s\''`\n" $1
++		echo "Illegal flag argument '$1'"
+ 		exit 1
+ 		;;
+ 	* )
+-		printf "`gettxt ${msgfile}:713 'Usage:  %s [ -y ] [ -g<grace> ] [ -i<initstate> ]'`\n" $0
++		echo "Usage: $0 [ -y ] [ -g<grace> ] [ -i<initstate> ]"
+ 		exit 1
+ 	esac
+ 	shift
+@@ -113,7 +57,7 @@
+ #
+ # ask shutdown reason as soon as possible
+ #
+-/usr/etc/amsdreasons -i ${initstate}
++[ ! -x /usr/etc/amsdreasons ] || /usr/etc/amsdreasons -i ${initstate}
+ 
+ #
+ # IRIX does not provide /etc/bupscd. However, the following lines could
+@@ -140,7 +84,7 @@
+ 	. /etc/TIMEZONE
+ fi
+ 
+-printf "%s" "`gettxt ${msgfile}:715 'Shutdown started.     '`"
++echo "Shutdown started.     \\c"
+ date
+ 
+ sync
+@@ -148,12 +92,13 @@
+ 
+ trap "exit 1"  1 2 15
+ 
+-a="`who  |  wc -l`"
++a=0
++if [ -x /sbin/who ]; then a=`/sbin/who | wc -l`; fi
+ if [ ${a} -gt 1  -a  ${grace} -gt 0 ]
+ then
+ 	if [ -x /sbin/wall ]
+ 	then
+-		printf "`gettxt ${msgfile}:716 'The system will be shut down in %s seconds.\nPlease log off now.\n'`" "${grace}"| \
++		echo "The system will be shut down in ${grace} seconds. Please log off now." | \
+ 			/sbin/wall &
+ 	fi
+ 	sleep ${grace}
+@@ -161,7 +106,7 @@
+ 
+ if [ -x /sbin/wall ]
+ then
+-	echo `gettxt ${msgfile}:717 "THE SYSTEM IS BEING SHUT DOWN! Log off now."` | /sbin/wall &
++	echo "THE SYSTEM IS BEING SHUT DOWN! Log off now." | /sbin/wall &
+ fi
+ 
+ if [ ${grace} -gt 60 ]
+@@ -173,8 +118,12 @@
+ 
+ if [ ${askconfirmation} ]
+ then
+-	ask "`gettxt ${msgfile}:718 'Do you want to continue with the shutdown ? '`" 0
+-	b=$?
++	echo "Do you want to continue with the shutdown? (yes/no) [no] \\c"
++	read reply
++	case "$reply" in
++	[yY]*) b=1 ;;
++	*) b=0 ;;
++	esac
+ else
+ 	b=1
+ fi
+@@ -183,9 +132,9 @@
+ then
+ 	if [ -x /sbin/wall ]
+ 	then
+-		echo `gettxt ${msgfile}:719 "False Alarm:  The system will not be brought down."` | /sbin/wall
++		echo "False Alarm: The system will not be brought down." | /sbin/wall &
+ 	fi
+-	echo `gettxt ${msgfile}:720 'Shut down aborted.'`
++	echo "Shut down aborted."
+ 	exit 1
+ fi
+ if [ "$poweroff" = yes -a "$initstate" = "0" ]

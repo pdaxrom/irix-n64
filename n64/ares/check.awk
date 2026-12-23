@@ -58,12 +58,18 @@ multi && /^kbd3: led=0x05 / { leds = 1 }
 /^INIT: SINGLE USER MODE$/ { shell = 1 }
 / bin -> sbin$/ { binlink = 1 }
 / console -> \.\.\/hw\/console$/ { consolelink = 1 }
-/^cat +echo +grep +ls +sh +sulogin +wc$/ { binlist = 1 }
+/^# ls \/bin$/ { inBin = 1; next }
+inBin && /^# / { inBin = 0 }
+inBin {
+    for (i = 1; i <= NF; ++i) bin[$i] = 1
+    binlist = bin["cat"] && bin["echo"] && bin["grep"] && bin["ls"] && bin["sh"] &&
+        bin["sulogin"] && bin["wc"] && bin["sync"] && bin["halt"] && bin["reboot"] && bin["shutdown"]
+}
 /^0$/ { division = 1 }
 /^IP64 stack policy=/ { policy = $3 }
 /^EFS root mounted read-only / { root = 1 }
 /^# ls$/ { first = 1; next }
-first && /^bin +dev +etc +hw +lib +sbin +tmp +usr +var$/ { listed = 1 }
+first && /^bin +dev +etc +hw +lib +(romfs +)?sbin +tmp +usr +var$/ { listed = 1 }
 first && /^# / { first = 0 }
 /^IRIX IRIS .* IP64$/ { uname = 1 }
 /^42$/ { expr = 1 }
@@ -102,7 +108,7 @@ first && /^# / { first = 0 }
 /^IP64 I\/O recovered / { recovered++ }
 /^IP64 I\/O EFS block .*status=00000005 / { eio++ }
 /^PANIC: init died \(why = 2, what = 0xa\) image=init code=5$/ && (io == "persistent" || io == "stuck") { bus = 1; next }
-/^IP64 PID 1 epc=43956c exact=43956c badva=43956c cause=8 sr=8933$/ { miss = 1 }
+/^IP64 PID 1 epc=43956c exact=43956c badva=43956c cause=8 sr=9933$/ { miss = 1 }
 /^IP64 PID 1 ra=405630 sp=7fff2fd0 gp=10013290 t9=0 a0=1 v0=4$/ { start = 1 }
 /^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
 END {

@@ -1,0 +1,128 @@
+# Run at the repository root, after building mkfs_efs.
+.DEFAULT_GOAL := image
+.DELETE_ON_ERROR:
+D := out/dev
+COMPILER ?= ido71
+ifneq ($(COMPILER),ido71)
+$(error Only COMPILER=ido71 is supported by the IRIX 6.2 installer profile)
+endif
+MEDIA := $(D)/media
+INST_ROOT ?= /Volumes/Distr/IRIX/inst
+IRIX62 := $(INST_ROOT)/IRIX/irix62
+BASE := $(IRIX62)/1/dist
+IDO := $(IRIX62)/devopts-7.1/dist
+IMAGE := $(D)/$(COMPILER)
+MKFS_EFS ?= out/macos-efs/mkfs_efs
+EPOCH := $(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),946684800)
+GEOMETRY := 40960 512 1 32 511 1 1
+BASE_FILES := $(addprefix $(MEDIA)/base/eoe.,idb sw hdr)
+DEV_FILES := $(addprefix $(MEDIA)/ido71/,c_dev.idb c_dev.sw compiler_dev.idb compiler_dev.sw \
+    dev.idb dev.sw compiler_eoe.idb compiler_eoe.hdr compiler_eoe.sw compiler_eoe.sw32 c_eoe.idb c_eoe.sw)
+TOOLS := cat chmod date dd echo expr grep init ln ls make mkdir pwd rm sed sh sleep stty sulogin sync test uadmin uname wc
+INC := asm assert ctype dirent errno fcntl getopt grp limits locale memory paths pwd re_comp regdef \
+    siginfo signal stddef stdio stdlib strings time ucontext unistd utime wait
+SYS := asm bsd_types dirent errno fcntl fpregdef mman param procset regdef resource select siginfo signal \
+    stat syscall sysinfo systeminfo sysmacros sysmp time times types ucontext uio unistd utime wait
+PASS := ar as0 as1 driver driverwrap ld nm size strip ugen ujoin uld umerge uopt usplit
+FRONT := acpp cfe copt err.english.cc
+CC_HDR := alloca float inttypes math stdarg svr4_math values varargs
+ifeq ($(CART_TEST),1)
+IMAGE := $(D)/romfs-test
+install_test = load base/eoe sw usr/bin/cmp usr/bin/rmdir usr/lib/libw.so; cp "$(CURDIR)"/n64/tests/cart-test sdk/;
+endif
+
+ifeq ($(WITH_N64),1)
+TOOLS += swap
+IMAGE := $(D)/sdk20l
+GEOMETRY := 49152 512 1 32 511 1 1
+OS := $(INST_ROOT)/n64/OS2.0L/dist
+OS_FILES := $(MEDIA)/os/ultra.idb $(MEDIA)/os/ultra.dev
+LIBDRAGON ?= $(HOME)/Work/N64/libdragon
+IPL3_COMPAT ?= $(LIBDRAGON)/boot/bin/ipl3_compat.z64
+PR := Boot pif2Boot font romheader nld rspboot.o gspF3DEX2.fifo.o gspF3DEX2.xbus.o
+TRI := onetri.c dram_stack.c rdp_output.c static.c cfb.c rsp_cfb.c brick.h onetri.h spec Makefile
+$(OS_FILES): $(MEDIA)/os/%: $(OS)/%
+image: $(OS_FILES) $(IPL3_COMPAT)
+define install_sdk
+mkdir -p usr/include/PR usr/lib/PR usr/src/PR/demos/onetri; \
+echo '# Single-user EFS with a RAM-backed /var' > etc/fstab; \
+headers=$$(grep '^f ' "$(abspath $(MEDIA))/os/ultra.idb" | cut -d' ' -f5 | grep '^usr/include/PR/[A-Za-z0-9_.-]*\.h$$'); \
+load os/ultra dev usr/include/ultra64.h $$headers usr/sbin/makerom usr/sbin/r4300_check \
+    usr/lib/libultra_rom.a $(addprefix usr/lib/PR/,$(PR)) $(addprefix usr/src/PR/demos/onetri/,$(TRI)); \
+test "$$(wc -c < "$(abspath $(IPL3_COMPAT))")" -eq 4096; \
+cp "$(abspath $(IPL3_COMPAT))" sdk/ipl3_compat.z64; \
+cp "$(CURDIR)"/n64/sdk/spec "$(CURDIR)"/n64/sdk/video.c "$(CURDIR)"/n64/sdk/build sdk/; \
+cp "$(CURDIR)"/n64/sdk/Makefile sdk/N64.mk;
+endef
+else
+install_sdk = ln -s irix sdk/build;
+endif
+
+$(BASE_FILES): $(MEDIA)/base/%: $(BASE)/%
+$(DEV_FILES): $(MEDIA)/ido71/%: $(IDO)/%
+$(BASE_FILES) $(DEV_FILES) $(OS_FILES):
+	@mkdir -p $(@D)
+	@set -eu; umask 077; tmp="$@.$$$$"; trap 'rm -f "$$tmp"' EXIT; \
+	    cp "$<" "$$tmp"; mv "$$tmp" "$@"
+
+$(D)/inst: n64/dev/inst.c
+	mkdir -p $(@D)
+	@set -eu; tmp="$@.$$$$"; trap 'rm -f "$$tmp"' EXIT; \
+	    $(CC) -Wall -Wextra -std=gnu11 -O2 $< -o "$$tmp"; mv "$$tmp" "$@"
+
+include n64/efs/power.mk
+
+# Supply unmodified o32 tools when the saved Indy tree predates them.
+.PHONY: power-tools
+power-tools: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
+	@set -eu; umask 077; mkdir -p $(POWER_DIR)/bin; \
+	tmp=$$(mktemp -d $(POWER_DIR)/tools.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	mkdir "$$tmp/sbin"; \
+	(cd "$$tmp"; "$(abspath $(D))/inst" "$(abspath $(MEDIA))/base/eoe.idb" \
+	    "$(abspath $(MEDIA))/base/eoe.sw" sbin/sync sbin/sleep sbin/uadmin); \
+	mv "$$tmp"/sbin/* $(POWER_DIR)/bin/
+
+# Populate a fresh tree to catch duplicate names and avoid stale files.
+.PHONY: image
+image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) n64/efs/inittab.power
+	@set -eu; umask 077; mkdir -p $(IMAGE); \
+	tmp=$$(mktemp -d $(IMAGE)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	mkdir "$$tmp/root"; \
+	(cd "$$tmp/root"; \
+	    mkdir -p dev hw romfs etc lib lib32 sbin sdk var usr/bin usr/sbin usr/lib usr/lib32 usr/include/sys; \
+	    load() { pkg="$(abspath $(MEDIA))/$$1"; part=$$2; shift 2; "$(abspath $(D))/inst" "$$pkg.idb" "$$pkg.$$part" "$$@"; }; \
+	    load base/eoe sw etc/ioctl.syscon $(addprefix sbin/,$(TOOLS)) \
+	        lib/libc.so.1 lib/libmalloc.so lib32/libc.so.1 usr/lib/libgen.so usr/lib32/libgen.so \
+	        usr/lib32/libmalloc.so usr/include/standards.h usr/include/string.h \
+	        $(addprefix usr/include/sys/,$(addsuffix .h,$(SYS))); \
+	    load base/eoe hdr $(addprefix usr/include/,$(addsuffix .h,$(INC))); \
+	    load ido71/compiler_eoe sw lib/rld lib/cpp usr/lib/libm.so usr/sbin/mipscheck usr/include/sgidefs.h; \
+	    load ido71/compiler_eoe sw32 lib32/rld; \
+	    load ido71/compiler_eoe hdr $(addprefix usr/include/,$(addsuffix .h,$(CC_HDR))); \
+	    load ido71/c_eoe sw usr/lib/libexc.so; \
+	    load ido71/dev sw usr/lib/crt1.o usr/lib/crtn.o; \
+	    load ido71/c_dev sw $(addprefix usr/lib/,$(FRONT)); \
+	    load ido71/compiler_dev sw $(addprefix usr/lib/,$(PASS)); \
+	    ln -s sbin bin; ln -s var tmp; ln -s ../sbin/init etc/init; \
+	    for dev in console null zero tty; do ln -s ../hw/$$dev dev/$$dev; done; \
+	    for dev in syscon systty; do ln -s console dev/$$dev; done; \
+	    for tool in cp mv; do ln -s ln sbin/$$tool; done; \
+	    for tool in $(TOOLS) cp mv; do ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
+	    for tool in cc ld as ar nm size strip; do ln -s ../lib/driverwrap usr/bin/$$tool; done; \
+	    for tool in cc as; do ln -s driver usr/lib/$$tool; done; \
+	    for lib in lib lib32; do ln -s ../../$$lib/libc.so.1 usr/$$lib/libc.so.1; ln -s libc.so.1 usr/$$lib/libc.so; done; \
+	    ln -s ../../lib/libmalloc.so usr/lib/libmalloc.so; ln -s ../../lib/cpp usr/lib/cpp; \
+	    ln -s uld usr/lib/old_ld; ln -s crt1.o usr/lib/acrt1.o; ln -s mipscheck usr/sbin/u64check; \
+	    echo 'is:s:initdefault:' > etc/inittab; echo TZ=UTC0 > etc/TIMEZONE; \
+	    cat "$(CURDIR)"/n64/efs/inittab.power >> etc/inittab; \
+	    cp $(abspath $(POWER_SCRIPTS)) etc/; ln -s ../sbin/uadmin etc/uadmin; \
+	    for p in $(POWER_CMDS); do ln -s ../etc/$$p sbin/$$p; ln -s ../../etc/$$p usr/bin/$$p; done; \
+	    cp "$(CURDIR)"/n64/dev/build sdk/irix; \
+	    cp "$(CURDIR)"/n64/dev/Makefile "$(CURDIR)"/n64/dev/hello.c \
+	        "$(CURDIR)"/orig/eoe/cmd/echo/echo.c sdk/; \
+	    $(install_test) \
+	    $(install_sdk) \
+	); \
+	sh n64/dev/proto "$$tmp/root" $(wordlist 1,2,$(GEOMETRY)) > "$$tmp/root.proto"; \
+	SOURCE_DATE_EPOCH=$(EPOCH) $(MKFS_EFS) -q -R "$$tmp/root" "$$tmp/image" $(GEOMETRY) "$$tmp/root.proto"; \
+	mv "$$tmp/root.proto" $(IMAGE)/root.proto; mv "$$tmp/image" $(IMAGE)/irix.efs

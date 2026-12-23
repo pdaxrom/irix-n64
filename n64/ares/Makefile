@@ -26,6 +26,7 @@ $(B)/ip64: $(OBJ) $(B)/main.o
 # Patch private copies. A failed hunk must stop the build, even under -j.
 .DELETE_ON_ERROR:
 PATCHED = $(B)/n64/accuracy.hpp $(B)/n64/system/system.cpp $(B)/n64/pi/bus.hpp $(B)/ares/ares.cpp.in
+PATCHED += $(B)/n64/rdp/rdp.cpp $(B)/n64/rdp/render.cpp
 $(PATCHED): $(B)/%: $(A)/% n64/ares/headless.patch | $(B)
 	mkdir -p "$(@D)"
 	cp "$<" "$@"
@@ -36,7 +37,8 @@ $(B)/core.cpp: $(B)/ares/ares.cpp.in
 	grep -q '"$(REV)"' $<
 	cp $< $@
 $(B)/core.o: $(B)/core.cpp
-$(B)/n64.o: $(A)/n64/n64.cpp $(B)/n64/accuracy.hpp $(B)/n64/system/system.cpp
+$(B)/n64.o: $(A)/n64/n64.cpp $(B)/n64/accuracy.hpp $(B)/n64/system/system.cpp \
+            $(B)/n64/rdp/rdp.cpp $(B)/n64/rdp/render.cpp
 $(B)/main.o: CPPFLAGS += -idirafter $(N64_INST)/mips64-elf/include
 $(B)/main.o: n64/ares/main.cpp $(B)/n64/accuracy.hpp
 $(B)/nall.o: $(N)/nall.cpp
@@ -63,7 +65,7 @@ ARES_REBIND ?= 0
 ARES_TELNET ?= $(if $(filter 32,$(ARES_DEPTH)),root,user)
 SUFFIX = $(if $(filter 1,$(ARES_NET)),-net)
 FLASH = $(B)/cart$(SUFFIX).bin
-$(B)/pack: n64/tests/root.c n64/ip64/romfs.c n64/ip64/cart.h $(ROMFS)/romfs.c $(ROMFS)/romfs.h | $(B)
+$(B)/pack: n64/tests/root.c n64/ip64/romfs.c n64/ip64/cart.h n64/ip64/bootenv.h $(ROMFS)/romfs.c $(ROMFS)/romfs.h | $(B)
 	$(CC) -std=c99 -DFLASH_MIB=128 -DFW=42444 -In64/ip64 -I$(ROMFS) n64/tests/root.c n64/ip64/romfs.c $(ROMFS)/romfs.c -o $@
 $(FLASH): $(EFS) $(B)/pack
 	umask 077; tmp=$@.$$$$; $(B)/pack $< $$tmp && mv $$tmp $@
@@ -86,6 +88,113 @@ PI_CYCLES ?= 250
 PIF = $(A)/System/Nintendo 64/pif.ntsc.rom
 N64_INST ?= $(HOME)/Library/n64-toolchain
 ROM = out/$(ARES_IMAGE)
+
+# Run each phase in a fresh emulator process. Never open the input file
+# for writing, even when the guest explicitly requests a writable root.
+ROMFS_TEST = out/dev/romfs-test
+EFSCAT ?= out/macos-efs/efscat
+# The writable runs use a private in-memory NOR copy. Only a normal
+# shutdown is expected to produce an EFS image with a clean superblock.
+POWER_TESTS = power-reboot power-shutdown power-reset power-reset-write
+.PHONY: power $(POWER_TESTS)
+power: $(POWER_TESTS)
+$(POWER_TESTS): $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
+	@set -eu; umask 077; \
+	tmp=$$(mktemp -d $(B)/power.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	log=$(B)/$(ARES_IMAGE)-$@; image=$(EFS); \
+	export IP64_POWER=$(patsubst power-%,%,$@); \
+	case $$IP64_POWER in \
+	    reboot) export IP64_ROOT=romfs://irix.efs IP64_FLASH_OUT=$$tmp/final.bin;; \
+	    reset-write) export IP64_ROOT=romfs://irix.efs IP64_POWER=reset;; \
+	    shutdown) if test "$(CART_USB)" = 1; then \
+	        image=$(POWER_MULTI); export IP64_MULTI=$(ARES_MULTI) IP64_VIDEO=320x240 IP64_DEPTH=16; \
+	    fi;; \
+	esac; \
+	$(B)/pack "$$image" "$$tmp/cart.bin"; \
+	$(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/cart.bin" $(DEV_MODE) $(PI_CYCLES) >$$log.log 2>$$log.trace || \
+	    { tail -14 $$log.log; tail -7 $$log.trace; exit 1; }; \
+	case $$IP64_POWER in \
+	    reboot) grep -q '^INIT: New run level: 6' $$log.log; \
+	        test "$$(grep -c '^EFS root mounted read-write ' $$log.log)" = 2; \
+	        $(B)/pack --extract "$$tmp/final.bin" romfs://irix.efs > "$$tmp/final.efs"; \
+	        $(EFSCAT) "$$tmp/final.efs" /proof | grep -qx WARM-PERSISTED;; \
+	    shutdown) if test "$(CART_USB)" = 1; then grep -q '^IRIS console login: root' $$log.log; fi;; \
+	esac; \
+	if test "$$IP64_POWER" != reset; then grep -q '^INIT: New run level: 0' $$log.log; fi; \
+	echo "PASS $@ $$(grep '^Power:' $$log.trace)"
+
+.PHONY: romfs-test
+romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/irix.efs
+	@set -eu; umask 077; \
+	tmp=$$(mktemp -d $(ROMFS_TEST)/run.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	input=$$tmp/base.bin; $(B)/pack $(EFS) "$$input" $(ROMFS_TEST)/irix.efs; \
+	for phase in write verify rw ro; do \
+	    log=$(ROMFS_TEST)/$$phase.log; trace=$(ROMFS_TEST)/$$phase.trace; \
+	    IP64_ROOT=romfs://dev/sdk.efs IP64_ROMFS=$$phase IP64_FLASH_OUT=$$tmp/$$phase.bin \
+	        $(B)/ip64 "$(PIF)" $(ROM).z64 "$$input" $(DEV_MODE) $(PI_CYCLES) >$$log 2>$$trace || \
+	        { tail -15 $$log; tail -8 $$trace; exit 1; }; \
+	    grep -q '^romfs://dev/sdk\.efs bytes=' $$log; grep -q '^IP64 /romfs mounted' $$log; \
+	    case $$phase in \
+	        rw) grep -q '^IP64 halted' $$log; grep -q '^EFS root mounted read-write ' $$log;; \
+	        *) grep -q '^ARES-DONE' $$log; grep -q '^EFS root mounted read-only ' $$log;; \
+	    esac; \
+	    case $$phase in \
+	        write) grep -q '^ROMFS-PINNED' $$log; grep -q '^first' $$log; grep -q '^second' $$log;; \
+	        verify) grep -q '^third' $$log; grep -q '^ROMFS-VERIFIED' $$log;; \
+	        rw|ro) grep -q '^EFS-PERSISTED' $$log;; \
+	    esac; \
+	    case $$phase in \
+	        write|rw) \
+	            input=$$tmp/$$phase.bin; \
+	            $(B)/pack --extract "$$input" romfs://irix.efs > "$$tmp/default.efs"; \
+	            cmp "$(EFS)" "$$tmp/default.efs"; \
+	            $(B)/pack --extract "$$input" romfs://dev/sdk.efs > "$$tmp/selected.efs"; \
+	            if test "$$phase" = write; then \
+	                cmp $(ROMFS_TEST)/irix.efs "$$tmp/selected.efs"; \
+	            else \
+	                $(EFSCAT) "$$tmp/selected.efs" /sdk/proof > "$$tmp/proof"; \
+	                grep -qx 'EFS-PERSISTED' "$$tmp/proof"; \
+	            fi;; \
+	        *) grep -qx 'NOR erase=0 program=0' $$trace;; \
+	    esac; \
+	    echo "PASS ROMFS $$phase $$(grep '^NOR ' $$trace)"; \
+	done
+
+# Nodepdaindr points to the single IP64 node. Extract the node_freemem
+# displacement from the load in this kernel, independent of the GP offset.
+DEV = out/dev/$(if $(filter 1,$(WITH_N64)),sdk20l,ido71)
+DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
+.PHONY: development
+development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/irix.efs
+	@set -eu; umask 077; \
+	tmp=$$(mktemp -d $(DEV)/run.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	$(B)/pack $(DEV)/irix.efs "$$tmp/flash.bin"; \
+	mem=$$("$(N64_INST)/bin/mips64-elf-objdump" -t --disassemble=global_freemem_calculate $(ROM).elf | \
+	    awk '$$NF == "Nodepdaindr" { node=$$1 } $$NF == "ip64_var_pages" { pages=$$1 } \
+	        $$3=="lw" && $$4 ~ /,[0-9]+\([a-z][0-9]\)/ { split($$4,a,/[,()]/); offset=a[2]; loads++ } \
+	        END { if (!node || !pages || !offset || loads!=1) exit 1; print node,offset,pages }'); \
+	log=$(DEV)/build; echo "Booting $(ROM).z64 with $(DEV)/irix.efs, log=$$log.log"; \
+	IP64_BUILD_MEMORY="$$mem" IP64_SDK="$$tmp" IP64_CART_USB=$(CART_USB) \
+	    $(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) \
+	    >$$log.log 2>$$log.trace || { tail -15 $$log.log; tail -5 $$log.trace; exit 1; }; \
+	grep '^RDRAM end=00800000 ' $$log.log; \
+	grep '^IP64 /var EFS limit=$(DEV_VAR_KB) KiB ' $$log.log; \
+	grep '^Sampled minimum free ' $$log.trace; \
+	grep '^ARES-DONE' $$log.log; \
+	if test "$(WITH_N64)" = 1; then \
+	    for demo in bars tiles; do \
+	        $(B)/ip64 "$(PIF)" "$$tmp/$$demo.z64" --demo $$demo "$$tmp/$$demo.png"; \
+	    done; \
+	    $(B)/ip64 "$(PIF)" "$$tmp/onetri.z64" --demo onetri; \
+	    mv "$$tmp"/*.png "$$tmp"/*.z64 $(DEV)/; \
+	else \
+	    for opt in 0 1 2; do grep "^IRIX BUILD -O$$opt" $$log.log; done; \
+	    test "$$(grep -c '^IRIX processor R4300 ' $$log.log)" = 3; \
+	    test "$$(grep -c '^Hello from IRIX, int 4, pointer 4' $$log.log)" = 3; \
+	    grep '^IRIX ECHO OK' $$log.log; \
+	    echo "PASS IRIX 6.2 native o32 compilation, linking and execution"; \
+	fi
+
 # Archived P0-10/11 images print an uncached checksum for comparison.
 $(B)/$(ARES_IMAGE).sum: $(ROM).elf n64/ares/Makefile | $(B)
 	@set -e; tmp=$@.$$$$; \

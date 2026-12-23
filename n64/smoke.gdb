@@ -130,8 +130,8 @@ if $mode == 4
     set $ok=0
   end
 else
-  if *(unsigned int*)($k | (unsigned long long)&n64_irq_mask) != ($mode == 7 ? 0x801 : 0)
-    echo Incorrect CART interrupt mask\n
+  if *(unsigned int*)($k | (unsigned long long)&n64_irq_mask) != (($mode >= 5 ? 0x1000 : 0) | ($mode == 7 ? 0x801 : 0))
+    echo Incorrect CART or pre-NMI interrupt mask\n
     set $ok=0
   end
 end

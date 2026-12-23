@@ -19,6 +19,7 @@
 #define RX_PENDING 0x8000u
 #define USB_ACTIVE 0x8010u
 extern unsigned n64_caps, n64_irq_mask;
+extern void n64_uart_control(unsigned value);
 extern void n64_cart_init(void), n64_cart_arm(void);
 extern unsigned n64_write(const char *, unsigned);
 extern void ipcu_rx_ready(void);
@@ -38,9 +39,19 @@ extern int usbn_hw_send(int, const unsigned char *, unsigned);
 extern void usbn_hw_poll(void);
 extern void usbnattach(int);
 extern int n64_usb_active;
+extern void n64cart_usb_shutdown(void);
+extern int ip64_flash_idle(void);
+extern int ip64_sector_begin(void);
+extern void ip64_sector_end(void);
 extern unsigned ip64_flash_info(unsigned *);
 extern int ip64_flash_read(unsigned, unsigned char *, unsigned);
+extern int ip64_flash_replace(unsigned, const unsigned char *);
+extern int ip64_flash_writable(void);
+extern unsigned ip64_root_slot, ip64_root_first, ip64_rom_size, ip64_fw_size;
+extern const unsigned char *ip64_rom_map;
+extern int ip64_root_probe_path(const char *);
 extern unsigned ip64_root_bytes;
+extern int ip64_efs_rw;
 extern int ip64_root_probe(void);
 extern int ip64_root_read(unsigned, unsigned char *, unsigned);
 #endif

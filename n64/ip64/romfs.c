@@ -1,13 +1,14 @@
-/* Read only one top-level file in the N64cart ROMFS format. Metadata is
- * little-endian. EFS basic blocks and superblock fields are big-endian. */
+/* Early boot needs a small reader before VM or the ROMFS VFS is available. */
 #include "cart.h"
+#include "bootenv.h"
 #define SECTOR 4096u
 #define ROUND_SECTOR(n) (((n) + 4095u) & ~4095u)
 #define MAX_BYTES (128u << 20)
 #define INDEX_SIZE 1024u
 #define STRIDE (MAX_BYTES / SECTOR / INDEX_SIZE)
-#define NAME "irix.efs"
 unsigned ip64_root_bytes;
+unsigned ip64_root_slot, ip64_root_first, ip64_rom_size, ip64_fw_size;
+const unsigned char *ip64_rom_map;
 static unsigned data_start, limit, map;
 static unsigned short sectors[INDEX_SIZE];
 
@@ -35,6 +36,10 @@ next_sector(struct cursor *c, unsigned s)
     unsigned base = addr & ~255u;
     unsigned char *p = c->links + (addr & 255);
     if (s < data_start || s >= limit) return 0;
+    /* The VFS may be rewriting the flash map sector. The root chain
+     * stays pinned in its original slots for the life of this boot. */
+    if (ip64_rom_map)
+        return ip64_rom_map[2*s] | ip64_rom_map[2*s+1] << 8;
     if (base != c->base) {
         if (!ip64_flash_read(base, c->links, sizeof(c->links))) return 0;
         c->base = base;
@@ -92,10 +97,22 @@ ip64_root_read(unsigned offset, unsigned char *dst, unsigned len)
 int
 ip64_root_probe(void)
 {
+    return ip64_root_probe_path(IP64_DEFAULT_ROOT);
+}
+
+int
+ip64_root_probe_path(const char *path)
+{
     unsigned fw, size, base, list, pos, s, next, bytes, count, i, magic;
+    unsigned parent = 0, seen = 1, len;
     unsigned char entry[64];
     struct cursor c;
     ip64_root_bytes = 0;
+    ip64_rom_map = 0;
+    if (!path) return 0;
+    for (i = 0; i < 8; i++)
+        if (path[i] != "romfs://"[i]) return 0;
+    path += 8;
     size = ip64_flash_info(&fw);
     if (size < (2u << 20) || size > MAX_BYTES || !fw || fw >= size) return 0;
     base = (fw + 32767) & ~32767u;
@@ -104,13 +121,27 @@ ip64_root_probe(void)
     map = base + list;
     data_start = (map + ROUND_SECTOR(2 * limit)) / SECTOR;
     if (data_start >= limit) return 0;
-    for (pos = base + 3 * 64; pos < map; pos += 64) {
-        if (!ip64_flash_read(pos, entry, sizeof(entry))) return 0;
-        if ((entry[55] & 15) || (entry[54] >> 3) != 31) continue;
-        for (i = 0; i < sizeof(NAME) && entry[i] == NAME[i]; i++) {}
-        if (i == sizeof(NAME)) break;
+    for (;;) {
+        for (len = 0; path[len] && path[len] != '/'; ++len)
+            if (len >= 53) return 0;
+        if (!len || (path[0] == '.' && (len == 1 ||
+            (len == 2 && path[1] == '.')))) return 0;
+        for (pos = base + 3 * 64; pos < map; pos += 64) {
+            if (!ip64_flash_read(pos, entry, sizeof(entry))) return 0;
+            if (entry[0] >= 0xfe) continue;
+            if ((entry[55] & 15) != parent || entry[len]) continue;
+            for (i = 0; i < len && entry[i] == path[i]; i++) {}
+            if (i == len) break;
+        }
+        if (pos == map) return 0;
+        if (!path[len]) break;
+        if ((entry[54] >> 3) != 3) return 0;
+        parent = entry[55] >> 4;
+        if (seen & (1u << parent)) return 0;
+        seen |= 1u << parent;
+        path += len + 1;
     }
-    if (pos == map) return 0;
+    if ((entry[54] >> 3) != 31) return 0;
     s = le32(entry + 56);
     bytes = le32(entry + 60);
     if (bytes < 1024 || (bytes & 511) || bytes > size) return 0;
@@ -129,6 +160,10 @@ ip64_root_probe(void)
     magic = be32(entry + 28);
     if ((magic != 0x072959 && magic != 0x07295a) ||
         !be32(entry) || be32(entry) > bytes / 512) return 0;
+    ip64_root_slot = (pos - base) / 64;
+    ip64_root_first = sectors[0];
+    ip64_rom_size = size;
+    ip64_fw_size = fw;
     ip64_root_bytes = bytes;
     return 1;
 }

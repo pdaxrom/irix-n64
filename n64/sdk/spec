@@ -1,0 +1,12 @@
+beginseg
+    name "code"
+    flags BOOT OBJECT
+    entry boot
+    stack 0x803ff000
+    include "codesegment.o"
+endseg
+
+beginwave
+    name "demo"
+    include "code"
+endwave

@@ -21,7 +21,7 @@ else ifeq ($(IDO_TARGET),IP64)
 D := out/ido-$(IDO_HEADERS)
 PRODUCT := IP64_O32
 IMAGE := unix.n64
-PLATFORM := -DIP64
+PLATFORM := -DIP64 -D_VCE_AVOIDANCE
 else
 $(error IDO_TARGET must be IP20 or IP64)
 endif
@@ -108,7 +108,8 @@ else
 BOARD := n64/entry.s n64/ip64/romfs.c n64/ip64/flash.c out/usbecm.c n64/ip64/usbn.c \
     n64/early.c n64/ip64/IP64.c n64/ip64/cache.s n64/ip64/cart.c n64/common/sync_o32.s n64/ip64/video.c
 BOARD += n64/ip64/bootenv.c out/input/si.c out/input/joybus.c
-DRIVERS := n64/ip64/cartuart.c n64/ip64/romdisk.c n64/ip64/joy.c
+DRIVERS := n64/ip64/cartuart.c n64/ip64/romdisk.c n64/ip64/joy.c n64/ip64/romfsdrv.c
+BOARD_EXTRA := out/cartstore.o out/rom_restart.o
 $(addprefix $(D)/obj/,si.o joybus.o joy.o cartuart.o): EXTRA = -Iout/input
 $(addprefix $(D)/obj/,si.o joybus.o joy.o cartuart.o): out/input/.stage
 BOARD += n64/ip64/vardisk.c $(K)/io/ram.c
@@ -162,7 +163,7 @@ endif
 ifneq ($(LINK_CONFIG),$(shell cat $(D)/linked 2>/dev/null))
 $(D)/out/$(IMAGE): force-sysgen
 endif
-$(D)/out/$(IMAGE): $(OBJS) n64/ido/ip64.ld n64/ido/sources
+$(D)/out/$(IMAGE): $(OBJS) $(BOARD_EXTRA) n64/ido/ip64.ld n64/ido/sources
 	@$(M)readelf -h $(ALL_OBJS) >$(D)/headers
 	@LC_ALL=C awk -v n=$(words $(ALL_OBJS)) '/Class:.*ELF32/ {c++} /Data:.*big endian/ {d++} \
 	    /Machine:.*MIPS/ {m++} /Flags:.*0x[12]000000[01],/ {f++} \
@@ -171,5 +172,5 @@ $(D)/out/$(IMAGE): $(OBJS) n64/ido/ip64.ld n64/ido/sources
 	@set -e; tmp=$$(mktemp -d $(D)/stub.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	    $(M)ar crsD "$$tmp/optional.a" $(optional_objects); mv "$$tmp/optional.a" $(D)/optional.a
 	@$(M)ld -EB -m elf32ebmip -G 8 --no-warn-mismatch $(LINK_FLAGS) -T n64/ido/ip64.ld \
-	    -Map $(D)/kernel.map -o $@ $(link_objects) $(D)/optional.a
+	    -Map $(D)/kernel.map -o $@ $(link_objects) $(BOARD_EXTRA) $(D)/optional.a
 	@printf '%s\n' "$(LINK_CONFIG)" >$(D)/linked

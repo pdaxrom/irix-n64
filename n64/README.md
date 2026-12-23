@@ -40,7 +40,7 @@ make native-test
 | native-n64 | Run native-board, native-fetch and native-rom in order. |
 | native-measure | Report ELF headers and section sizes. Use PT_LOAD MemSiz for static RAM. |
 | native-audit | Require the IP64 entry, EFS, UART, Count timer and USB path. Check for workstation drivers. |
-| test-cart | Test the cart registers and ROMFS reader on the workstation. |
+| test-cart | Test the cartridge registers, ROMFS operations and EFS protection on the workstation. |
 | native-test | Run host, symbol and QEMU checks. Include each EFS case when INDY is set or its fixture is cached. |
 | native-test-efs | Require the EFS mount, file read and process 0 wakeup test. |
 | native-rootfs | Build out/irix.efs from installed Indy files and extract init for inspection. |
@@ -69,8 +69,28 @@ The [Indy build](ip64/build) creates a private tree in `~/irix657m-o32/ip64` wit
 The [ROM build](Makefile) uses the unmodified libdragon IPL3 header. Both the ROM and cartridge kit targets verify `80 37 12 40` (PI Domain 1 pulse width `0x12`).
 
 * **UART** uses 115200 8N1. The driver reads CART_ID at 0x1fd01030 and HW_CAPS at 0x1fd01034. It checks TX_FREE before each byte. The 4 KiB TX ring and TXIM service live in the cartridge firmware. RX interrupts use a 256-byte software ring, drain at most 64 bytes per interrupt and acknowledge by rewriting UART_CTRL with IRQ_EN and the old QUIET bit. Overflow drops bytes and increments `n64_rx_drops`. Early output uses bounded polling. The [STREAMS driver](ip64/cartuart.c) passes received data to the IRIX line discipline. It queues unsent bytes until TX_FREE returns.
-* **Root storage** uses a separate top-level `irix.efs` file of type MISC on the cartridge ROMFS. Supply an EFS partition image with its superblock at byte 512. Keep the SGI volume header outside the file. The [reader](ip64/romfs.c) checks the length, sector chain, terminating self-link and EFS magic before publishing the size. A 2 KiB table holds every 4 KiB sector number for images up to 4 MiB. This removes flash map reads into the process stack during file I/O. Larger images index every 32nd sector and follow links between entries. Data always goes directly to the caller’s buffer. [SPI transactions](ip64/flash.c) read up to 256 bytes while holding PI and restore quad mode. The [block driver](ip64/romdisk.c) rejects writes to the cartridge. The later devinit path registers /hw/disk/root with the iprd driver and VFS selects read-only EFS. The root image must contain an empty /hw directory for the hwgfs mount. An absent or rejected image stops startup before vfs_mountroot. The minimal and network roots also need a `/var` directory. IP64 has no swap partition.
+* **Root storage** defaults to `root=romfs://irix.efs` with read-only EFS. Set `root` in the [SRAM environment](ip64/bootenv.md) to select another MISC file. Supply an EFS partition image with its superblock at byte 512. Keep the SGI volume header outside the file. The [reader](ip64/romfs.c) checks the length, sector chain, terminating self-link and EFS magic before publishing the size. A 2 KiB table holds every 4 KiB sector number for images up to 4 MiB. This removes flash map reads into the process stack during file I/O. Larger images index every 32nd sector and follow links between entries. Data always goes directly to the caller’s buffer. [SPI transactions](ip64/flash.c) read up to 256 bytes while holding PI and restore quad mode. The [block driver](ip64/romdisk.c) registers `/hw/disk/root`. The [ROMFS mount](ip64/romfs.md) provides file access at `/romfs` and locks the selected image. `rootrw=1` requests writes through EFS. The root image must contain an empty /hw directory for the hwgfs mount. An absent or rejected image stops startup before vfs_mountroot. The minimal and network roots also need a `/var` directory. IP64 has no swap partition.
 * **USB networking** uses the ReBSD CDC ECM transport from `sys/mips/n64/n64cart_usbnet.c` (tested source revision 3d527db9). [The adaptation](ip64/usbecm.patch) selects ECM and connects the PI and interrupt functions. [The IRIX adapter](ip64/usbn.c) uses ether_attach, mbufs and deferred receive delivery. USB and UART share CART/IP3. Early code starts the USB controller on capable boards. The device initialization path calls usbnattach when the transport is active. The [ares network test](ares/README.md#usb-network-test) exercises `ifconfig`, `ping`, `route` and Proclaim against an isolated peer. On a physical 8 MiB N64, `usbn0` exchanged ICMP with the Mac Internet Sharing bridge in both directions, including 1500-byte IP packets. The kernel dedicates the USB controller to ECM during the session.
+
+### Shutdown and warm restart
+
+Every bootable EFS profile includes the IRIX administration commands.
+The [initpkg scripts](efs/initpkg.patch) run `sync`, then ask PID 1 to
+change run level. The [inittab entries](efs/inittab.power) invoke
+`uadmin 2 0` for level 0 and `uadmin 2 1` for level 6. Both use
+`A_SHUTDOWN` so IRIX can stop processes and flush the filesystems before
+`mdboot` transfers control to the [board code](ip64/IP64.c).
+
+Both build paths assemble `$(REBSD)/sys/mips/n64/rom_restart.S` with the
+libdragon toolchain. On a warm restart the kernel disables USB, UART
+interrupts, MI sources and VI, and checks the PI and cartridge mapping.
+ReBSD's routine copies the current ROM's IPL3 into SP DMEM and jumps to
+`0xa4000040` with the original TV standard in `s4` and the warm flag in
+`s5`. The ROM reloads its own ELF with the existing SRAM settings.
+
+See [shutdown and RESET](ip64/romfs.md#shutdown-and-reset) for the limits
+of a physical reset and [the ares tests](ares/README.md#power-tests) for
+the checks on the emulated cartridge.
 
 ### USB receive queue
 
@@ -146,7 +166,7 @@ The polling build skips the two IRQ-only QEMU cases. In ares, the full-capabilit
 
 **P17 USB comparison.** The P17 ROM matches the earlier P15 auto build byte for byte. Start it with the same minimal EFS and a USB data cable connected to the host. Check for `IP64 UART=IRQ USB=on`, the shell prompt and a successful `ls -l /`. The boot banner reports the detected capabilities. Check enumeration separately on the host. The kernel advertises `N64cart CDC ECM` with host MAC `02:64:00:00:00:01` and device MAC `02:64:00:00:00:10`. The USB device ID alone is ambiguous because the ROMFS firmware also uses `1209:6800`. Stop ROMFS access before starting the kernel.
 
-The minimal EFS lacks network commands. `make net-rootfs` builds `out/macos-efs/net.efs` locally. `make native-net-rootfs INDY=user@indy` builds `out/net.efs` on the Indy. Both network images include `ifconfig`, `ping`, `route`, `proclaim` and [network configuration](efs/README.md#usb-networking). Each EFS image is 4 MiB. The cartridge driver always opens `romfs:/irix.efs`. Keep the baseline intact while comparing P16 and P17.
+The minimal EFS lacks network commands. `make net-rootfs` builds `out/macos-efs/net.efs` locally. `make native-net-rootfs INDY=user@indy` builds `out/net.efs` on the Indy. Both network images include `ifconfig`, `ping`, `route`, `proclaim` and [network configuration](efs/README.md#usb-networking). Each EFS image is 4 MiB. The cartridge driver defaults to `romfs://irix.efs`. Keep the baseline intact while comparing P16 and P17.
 
 ### P17 page fault and P18 I/O reporting
 
@@ -217,14 +237,14 @@ Upload only the two files below. The kernel looks for the exact name `irix.efs` 
 ```text
 IRIX 6.5.7m o32 IP64 (N64): mlsetup
 Starting IRIX VM
-romfs:/irix.efs bytes=00400000
+romfs://irix.efs bytes=00400000
 EFS root mounted read-only
 IRIX PID 1: starting icode
 INIT: SINGLE USER MODE
 #
 ```
 
-The minimal shell still warns about the missing password database and csh. Errors creating utmp or utmpx indicate a problem with `/var`. At the prompt run `/sbin/uname -a` and `/sbin/expr 40 + 2`. Look for `IP64` and `42` respectively. If boot stalls, keep the complete serial log, including any `FAULT` line. No `mlsetup` means the UART path and ROM handoff are still unconfirmed. With `romfs:/irix.efs unavailable`, check the root filename, file type, readback and SPI access.
+The minimal shell still warns about the missing password database and csh. Errors creating utmp or utmpx indicate a problem with `/var`. At the prompt run `/sbin/uname -a` and `/sbin/expr 40 + 2`. Look for `IP64` and `42` respectively. If boot stalls, keep the complete serial log, including any `FAULT` line. No `mlsetup` means the UART path and ROM handoff are still unconfirmed. With `romfs://irix.efs unavailable`, check the root filename, file type, readback and SPI access.
 
 ### Framebuffer and RDRAM refresh
 
@@ -274,7 +294,7 @@ The [Indy makefile](Makefile.indy) builds private copies of the assembly header,
 
 [The context switch overlay](ip64/board.patch) keeps three extra instructions on each side of each indexed TLB write in `resume()`. This preserves the spacing of P0-11 for the wired stack, PDA and incoming translations without the old diagnostic entry point. The build [checks the linked instructions](tests/resume.awk). The P12 console log ended after the EFS mount, before confirmation of the hwgfs mount. The ares interpreter updates CP0 registers directly and cannot establish whether pipeline timing caused that stop.
 
-IRIX copies the first stack page during `fork()` in [copy_locked_page](../orig/irix/kern/os/as/region.c). IP64 uses a direct-mapped 8 KiB D-cache with 4 KiB pages. The [region overlay](ip64/board.patch) passes the virtual color for both mappings so that the kernel and child see the same cache index. This leaves physical page selection unchanged. The [ares regression test](ares/README.md#stack-page-copies-at-fork) checks the arguments as the guest runs.
+IP64 uses a direct-mapped 8 KiB D-cache with 4 KiB pages. Two virtual addresses for the same page can select different cache indices. Both kernel builds enable the IRIX `_VCE_AVOIDANCE` paths and [startup](ip64/board.patch) sets `vce_avoidance` with two cache colors. This covers file mappings as well as the initial stack at `exec()` and the [stack copy at fork](../orig/irix/kern/os/as/region.c). The [ares regression test](ares/README.md#stack-page-copies-at-fork) checks the arguments as the guest runs.
 
 The [startup patch](ip64/board.patch) replaces PROM and chipset discovery. The first free page follows the wired PDA. The original `initmasterpda()` installs the IRIX refill and general exception vectors. The IP64 cache-error vector remains uncached. IRIX runs `tlbinit()`, including low-memory table allocation, `node_meminit()`, `meminit()` and heap setup. Then `t0init()` creates sthread0 and returns its stack pointer. Entry code switches stacks, sets PDA_CURKERSTK and calls [main](../orig/irix/kern/os/main.c). The early init table initializes the scheduler, callouts and the clock.
 
@@ -319,7 +339,7 @@ The three static IRIX 6.2 executables come directly from the Indy. The table rec
 
 The root also includes four static utilities (`cat`, `grep`, `sed`, `expr`) and six dynamically linked utilities (`ls`, `uname`, `stty`, `wc`, `echo`, `date`). All ten come from the Indy's `/sbin`. The image includes its o32 MIPS II `/lib/libc.so.1` and `/lib/rld`. The `/usr/bin` and `/usr/lib` links avoid duplicating these files. The test uses absolute paths so shell builtins cannot stand in for installed executables.
 
-The image supplies `/etc/init -> ../sbin/init`, `/bin -> sbin`, a single-user inittab, UTC and the Indy's `/etc/ioctl.syscon`. Supplying the console settings avoids an attempt to recreate them on read-only EFS. IRIX rejects opening a character node on a read-only filesystem for writing in `vn_open()`. The three console names in `/dev` therefore resolve to one `/hw/console` vertex registered by IP64. The kernel keeps the EFS mount read-only.
+The image supplies `/etc/init -> ../sbin/init`, `/bin -> sbin`, a single-user inittab, UTC and the Indy's `/etc/ioctl.syscon`. Supplying the console settings avoids an attempt to recreate them on read-only EFS. The three console names in `/dev` resolve to one `/hw/console` vertex. With writable EFS the stock IRIX 6.2 init can replace those links with the `cn` character device. On subsequent read-only boots IP64 allows writing to that console (58, 0) while keeping the underlying filesystem read-only.
 
 **Use the single-user images on a trusted test console only.** There is no password database or authenticated login. The installed init creates utmp and utmpx under `/var/adm`, warns about the missing account database, enters single-user mode and falls back from the absent csh to the installed sh. This path skips sulogin. The network image starts Proclaim during sysinit.
 

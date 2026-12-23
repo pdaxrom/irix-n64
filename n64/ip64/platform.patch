@@ -10,6 +10,17 @@
  #elif $(CPUBOARD) == "IP20"
  #if $(COMPILATION_MODEL) == "N32"
  OBJECT_STYLE=N32_M3
+@@ -352,6 +355,10 @@
+ R10K_LLSC_WAR=True
+ #endif
+ 
++#if $(CPUBOARD) == "IP64"
++PRODCDEFS=-D_VCE_AVOIDANCE
++#endif
++
+ #if $(CPUBOARD) == "IP20"
+ PRODCDEFS=-DJUMP_WAR -DPROBE_WAR -DBADVA_WAR -D_MEM_PARITY_WAR \
+ 		-DSW_FAST_CACHE_SYNCH -DCKPT -DIDLESTACK_FASTINT
 --- a/irix/kern/sys/cpu.h
 +++ b/irix/kern/sys/cpu.h
 @@ -20,6 +20,10 @@
@@ -58,6 +69,24 @@
  /*
   * The following value is used as a flag to indicate whether
   * a status register value is saved in the pda.  This is for
+@@ -807,6 +811,7 @@
+ #define	C0_IMP_R4600 	0x20
+ #define	C0_IMP_R8000 	0x10
+ #define	C0_IMP_R12000 	0x0e
++#define	C0_IMP_R4300	0x0b
+ #define	C0_IMP_R10000 	0x09
+ #define	C0_IMP_R6000A 	0x06
+ #define	C0_IMP_R4400 	0x04
+--- a/irix/kern/os/machdep.c
++++ b/irix/kern/os/machdep.c
+@@ -124,6 +124,7 @@
+ 	{ "R8000",	C0_MAKE_REVID(C0_IMP_R8000,0,0) },
+ 	{ "R12000",	C0_MAKE_REVID(C0_IMP_R12000,0,0) },
++	{ "R4300",	C0_MAKE_REVID(C0_IMP_R4300,0,0) },
+ 	{ "R10000",	C0_MAKE_REVID(C0_IMP_R10000,0,0) },
+ 	{ "R6000A",	C0_MAKE_REVID(C0_IMP_R6000A,0,0) },
+ 	{ "R4400",	C0_MAKE_REVID(C0_IMP_R4400,C0_MAJREVMIN_R4400,0) },
+ 	{ "R4000",	C0_MAKE_REVID(C0_IMP_R4000,0,0) },
 --- a/irix/kern/sys/immu.h
 +++ b/irix/kern/sys/immu.h
 @@ -169,7 +169,7 @@
@@ -1110,7 +1139,7 @@
  $(BSD_NAME):$(BSD_NAME)($(BSD_OBJS)) MAKELIB
 --- a/irix/kern/os/vfs.c
 +++ b/irix/kern/os/vfs.c
-@@ -875,76 +875,11 @@
+@@ -875,76 +875,14 @@
  	struct vfssw *vsw;
  	vfs_t *rp = &rootvfs_data;
  	int s;
@@ -1186,7 +1215,10 @@
 -	}
 +    vsw = vfs_getvfssw("efs");
 +    if (!vsw) panic("IP64 requires EFS");
-+    rp->vfs_flag |= VFS_RDONLY;
++    {
++        extern int ip64_efs_rw;
++        if (!ip64_efs_rw) rp->vfs_flag |= VFS_RDONLY;
++    }
 +    VFS_INIT(rp);
 +    VFSOPS_ROOTINIT(vsw->vsw_vfsops, rp, error);
  
@@ -1228,3 +1260,37 @@
  /*
   * machine dependent code for error handling. Mark a page inaccessible and
   * later clean and put it back in VM circulation if possible.
+--- a/irix/kern/sys/vnode.h
++++ b/irix/kern/sys/vnode.h
+@@ -1108,5 +1108,11 @@
+ #define	WRITEALLOWED(vp, cr) \
+ 	((vp)->v_vfsp && ((vp)->v_vfsp->vfs_flag & VFS_RDONLY) == 0)
+ 
++/* On a writable root, IRIX init replaces the /hw/console symlinks with
++ * the cn device (58,0). Opening that device on a later read-only boot
++ * writes to the console driver without changing the underlying inode. */
++#define IP64_CONSOLE(vp) \
++	((vp)->v_type == VCHR && (vp)->v_rdev == makedevice(58,0))
++
+ /*
+  * Public vnode manipulation functions.
+--- a/irix/kern/os/vnode.c
++++ b/irix/kern/os/vnode.c
+@@ -1854,7 +1854,7 @@
+ 				error = EISDIR;
+ 				goto out;
+ 			}
+-			if (vp->v_vfsp->vfs_flag & VFS_RDONLY) {
++			if ((vp->v_vfsp->vfs_flag & VFS_RDONLY) && !IP64_CONSOLE(vp)) {
+ 				error = EROFS;
+ 				goto out;
+ 			}
+--- a/irix/kern/fs/efs/efs_inode.c
++++ b/irix/kern/fs/efs/efs_inode.c
+@@ -1175,5 +1175,5 @@
+ 	mode_t orgmode = mode;
+ 
+-	if ((mode & IWRITE) && !WRITEALLOWED(itov(ip), cr))
++	if ((mode & IWRITE) && !WRITEALLOWED(itov(ip), cr) && !IP64_CONSOLE(itov(ip)))
+ 		return EROFS;
+ 	if (cr->cr_uid != ip->i_uid) {

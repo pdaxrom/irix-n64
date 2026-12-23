@@ -4,7 +4,6 @@
 #ifndef CART_TEST
 #define REG(off) (*(volatile unsigned *)(0xbfd01000u + (off)))
 #define READ(off) REG(off)
-extern void n64_uart_control(unsigned value);
 extern void n64_uart_write(unsigned byte);
 #endif
 unsigned n64_caps, n64_irq_mask;

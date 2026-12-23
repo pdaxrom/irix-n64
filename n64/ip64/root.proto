@@ -16,6 +16,10 @@ d--755 0 0
         inittab ---644 0 0 inittab
         TIMEZONE ---644 0 0 TIMEZONE
         ioctl.syscon ---644 0 0 /etc/ioctl.syscon
+        halt ---700 0 0 halt
+        reboot ---700 0 0 reboot
+        shutdown ---700 0 0 shutdown
+        uadmin l--777 0 0 ../sbin/uadmin
     $
     lib d--755 0 0
         libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -39,8 +43,16 @@ d--755 0 0
         wc ---755 0 0 /sbin/wc
         echo ---755 0 0 /sbin/echo
         date ---755 0 0 /sbin/date
+        sleep ---755 0 0 sleep
+        sync ---755 0 0 sync
+        uadmin ---700 0 0 uadmin
+        halt l--777 0 0 ../etc/halt
+        reboot l--777 0 0 ../etc/reboot
+        shutdown l--777 0 0 ../etc/shutdown
     $
     bin l--777 0 0 sbin
+    romfs d--755 0 0
+    $
     tmp d--777 0 0
     $
     var d--755 0 0

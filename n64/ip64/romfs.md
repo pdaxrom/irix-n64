@@ -1,0 +1,120 @@
+# Cartridge storage on IP64
+
+One kernel can boot multiple EFS images. Keep each as an ordinary MISC
+file in N64cart ROMFS. The default works with an empty SRAM save.
+
+| SRAM setting | Effect |
+| --- | --- |
+| `root=romfs://irix.efs` | Boot the top-level `irix.efs` file (default) |
+| `root=romfs://dev/sdk.efs` | Boot `sdk.efs` in the cartridge's `dev` directory |
+| `rootrw=0` | Mount EFS read-only (default) |
+| `rootrw=1` | Request a writable EFS mount on the selected image |
+
+These are [IP64ENV1 settings](bootenv.md). The manager can supply the
+following payload for a development image. The compiler adds the final NUL.
+
+```c
+static const unsigned char payload[] = "root=romfs://dev/sdk.efs\0rootrw=0\0";
+```
+
+In the N64cart manager's per-ROM IP64 Boot Environment editor, select
+**SRAM 1Mbit** as the save type for the ROM, use **Add Variable** with
+key `root` and value `romfs://dev/sdk.efs`, then save in **Override (.env)**
+mode. The manager stores the overrides under `/saves`. Its editor accepts
+up to 127 characters per value.
+
+The path is case-sensitive. The kernel accepts up to 53 bytes per component
+and 255 bytes for the entire value. Empty components, `.` and `..` are invalid. The
+[boot reader](romfs.c) checks the sector chain, EFS length and superblock
+magic. A selected file that is missing or fails these checks stops boot.
+Look for the selected path and the actual EFS mount mode on UART.
+`kernname=/unix` still identifies the matching kernel inside EFS.
+
+## Using /romfs
+
+The [IRIX VFS driver](romfsdrv.c) mounts the cartridge on an existing
+`/romfs` directory before PID 1 starts. Rebuild older images to include
+this mount point. Without it, the selected EFS can still boot.
+Only root has access because raw images can contain protected guest files.
+The cartridge library hides the firmware, file list and allocation map.
+
+On a [development image](../dev/README.md), these shell commands save a
+source file and rename it.
+
+```sh
+mkdir /romfs/work
+cat /sdk/hello.c > /romfs/work/hello.c
+echo '/* saved on the cartridge */' >> /romfs/work/hello.c
+cat /romfs/work/hello.c
+mv /romfs/work/hello.c /romfs/work/main.c
+```
+
+Writes, truncate, append, directory creation, rename to an unused name and
+removal use the N64cart implementation in `$(N64CART)/fw/romfs/romfs.c`.
+New files use type MISC. ROMFS has no Unix ownership or timestamp fields.
+Use EFS for executable files and Unix permissions. Keep compiler temporary
+files in RAM under `/var`. Each small write to NOR can require erasing and
+rewriting a 4 KiB sector.
+
+The driver pins the selected directory entry and its chain for the entire
+boot. Even root cannot remove, rename, truncate, replace or append to the
+mounted image through `/romfs`, or rename a directory containing it.
+The lock follows the selected file. **Other EFS files remain ordinary
+cartridge files.** Do not use another ROMFS writer while IRIX is running.
+
+## Writable EFS
+
+Use `rootrw=1` only on a backed-up test cartridge and a disposable copy
+of the image. The [block driver](romdisk.c) can change bytes inside the
+pinned file but cannot grow it. The ROMFS lock remains in force. The
+kernel keeps EFS read-only if the cartridge does not support writes, the
+file mode prohibits them or the catalog fails validation.
+
+## Shutdown and RESET
+
+Finish your work and close files first. The commands below are available
+on every bootable image.
+
+| Command | Result |
+| --- | --- |
+| `sync` | Request filesystem writeback. A writable EFS remains mounted and active. |
+| `halt` or `shutdown -y -g0 -i0` | Shut down through IRIX run level 0. Wait for `IP64 halted` on UART or TV before turning off the power switch. |
+| `reboot` or `shutdown -y -g0 -i6` | Shut down through run level 6, then reload the same ROM through its IPL3. |
+
+The N64 has a manual power switch. The kernel leaves the halt message on
+the display. A busy cartridge prevents the warm jump.
+
+Physical RESET asserts VR4300 IP4 (IRIX `CAUSE_IP5`). The kernel masks
+the held line and stops the devices before the PIF resets the console.
+If a NOR sector update is in progress it tries to program the remaining
+pages before stopping. The pre-NMI window is too short for a full IRIX
+shutdown. RESET can lose pending writes and leave EFS dirty. Use `halt`
+or `reboot` for a clean unmount.
+
+The [SPI driver](flash.c) verifies sectors by reading them back and disables
+writes after a failed update. Neither EFS nor ROMFS provides power-loss
+atomicity. An interrupted metadata write can damage multiple files,
+including the mount information for a pinned image. Keep a separate backup.
+
+On an 8 MiB N64 with N64cart firmware 1.13, the write test used a separate
+EFS image selected via SRAM. Both EFS and ROMFS preserved the edited text
+and the 9,076-byte copy of `/sbin/sync` across `sync`, `halt` and power-off.
+USB readback confirmed both copies byte for byte, a clean EFS superblock
+and a valid checksum. The driver rejected writes to the mounted image
+through its ROMFS path. After cleanup, all 50 pre-existing entries and
+27,483 sector links were unchanged. The multiuser image also passed a
+software reboot through IPL3. The RESET test has only run in ares.
+
+## Build and tests
+
+Both kernel builds link the same freestanding big-endian o32
+[adapter](cartstore.c) compiled with libdragon's GCC. The IRIX interfaces
+use the normal kernel toolchain. The ROMFS catalog is loaded on first use,
+or before a writable EFS mount. At 128 MiB the map, directory, protection
+bitmap and two sector buffers total 84 KiB. Writable EFS adds a 4 KiB
+sector buffer. The early boot sector index uses 2 KiB.
+
+`make test-cart` exercises fragmented images, corrupt chains, overlapping
+files, protected metadata and I/O failure handling on the host.
+`make ares-romfs` runs the [four-boot test](../ares/README.md#romfs-test)
+on disposable emulated flash.

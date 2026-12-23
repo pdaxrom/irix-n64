@@ -33,6 +33,8 @@ void n64pi_bus_leave(char *owner)
     owned = 0;
 }
 
+int ip64_sector_begin(void) { assert(0); return 0; }
+void ip64_sector_end(void) { assert(0); }
 void n64_pi_sync(void) {}
 void ip64_io_report(const char *reason, unsigned a, unsigned count, unsigned state)
 {
@@ -103,6 +105,10 @@ int main(void)
     unsigned fw, before;
     unsigned char buf[512];
     assert(ip64_flash_info(&fw) == 128u << 20 && fw == 42444);
+    assert(ip64_flash_writable());
+    assert(!ip64_flash_replace(0,buf) && !ip64_flash_replace(61440,buf));
+    assert(!ip64_flash_replace(65537,buf) && !ip64_flash_replace(128u<<20,buf));
+    assert(!ip64_flash_replace(65536,NULL));
     assert(idle_ctrl == 0x411 && !masks && !rearms);
     n64_usb_active = 1;
     irq = USB_IRQ_ENABLE;

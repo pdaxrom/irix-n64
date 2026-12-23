@@ -3,10 +3,11 @@ set -e
 cd "$HOME/irix657m-o32"
 . n64/ip64/env
 cd "$b"
+cp "$cfg/romfsdrv" "$k/master.d/romfsdrv"
 cp "$cfg/romdisk" "$k/master.d/romdisk"
 cp "$cfg/cartuart" "$k/master.d/cartuart"
 cp "$cfg/joy" "$k/master.d/joy"
-for f in joy.o cartuart.o romdisk.o kernel.o bwhen.h *.a cn.o mem.o zero.o sharena.o gentty.o clone.o ldterm.o ptem.o log.o sad.o ipc.o msg.o sem.o psema.o usync.o klog.o usema.o cdl.o stty_ld.o pipemod.o connld.o acl_hwg.o; do
+for f in joy.o cartuart.o romdisk.o romfsdrv.o kernel.o bwhen.h *.a cn.o mem.o zero.o sharena.o gentty.o clone.o ldterm.o ptem.o log.o sad.o ipc.o msg.o sem.o psema.o usync.o klog.o usema.o cdl.o stty_ld.o pipemod.o connld.o acl_hwg.o; do
     [ "$f" != ml.a ] || continue
     test -s "$f" || { echo "Missing $f" >&2; exit 1; }
     ln -sf "$b/$f" "$boot/$f"

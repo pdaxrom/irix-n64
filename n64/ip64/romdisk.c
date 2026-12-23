@@ -1,4 +1,4 @@
-/* IRIX block strategy for the immutable EFS image on N64cart. */
+/* IRIX block strategy for the fixed-length EFS image on N64cart. */
 #include <sys/types.h>
 #include <sys/param.h>
 #include <sys/cred.h>
@@ -6,6 +6,9 @@
 #include <sys/errno.h>
 #include <sys/conf.h>
 #include <sys/file.h>
+#include <sys/kmem.h>
+#include <sys/sema.h>
+#include "cartstore.h"
 extern dev_t rootdev;
 extern dev_t ip64_vardev;
 extern int ip64_var_blocks;
@@ -14,13 +17,23 @@ extern void flush_cache(void);
 #include "cart.h"
 
 int iprddevflag = D_MP;
+int ip64_efs_rw;
+static unsigned char *sector;
+static mutex_t root_lock;
+
+void ip64_enable_rw(void)
+{
+    mutex_init(&root_lock,MUTEX_DEFAULT,"efsroot");
+    sector = kmem_alloc(CF_SECTOR,KM_SLEEP);
+    ip64_efs_rw = 1;
+}
 
 int
 iprdopen(dev_t *dev, int flag, int otype, cred_t *cred)
 {
     if (*dev == ip64_vardev && *dev != NODEV) return 0;
     if ((*dev != rootdev) || !ip64_root_bytes) return ENXIO;
-    return flag & FWRITE ? EROFS : 0;
+    return (flag & FWRITE) && !ip64_efs_rw ? EROFS : 0;
 }
 
 int iprdclose(dev_t dev, int flag, int otype, cred_t *cred) { return 0; }
@@ -37,7 +50,7 @@ iprdstrategy(buf_t *bp)
     unsigned char *dst = 0;
     if (bp->b_edev == ip64_vardev && ip64_vardev != NODEV)
         error = ip64_var_io(bp);
-    else if (!(bp->b_flags & B_READ)) error = EROFS;
+    else if (!(bp->b_flags & B_READ) && !ip64_efs_rw) error = EROFS;
     else if ((bp->b_edev != rootdev) || bp->b_blkno < 0 ||
         bp->b_blkno >= ip64_root_bytes / 512) error = ENXIO;
     else {
@@ -50,10 +63,14 @@ iprdstrategy(buf_t *bp)
              * index. Retire old aliases before filling the buffer, then
              * publish even a partial transfer before mapout or iodone.
              * The buffer may also supply executable text. */
+            unsigned offset = (unsigned)bp->b_blkno * 512;
+            if (ip64_efs_rw) mutex_lock(&root_lock,PZERO);
             flush_cache();
-            if (!ip64_root_read((unsigned)bp->b_blkno * 512, dst,
-                                bp->b_bcount)) error = EIO;
+            if (bp->b_flags & B_READ) {
+                if (!ip64_root_read(offset,dst,bp->b_bcount)) error = EIO;
+            } else if (!cf_root_write(offset,dst,bp->b_bcount,sector)) error = EIO;
             flush_cache();
+            if (ip64_efs_rw) mutex_unlock(&root_lock);
         }
         if (!mapped) bp_mapout(bp);
     }

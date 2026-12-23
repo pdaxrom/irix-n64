@@ -46,7 +46,7 @@ int ip64_flash_read(unsigned a, unsigned char *buf, unsigned n)
     return !io_error && romfs_flash_sector_read(a, buf, n);
 }
 /* Feed the same fragmented layout to the QEMU kernel with a real EFS. */
-static void pack(const char *path, const char *output)
+static void pack(const char *path, const char *output, const char *second)
 {
     unsigned char buf[S], a[S], b[S];
     romfs_file root, gap;
@@ -65,12 +65,36 @@ static void pack(const char *path, const char *output)
     assert(!romfs_close_file(&root) && !romfs_sync());
     assert(ip64_root_probe() && ip64_root_bytes == (unsigned)ftell(in));
     assert(!fclose(in));
+    if (second) {
+        in = fopen(second,"rb");
+        assert(in && !romfs_create_path("/dev/sdk.efs",&root,0,ROMFS_TYPE_MISC,a,true));
+        while ((n = fread(buf,1,S,in)))
+            assert(romfs_write_file(buf,n,&root) == n);
+        assert(!ferror(in) && !romfs_close_file(&root) && !romfs_sync());
+        assert(ip64_root_probe_path("romfs://dev/sdk.efs") &&
+               ip64_root_bytes == (unsigned)ftell(in));
+        assert(!fclose(in));
+    }
     FILE *out = fopen(output, "wb");
     assert(out && fwrite(bytes, 1, sizeof(bytes), out) == sizeof(bytes));
     assert(!fclose(out));
 }
 
-static void check_image(unsigned size)
+/* Read a saved emulator cartridge with the kernel's own fragmented reader. */
+static void extract(const char *flash, const char *path)
+{
+    FILE *in = fopen(flash, "rb");
+    unsigned char buf[S];
+    assert(in && fread(bytes,1,sizeof(bytes),in) == sizeof(bytes));
+    assert(fgetc(in) == EOF && !ferror(in) && !fclose(in));
+    assert(ip64_root_probe_path(path));
+    for (unsigned i = 0; i < ip64_root_bytes; i += S) {
+        unsigned n = ip64_root_bytes-i < S ? ip64_root_bytes-i : S;
+        assert(ip64_root_read(i,buf,n) && fwrite(buf,1,n,stdout) == n);
+    }
+}
+
+static void check_image(unsigned size, int fixture)
 {
     romfs_file root, other;
     unsigned char tmp[S], tmp2[S];
@@ -94,6 +118,15 @@ static void check_image(unsigned size)
     unsigned start = root.entry.start;
     assert(!romfs_close_file(&root));
     assert(links[start] != start + 1);
+    if (fixture) {
+        assert(!romfs_create_path("/dev/sdk.efs",&root,0,ROMFS_TYPE_MISC,tmp,true));
+        image[514] = 0;
+        image[515] = 2*S/512;
+        assert(romfs_write_file(image,2*S,&root) == 2*S);
+        assert(!romfs_close_file(&root) && !romfs_sync());
+        assert(fwrite(bytes,1,sizeof(bytes),stdout) == sizeof(bytes));
+        return;
+    }
     writes = 0;
     assert(ip64_root_probe() && ip64_root_bytes == size);
     reads = 0;
@@ -125,14 +158,22 @@ int main(int argc, char **argv)
     assert(map_size <= sizeof(links) && list_size <= sizeof(list));
     memset(bytes, 255, sizeof(bytes));
     assert(romfs_start(FW, sizeof(bytes), links, list));
-    if (argc == 3) {
+    if (argc == 4 && !strcmp(argv[1],"--extract")) {
+        extract(argv[2],argv[3]);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1],"--fixture")) {
+        check_image(1024*S+512,1);
+        return 0;
+    }
+    if (argc == 3 || argc == 4) {
         assert(romfs_format());
-        pack(argv[1], argv[2]);
+        pack(argv[1], argv[2], argc == 4 ? argv[3] : NULL);
         return 0;
     }
     assert(argc == 1);
-    check_image(65*S + 512);
-    check_image(1024*S);
-    check_image(1024*S + 512);
+    check_image(65*S + 512,0);
+    check_image(1024*S,0);
+    check_image(1024*S + 512,0);
     puts("PASS N64cart ROMFS, full and sparse indexes, fragmented EFS, bounds, corruption and I/O errors");
 }

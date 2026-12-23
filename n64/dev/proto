@@ -1,0 +1,28 @@
+#!/bin/sh
+# Emit an EFS prototype from a private tree. Source paths are relative to -R.
+set -eu
+export LC_ALL=C
+directory() (
+    for entry in "$1"/*; do
+        name=${entry##*/}
+        if test -L "$entry"; then
+            echo "$name l--777 0 0 $(readlink "$entry")"
+        elif test -d "$entry"; then
+            echo "$name d--755 0 0"
+            directory "$entry"
+        elif test -f "$entry"; then
+            mode=644
+            if test -x "$entry"; then mode=755; fi
+            case "$entry" in
+                ./etc/halt|./etc/reboot|./etc/shutdown|./sbin/uadmin) mode=700 ;;
+            esac
+            echo "$name ---$mode 0 0 ${entry#.}"
+        fi
+    done
+    echo '$'
+)
+cd "$1"
+echo none
+echo "$2 $3"
+echo 'd--755 0 0'
+directory .

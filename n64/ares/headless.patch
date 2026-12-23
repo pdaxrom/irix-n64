@@ -66,3 +66,36 @@
  const string Copyright  = "@ARES_LEGAL_COPYRIGHT_SHORT@";
  const string License    = "ISC";
  const string LicenseURI = "https://opensource.org/licenses/ISC";
+--- a/ares/n64/rdp/rdp.cpp
++++ b/ares/n64/rdp/rdp.cpp
+@@ -3,10 +3,10 @@
+ namespace ares::Nintendo64 {
+ 
+ RDP rdp;
+-#include "render.cpp"
+-#include "io.cpp"
+-#include "debugger.cpp"
+-#include "serialization.cpp"
++#include <n64/rdp/render.cpp>
++#include <n64/rdp/io.cpp>
++#include <n64/rdp/debugger.cpp>
++#include <n64/rdp/serialization.cpp>
+ 
+ auto RDP::load(Node::Object parent) -> void {
+   node = parent->append<Node::Object>("RDP");
+--- a/ares/n64/rdp/render.cpp
++++ b/ares/n64/rdp/render.cpp
+@@ -53,10 +53,10 @@
+   }
+   #endif
+ 
+-  auto& memory = !command.source ? (Memory::Writable&)rdram.ram : (Memory::Writable&)rsp.dmem;
+-
+   auto fetch = [&]() -> u64 {
+-    u64 op = memory.readUnaligned<Dual>(command.current);
++    // XBUS reads use the RSP's byte order. Preserve its specialized accessor.
++    u64 op = command.source ? rsp.dmem.readUnaligned<Dual>(command.current)
++                            : rdram.ram.readUnaligned<Dual>(command.current);
+     command.current += 8;
+     return op;
+   };
