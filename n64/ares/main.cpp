@@ -175,13 +175,16 @@ struct Cart : n::PIDevice {
       if (multi) {
         if (line.find(consoles.root) != std::string::npos || line.find(consoles.user) != std::string::npos)
           fail("Password echoed on UART");
-        if (line.ends_with(" console login: ") && ++consoles.logins <= 3) receive("root\r");
+        if (line.ends_with(" console login: ")) {
+          if (line != "IRIS console login: ") fail("Wrong UART hostname in getty prompt");
+          if (++consoles.logins <= 3) receive("root\r");
+        }
         if (line == "Password:")
           receive(consoles.logins <= 2 ? (consoles.root + "\r").c_str() : "invalid\r");
         if (consoles.logins == 3 && line == "login: ") consoles.uartDone = true;
         if (line == "# ") {
           switch (++prompts) {
-          case 1: receive("echo uartonly > /dev/tty; stty -a < /dev/tty\r"); break;
+          case 1: receive("echo uartonly > /dev/tty; stty -a < /dev/tty; hostname; hostname -s\r"); break;
           case 2: receive("n64input list\r"); break;
           case 3: receive("n64input joypad 0; n64input mouse 1\r"); break;
           case 4: receive("n64input kbd-led 3 5; n64input kbd 3\r"); break;

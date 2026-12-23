@@ -135,6 +135,8 @@ struct Consoles {
     switch (phase) {
     case 0:
       if (!screen.ends_with(" login:\n")) return;
+      if (screen != "IRIS login:\n" && !screen.ends_with("\nIRIS login:\n"))
+        fail("Wrong TV hostname in getty prompt");
       kbd->type("user\r");
       break;
     case 1:

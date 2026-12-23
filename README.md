@@ -27,6 +27,7 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make audit` | Check the local kernel's symbols and TLB restore sequence |
 | `make rootfs` | Minimal EFS image in `out/macos-efs/irix.efs` |
 | `make route`, `make proclaim` | Static o32 networking tools in `out/ip64-user/` |
+| `make hostname` | Build SGI's `/usr/bsd/hostname` for [multiuser startup](n64/ip64/console.md#host-name) |
 | `make process-tools` | Build `ps`, `kill`, `killall` and the procfs startup tools in `out/ip64-user/` |
 | `make net-rootfs` | Network EFS image with automatic DHCP in `out/macos-efs/net.efs` (set `DHCP=0` for static configuration) |
 | `make multi-rootfs`, `make check-multi` | Build or verify the 8 MiB network EFS with SGI getty, login, [process tools](n64/ip64/console.md#processes) and matching `/unix` |

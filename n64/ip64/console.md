@@ -56,6 +56,24 @@ and [suattr](../user/suattr.patch) adaptations require a kernel with MAC
 disabled. The minimal kernel uses SAT stubs, so login can report a
 failed audit write. The shell is `/sbin/sh`.
 
+## Host name
+
+The multiuser image installs SGI's `/etc/sys_id` containing `IRIS` and
+builds `/usr/bsd/hostname` from `eoe/cmd/bsd/hostname.c`. During
+`sysinit`, [inittab](../efs/multi/inittab) runs
+`/etc/rc2.d/S20sysetup start` after mounting procfs and before Proclaim
+and either getty. This link points to `../init.d/sysetup`. The small
+image invokes this entry directly without the rest of the IRIX rc2
+services. The [sysetup patch](../efs/sysetup.patch) skips the syslogd
+commands when the daemon is absent.
+
+`sysetup` reads `/etc/sys_id` and runs `hostname` through `suattr` with
+`CAP_SYSINFO_MGT`. The stock getty expands `$HOSTNAME` in `/etc/gettydefs`
+using `gethostname()`. The TV prompt is `IRIS login:` and the UART
+prompt is `IRIS console login:`. Run `hostname` to verify the configured
+name. The initial `uname -n` value can already be `IRIS` before the
+host name has been set.
+
 ## Processes
 
 During `sysinit`, the SGI `/etc/mntproc` script mounts the kernel's

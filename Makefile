@@ -80,12 +80,12 @@ $(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n6
 	git apply --directory=$(@D) --whitespace=error n64/user/proclaim.patch
 	touch $@
 
-.PHONY: route proclaim user-runtime user-caps terminals process-tools
+.PHONY: route proclaim hostname user-runtime user-caps terminals process-tools
 user-caps: user-runtime
 	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o out/ip64-user/compat/ctype.h
 
-route terminals process-tools: user-caps
-process-tools:
+route terminals process-tools hostname: user-caps
+process-tools hostname:
 	$(MAKE) -f n64/user/Makefile $@
 terminals: $(INPUT_STAGE)
 	$(MAKE) -f n64/user/Makefile terminals REBSD="$(REBSD)"
@@ -301,7 +301,7 @@ native-cart-kit ido-cart-kit multi-cart-kit:
 # Rehearse the Indy patch order on private copies of only the touched files.
 IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
-check-patches: $(INPUT_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
+check-patches: $(INPUT_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(OUT)/multi-root/sysetup $(PROCLAIM_SRC)/.stage
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/suattr n64/user/suattr.patch
 	git apply --check --whitespace=error --directory=orig/irix/lib/libc/src/mls n64/user/mac_util.patch

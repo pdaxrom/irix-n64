@@ -49,6 +49,10 @@ The full test boots the same ROM in four combinations of `320x240` or
 border pixels and both origins during interlaced output.
 
 The [multiuser EFS](../ip64/console.md) test has its own generated accounts.
+It checks that [sysetup](../ip64/console.md#host-name) sets the host name
+before getty starts. It requires `IRIS login:` on TV and
+`IRIS console login:` on UART, including after logout. Both `hostname`
+and `hostname -s` must print `IRIS`.
 A user logs in on TV through an emulated Randnet keyboard on port four.
 The test reads the rendered glyphs in RDRAM, checks the window size and
 edits a command with Backspace. A simultaneous UART root session queries

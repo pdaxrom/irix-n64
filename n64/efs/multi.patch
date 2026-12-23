@@ -29,11 +29,18 @@
          console l--777 0 0 ../hw/console
          syscon l--777 0 0 console
          systty l--777 0 0 console
-@@ -12,6 +30,19 @@
+@@ -12,6 +30,26 @@
          zero l--777 0 0 ../hw/zero
      $
      etc d--755 0 0
 +        capability ---644 0 0 capability
++        sys_id ---644 0 0 sys_id
++        init.d d--755 0 0
++            sysetup ---755 0 0 sysetup
++        $
++        rc2.d d--755 0 0
++            S20sysetup l--777 0 0 ../init.d/sysetup
++        $
 +        mntproc ---755 0 0 mntproc
 +        mount l--777 0 0 ../sbin/mount
 +        killall l--777 0 0 ../sbin/killall
@@ -49,7 +56,7 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -23,6 +54,9 @@
+@@ -23,9 +61,15 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -59,7 +66,13 @@
          rld ---755 0 0 /lib/rld
      $
      usr d--755 0 0
-@@ -36,6 +70,14 @@
++        bsd d--755 0 0
++            hostname ---755 0 0 hostname
++        $
+         etc d--755 0 0
+             ifconfig ---755 0 0 /usr/etc/ifconfig
+             ping ---755 0 0 /usr/etc/ping
+@@ -36,6 +80,14 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0

@@ -6,6 +6,7 @@ multi && /^IP64 SRAM videodepth=(16|32)$/ { depth = 1 }
 multi && /^WARNING: .*Kernname/ { bad = 1 }
 multi && FILENAME ~ /\.log$/ && /tvonly|IRIX TV login/ { bad = 1 }
 multi && /^uartonly$/ { uartSession = 1 }
+multi && FILENAME ~ /\.log$/ && /^IRIS$/ { hostnames++ }
 multi && FILENAME ~ /\.log$/ && /^intr = \^C;/ { uartIntr++ }
 multi && /^UART-SIGNAL-130$/ { uartSignal = 1 }
 multi && /24 rows; 80 columns/ { uartSize = 1 }
@@ -90,6 +91,7 @@ first && /^# / { first = 0 }
 /^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
 END {
     if (multi) {
+        if (hostnames != 2) { print "Expected IRIS from hostname and hostname -s"; exit 1 }
         if (!execStacks || !initSeen || !tvShell || !uartShell || !uartPs ||
             killPid == killallPid || !terminated[killPid] || !terminated[killallPid]) {
             print "Missing exec stack color, procfs, ps or signal checks"
@@ -99,6 +101,7 @@ END {
             !uartOwner || !videoOwner || !rejected || !uartSession || !uartSize || !videoSession || !videoEcho ||
             uartIntr != 2 || !uartSignal ||
             !pad || !mouse || !absent || !kbd || !pressed || !moved || !leds) exit 1
+        print "PASS sysetup, hostname, hostname -s and IRIS prompts on UART and TV"
         print "PASS SRAM kernname, DHCP, simultaneous getty/login on UART and TV, logout and rejected password"
         print "PASS Ctrl+C interrupts cat on UART and TV and remains the default after a new login"
         print "PASS exec stack colors, /proc, ps on UART and TV, kill by PID and killall by name"

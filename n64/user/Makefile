@@ -19,12 +19,14 @@ CF := -signed -nostdinc -I$(D) -I$(K)/bsd -I$(K) -Iorig/eoe/include -I$(SYSROOT)
 OBJS := $(addprefix $(D)/,route.o cap_acquire.o cap_posix.o sysctl.o)
 CLIENT := $(addprefix $(D)/,dhclient.o funcs.o dhc0.o ui0.o bitswap.o)
 
-.PHONY: all runtime route proclaim terminals process-tools
+.PHONY: all runtime route proclaim hostname terminals process-tools
 REBSD ?= $(HOME)/Work/N64/retrobsd
 TERMINALS := $(D)/getty $(D)/login $(D)/suattr $(D)/n64input
 PROCESS := $(D)/ps $(D)/killall $(D)/mount
+PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS)
 terminals: $(TERMINALS)
 process-tools: $(PROCESS) $(D)/kill $(D)/mntproc
+hostname: $(D)/hostname
 all: route proclaim
 route: $(D)/route
 proclaim: $(D)/proclaim
@@ -90,6 +92,7 @@ $(D)/ps.o: orig/eoe/cmd/ps/ps.c $(D)/compat/sys/procfs.h
 $(D)/ps.o: EXTRA := -D_KMEMUSER -D_SHAREII -DUNS
 $(D)/killall.o: orig/eoe/cmd/killall/killall.c $(D)/compat/procfs/procfs.h
 $(D)/mount.o: n64/user/mount.c
+$(D)/hostname.o: orig/eoe/cmd/bsd/hostname.c
 $(D)/kill: orig/eoe/cmd/kill/kill.sh | $(D)
 	install -m 755 $< $@
 $(D)/mntproc: orig/eoe/cmd/initpkg/mntproc.sh | $(D)
@@ -106,7 +109,7 @@ $(D)/mac_posix.o: $(LIBC)/src/mls/mac_posix.c
 $(MAC): EXTRA := -D_SGI_COMPILING_LIBC -DIP64 -I$(LIBC)/inc -I$(LIBC)/src/mls
 $(MAC): $(LIBC)/inc/synonyms.h $(LIBC)/src/mls/mac_util.h
 
-$(addprefix $(D)/,getty.o login.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o mount.o) $(MAC): $(D)/compat/ctype.h $(RULES) $(ICC)
+$(addprefix $(D)/,getty.o login.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o mount.o hostname.o) $(MAC): $(D)/compat/ctype.h $(RULES) $(ICC)
 	$(ICC) -I$(D)/compat $(CF) $(EXTRA) -c $(filter %.c,$^) -o $@
 
 $(D)/getty.elf: $(D)/getty.o $(D)/cap_acquire.o $(D)/cap_posix.o
@@ -117,14 +120,15 @@ $(D)/n64input.elf: $(D)/n64input.o
 $(D)/ps.elf: $(D)/ps.o $(MAC)
 $(D)/killall.elf: $(D)/killall.o
 $(D)/mount.elf: $(D)/mount.o
-$(addsuffix .elf,$(PROCESS)): $(D)/cap_acquire.o $(D)/cap_posix.o
+$(D)/hostname.elf: $(D)/hostname.o
+$(addsuffix .elf,$(PROCESS) $(D)/hostname): $(D)/cap_acquire.o $(D)/cap_posix.o
 $(D)/ps.elf $(D)/killall.elf: EXTRA_LIB := $(LIB)/libgen.a
 $(D)/route.elf: $(OBJS)
 $(D)/proclaim.elf: $(CLIENT)
-$(D)/route.elf $(D)/proclaim.elf $(addsuffix .elf,$(TERMINALS) $(PROCESS)): $(D)/.runtime
+$(addsuffix .elf,$(PROGRAMS)): $(D)/.runtime
 	$(M)ld -EB -m elf32ebmip -static -e __start -o $@ $(LIB)/crt1.o $(filter %.o,$^) $(EXTRA_LIB) $(LIB)/libc.a $(LIB)/crtn.o
 
-$(D)/route $(D)/proclaim $(TERMINALS) $(PROCESS): %: %.elf
+$(PROGRAMS): %: %.elf
 	$(M)strip -o $@ $<
 	$(M)readelf -hl $@ > $@.headers
 	grep -q 'Class:.*ELF32' $@.headers
