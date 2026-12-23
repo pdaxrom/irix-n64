@@ -45,6 +45,11 @@ make -j6
 
 All output below is relative to `out/macos-efs/`.
 
+To check the size, free data space and remaining inodes of a clean EFS
+image, run `out/macos-efs/efscat --space out/dev/sdk20l/irix.efs` from
+the repository root. This reads the checked EFS superblock. Use
+`usb-romfs list` separately to check available space on the cartridge.
+
 | Target | Result |
 |---|---|
 | `mkfs_efs` | Host executables `mkfs_efs` and `efscat` |
@@ -169,10 +174,11 @@ For a separate build with runtime checks, run `make check-rootfs OUT=out/efs-san
 ```text
 mkfs_efs [-q] [-R source-root] image blocks inodes heads sectors cgfsize cgalign ialign [proto]
 efscat image /path
+efscat --space image
 ```
 
 The port supports the long-form regular-file interface used by IP64. The destination must be a new file. The tool sizes it in 512-byte blocks and removes incomplete output on errors. Device probing, mounting, recovery and raw disk writes remain native IRIX operations. Use trusted local prototypes. `-R` prefixes absolute regular-file inputs. Relative inputs resolve against the working directory. Symlink targets are stored literally.
 
 The [patch](darwin.patch) applies under `out/macos-efs/src/`. The [disk conversion code](disk.c) encodes big-endian metadata, including the two 24-bit fields in each extent. Local Make targets set `SOURCE_DATE_EPOCH` to 946684800 by default. Override it with an IRIX o32 timestamp to change the image date. Direct invocation without this variable uses the wall clock and input file times. The host build zeroes unused link and indirect table space.
 
-`efscat` reads clean, unpartitioned IP64 EFS images. It sends one regular file or the literal contents of one link to standard output. It does not follow symbolic links. The importer takes destination paths from the local prototype and never executes files from the image.
+`efscat` reads clean, unpartitioned IP64 EFS images. By default it sends one regular file or the literal contents of one link to standard output. It does not follow symbolic links. With `--space` it reports the image file size and reads the free block and inode counts from the superblock. The importer takes destination paths from the local prototype and never executes files from the image.

@@ -70,6 +70,28 @@ pinned file but cannot grow it. The ROMFS lock remains in force. The
 kernel keeps EFS read-only if the cartridge does not support writes, the
 file mode prohibits them or the catalog fails validation.
 
+### Switch a used SDK root back to read-only
+
+On a writable SDK root, IRIX 6.2 `init` can replace the original
+`/dev/console` and `/dev/systty` links with the `cn` device (58, 0).
+On the next read-only boot, the shell's `>/dev/console` redirections
+can fail during multiuser startup. In ares this left the UART without
+a login prompt. Keeping `rootrw=1` across boots works without extra steps.
+
+To switch back to `rootrw=0`, first boot with `rootrw=1`, save your work
+and log in as root. Check `ls -l /dev/console /dev/systty`. If both are
+the stock 58, 0 device, restore the original links before shutdown.
+
+```sh
+ln -sf ../hw/console /dev/console && ln -sf console /dev/systty && sync
+ls -l /dev/console /dev/systty
+```
+
+Check for `console -> ../hw/console` and `systty -> console`. Run `halt`,
+wait for `IP64 halted`, power cycle and select `rootrw=0` in the manager.
+In ares the same 48 MiB image then booted to a multiuser login and ran
+the [saved IRIX application](../dev/README.md#keep-the-program-across-boots).
+
 ## Shutdown and RESET
 
 Finish your work and close files first. The commands below are available

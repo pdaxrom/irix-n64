@@ -88,8 +88,24 @@ include n64/efs/power.mk
 ifneq ($(MULTI_PROTO),)
 # Keep the installer tree independent of irix-root. The shared prototype
 # takes absolute paths from that tree and relative paths from the staging area.
-# One inode block per cylinder group leaves room for libinst in 29 MiB.
-GEOMETRY := $(if $(filter 1,$(WITH_N64)),59392 448,49152 768) 1 32 511 1 1
+ifeq ($(WITH_N64),1)
+# Keep the original 29 MiB layout by default. EFS uses 512-byte blocks.
+# The 128 MiB ares cartridge reserves 136 KiB for firmware and ROMFS
+# metadata plus one 4 KiB sector to exercise a fragmented root image.
+export SDK_ROOTFS_KB ?= 29696
+GEOMETRY := $$((SDK_ROOTFS_KB * 2)) 448 1 32 511 1 1
+.PHONY: check-sdk-size
+image: check-sdk-size
+check-sdk-size:
+	@case "$$SDK_ROOTFS_KB" in ''|0*|*[!0-9]*) \
+	    echo 'SDK_ROOTFS_KB must be a positive decimal integer in KiB' >&2; exit 1;; esac; \
+	if ! test "$$SDK_ROOTFS_KB" -ge 29696 || ! test "$$SDK_ROOTFS_KB" -le 130932 || \
+	    test $$((SDK_ROOTFS_KB % 4)) -ne 0; then \
+	    echo 'SDK_ROOTFS_KB must be a multiple of 4 from 29696 to 130932 KiB' >&2; exit 1; \
+	fi
+else
+GEOMETRY := 49152 768 1 32 511 1 1
+endif
 MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping
 define stage_multi
 cp $(MULTI_FILES) "$$tmp/"; \
@@ -152,7 +168,8 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
 	    $(install_sdk) \
 	); \
 	$(stage_multi) \
-	sh n64/dev/proto "$$tmp/root" $(wordlist 1,2,$(GEOMETRY)) $(abspath $(MULTI_PROTO)) > "$$tmp/root.proto"; \
-	(cd "$$tmp"; SOURCE_DATE_EPOCH=$(EPOCH) $(abspath $(MKFS_EFS)) -q -R root image $(GEOMETRY) root.proto); \
+	set -- $(GEOMETRY); \
+	sh n64/dev/proto "$$tmp/root" "$$1" "$$2" $(abspath $(MULTI_PROTO)) > "$$tmp/root.proto"; \
+	(cd "$$tmp"; SOURCE_DATE_EPOCH=$(EPOCH) $(abspath $(MKFS_EFS)) -q -R root image "$$@" root.proto); \
 	mv "$$tmp/root.proto" $(IMAGE)/$(if $(filter test,$(DISK)),test,root).proto; \
 	mv "$$tmp/image" $(IMAGE)/$(DISK).efs

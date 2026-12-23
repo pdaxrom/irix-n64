@@ -255,6 +255,9 @@ The VR4300 interrupt mask only protects the CPU. While the flash driver owns PI,
 
 ### First boot on hardware
 
+For IDO 7.1 and N64 SDK 2.0L, follow the [SDK cartridge and compiler
+guide](sdk/README.md). The instructions below use the standard cartridge kit.
+
 Install the Expansion Pak for 8 MiB total RDRAM. Allow 12 MiB free in ROMFS for the default pair. Keep the USB Ethernet link private and have the [login credentials](ip64/console.md#build-and-boot) ready. The minimal `make ido-cart-kit` and native kits need 6 MiB and give direct shell access on UART.
 
 Run `make` for the local build. For the native build, run `make native INDY=user@indy` and use `out/n64cart` in the first `cd` below. With the native kernel and rootfs already cached, `make native-cart-kit` works offline. The following commands assume an initialized cartridge in USB ROMFS mode. Stop if either name already exists. Keep the existing manager, firmware and configuration. Do not format the cartridge or write a raw flash image.

@@ -42,8 +42,9 @@ struct EchoPeer {
     return ~sum & 0xffff;
   }
 
-  // Preserve the guest's fractional transmit time and step from 2000 to
-  // 2025. No host clock or external time service is involved.
+  // Step a fresh image from 2000 to 2025. A writable EFS saves the
+  // synchronized clock at shutdown. Adding another 25 years on reboot
+  // would overflow the guest's signed 32-bit time_t.
   void answerNTP() {
     auto* ip = packet.data() + 14;
     auto* udp = ip + 20;
@@ -63,7 +64,9 @@ struct EchoPeer {
     put(udp + 6, 0);
     std::memcpy(ip + 12, server, 4);
     std::memcpy(ip + 16, guestIP, 4);
-    unsigned seconds = (word(msg + 40) << 16 | word(msg + 42)) + 789004800u;
+    constexpr unsigned jan2000 = 3155673600u, jan2025 = 3944678400u;
+    unsigned seconds = (word(msg + 40) << 16) | word(msg + 42);
+    if (seconds - jan2000 < 366u * 86400u) seconds += jan2025 - jan2000;
     std::memcpy(msg + 24, msg + 40, 8);  // originate
     msg[0] = (msg[0] & 0x38) | 4;
     if (timeMode == TimeMode::Retry && dns == 1) msg[0] |= 0xc0; // unsynchronized

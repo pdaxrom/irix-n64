@@ -84,18 +84,21 @@ include n64/efs/host.mk
 # Use the same multiuser prototype with the installer-supplied base system.
 DEV_IMAGES = dev-rootfs sdk-rootfs
 DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs zram-test-rootfs
+DEV_DISK = $(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
 .PHONY: $(DEV_IMAGES) $(DEV_TEST_IMAGES) dev-rom ares-dev ares-sdk
 DEV_VAR_KB ?= 512
 DEV_COMPRESS = $(or $(VAR_COMPRESS),1)
 DEV_ZRAM = $(or $(ZRAM_KB),1024)
 $(DEV_IMAGES): $(EFS_DIR)/accounts/shadow
 $(DEV_TEST_IMAGES): $(EFS_DIR)/test-accounts/shadow
+sdk-rootfs sdk-test-rootfs: $(EFSCAT)
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(MULTI_INPUTS) dev-rom
 	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-%,$@),1,0) MKFS_EFS=$(MKFS_EFS) \
 	    ZRAM_TEST=$(if $(filter zram-%,$@),1,0) \
 	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/irix-dev.unix \
 	    MULTI_FILES="$(NET_CONFIG) $(NET_TOOLS) $(MULTI_CONFIG) $(MULTI_TOOLS) $(filter %/shadow,$^)" \
-	    DISK=$(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
+	    DISK=$(DEV_DISK)
+	$(if $(filter sdk-%,$@),$(EFSCAT) --space $(OUT)/dev/sdk20l/$(DEV_DISK).efs)
 	@echo 'Login passwords in $(dir $(filter %/shadow,$^))passwords'
 
 # The two kernels have different /var limits and may be built in parallel.

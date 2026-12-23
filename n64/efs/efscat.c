@@ -12,7 +12,7 @@ static void read_at(void *data, size_t bytes, off_t at)
         errx(1, "short read at %lld", (long long)at);
 }
 
-static void open_image(const char *path)
+static off_t open_image(const char *path)
 {
     struct stat st;
     fd = open(path, O_RDONLY | O_NONBLOCK);
@@ -28,6 +28,7 @@ static void open_image(const char *path)
         BBTOB(fs->fs_size) > st.st_size)
         errx(1, "unsupported EFS superblock");
     EFS_SETUP_SUPERB(fs);
+    return st.st_size;
 }
 
 static struct efs_dinode inode(efs_ino_t number)
@@ -115,7 +116,13 @@ static efs_ino_t lookup(struct efs_dinode *dir, const char *name)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) errx(1, "usage: efscat image.efs /path/to/file");
+    if (argc != 3) errx(1, "usage: efscat image.efs /path/to/file | efscat --space image.efs");
+    if (!strcmp(argv[1], "--space")) {
+        off_t bytes = open_image(argv[2]);
+        printf("%s: %g KiB, %g KiB free, %d free inodes\n",
+               argv[2], bytes / 1024.0, fs->fs_tfree * (BBSIZE / 1024.0), fs->fs_tinode);
+        return 0;
+    }
     open_image(argv[1]);
     struct efs_dinode di = inode(EFS_ROOTINO);
     for (char *s = strtok(argv[2], "/"); s; s = strtok(NULL, "/"))

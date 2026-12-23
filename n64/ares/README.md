@@ -118,8 +118,10 @@ and `hostname -s` must print `IRIS`. The UART session checks that one
 daemon startup record, kernel banner, both logins and a message sent by
 SGI `logger`.
 
-The isolated ECM peer serves a synthetic NTP clock 25 years ahead of
-the initial 2000 date. With `ARES_NTP=dns` (default) it resolves
+The isolated ECM peer advances the initial clock from 2000 to 2025.
+For a writable EFS that saved the synchronized time at shutdown, it
+echoes the guest time to avoid a second 25-year jump on the next boot.
+With `ARES_NTP=dns` (default) it resolves
 `pool.ntp.org` locally. With `ARES_NTP=dhcp` it supplies DHCP option 42
 and expects no DNS query for the pool. Both tests require three requests, a single
 step in SYSLOG and `date +%Y` reporting 2025. With `ARES_NTP=retry` the

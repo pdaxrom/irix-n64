@@ -2,8 +2,8 @@
 
 This profile boots the IP64 IRIX 6.5.7m kernel with an IRIX 6.2 userland and
 the SGI 7.1 development tools. The Mac builds the kernel and packages the
-filesystem. All test programs are compiled, linked and executed inside IRIX
-on the emulated VR4300 with 8 MiB of RDRAM.
+filesystem. Run the compiler inside IRIX on a physical 8 MiB N64 or in ares.
+For shell commands and a sample project, see [Using the N64 SDK on IRIX](../sdk/README.md).
 
 ## Inputs
 
@@ -39,11 +39,52 @@ libraries is present. Keep the media, generated images and binaries local.
 | `make dev-rom` | `out/irix-dev.z64` and matching `out/irix-dev.elf` |
 | `make dev-rootfs` | Development ROM and `out/dev/ido71/irix.efs`, 24 MiB |
 | `make ares-dev` | Build both images and run the native IRIX tests |
-| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs`, 29 MiB including SDK 2.0L |
+| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs` including SDK 2.0L, 29 MiB by default |
 | `make ares-sdk` | Build the development kernel and SDK image, compile and test three ROMs |
 | `make ares-sdk ARES_INITSTATE=s` | Compile and boot the same three ROMs from single-user mode |
 | `make ares-sdk-initstate` | Check default, single-user and level 2 startup using one SDK filesystem |
 | `make ares-sdk-multi` | Check concurrent logins and services with the SDK installed |
+
+## Choose the SDK root size
+
+Set `SDK_ROOTFS_KB` in KiB on the Mac. For example, build a 48 MiB
+image and check its free space with these commands.
+
+```sh
+make sdk-rootfs SDK_ROOTFS_KB=49152
+out/macos-efs/efscat --space out/dev/sdk20l/irix.efs
+```
+
+The build prints the same report automatically. The setting also applies
+to `sdk-test-rootfs`, `ares-sdk`, `ares-sdk-initstate` and `ares-sdk-multi`.
+Repeat it on each invocation or export it in your shell. The 24 MiB IDO-only
+profile, standard root, RAM disk and compressed swap are independent.
+
+| SDK_ROOTFS_KB | Image size | Free in this build | Free inodes |
+| ---: | ---: | ---: | ---: |
+| 29696 (default) | 29 MiB | 53 KiB | 60 |
+| 29952 | 29.25 MiB | 308 KiB | 64 |
+| 32768 | 32 MiB | 3113 KiB | 108 |
+| 40960 | 40 MiB | 11273 KiB | 236 |
+| 49152 | 48 MiB | 19433 KiB | 364 |
+| 57344 | 56 MiB | 27593 KiB | 492 |
+
+Use a decimal integer from 29696 to 130932 in multiples of 4 KiB.
+The upper bound comes from the empty 128 MiB ares cartridge with its
+firmware, ROMFS metadata and one fragmentation test sector. Check actual
+free space with `usb-romfs list` in USB ROMFS mode. A physical cartridge
+also needs room for the manager, kernel ROM, saves and your own files.
+Replacing a 29 MiB root with a 48 MiB root takes 19 MiB of additional
+ROMFS space. Keeping both requires a full 48 MiB free.
+
+EFS allocates complete cylinder groups of 511 sectors. Very small size
+increases can leave the usable space unchanged. Try increments of 256 KiB
+or more. The table shows measurements for one kernel and package set.
+
+**Each build creates a fresh filesystem.** Back up a writable root and
+copy any work you want to keep before replacing it. The build leaves the
+cartridge untouched. A larger EFS uses more flash without loading the
+image into RAM.
 
 ## Boot the same EFS in either mode
 
@@ -51,8 +92,8 @@ Keep `out/irix-dev.z64` with the EFS built by the same command. For
 example, install them in ROMFS as `irix-sdk.z64` and `irix-sdk.efs` and set
 `root=romfs://irix-sdk.efs` for that ROM in the [SRAM environment](../ip64/bootenv.md).
 Use SRAM 1 Mbit. The image includes the matching kernel ELF at `/unix`.
-Allow about 31 MiB for the SDK pair and additional space for saves and
-the ROMs you plan to build.
+Allow about 31 MiB for the default SDK pair or 50 MiB for a 48 MiB EFS,
+plus space for saves and the ROMs you plan to build.
 
 The standard and development profiles share the same accounts. Keep the
 host file `out/macos-efs/accounts/passwords` private. Boot with
@@ -80,28 +121,99 @@ switching off the console or `reboot` to reload the ROM. Both follow
 the [IRIX shutdown path](../ip64/romfs.md#shutdown-and-reset), including
 when the development image is mounted with `rootrw=1`.
 
-The [native makefile](Makefile) uses `cc -32 -mips2 -old_ld`. The n32 linker
-ran out of logical swap on the initial test. The 7.1 o32 linker
-(`old_ld` pointing to `uld`) completed the same link without swap.
-The test builds and runs `hello.c` at `-O0`, `-O1` and `-O2`, checks CPU
-identification and ABI sizes, then builds and runs the original
-[IRIX echo source](../../orig/eoe/cmd/echo/echo.c).
+## Build a native IRIX program on the N64
 
-To repeat the native IRIX test on either image, run `/sbin/sh /sdk/irix`.
-For an individual build in the guest, use the following commands.
+Both `make dev-rootfs` and `make sdk-rootfs` install SGI IDO 7.1.
+Boot either image and log in as root. Run the following commands at
+the IRIX prompt on UART or TV. The result is an o32 ELF executable
+that runs under IRIX. For a standalone cartridge ROM, use the
+[Nintendo 64 SDK guide](../sdk/README.md).
+
+### Compile a C file with cc
+
+Work in a new directory on the RAM disk. This works even with
+`rootrw=0`. Enter the final `EOF` on a line of its own.
 
 ```sh
 PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
 TMPDIR=/var
 export PATH TMPDIR
-cd /var
-make -f /sdk/Makefile OPT=-O1 hello
-./hello
+mkdir /var/irixdev
+cd /var/irixdev
+cat > greet.c <<'EOF'
+#include <stdio.h>
+int main(void)
+{
+    puts("Hello from IRIX on N64");
+    return 0;
+}
+EOF
+cc -32 -mips2 -old_ld -O1 -o greet greet.c
+./greet
 ```
 
+Expect `Hello from IRIX on N64`. Use `-32` for the o32 ABI and `-mips2`
+for instructions supported by the VR4300. `-old_ld` selects the installed
+o32 linker (`uld`). The n32 linker exhausted logical swap during the
+initial tests. Use `-O0` to skip optimization during development.
+The image carries a subset of the IRIX C headers and libraries.
+
+### Use the installed IRIX makefile
+
+From the same directory, build the supplied [CPU and ABI test](hello.c)
+and SGI's [echo](../../orig/eoe/cmd/echo/echo.c). The makefile reads
+sources from `/sdk` and writes executables in the current directory.
+
+```sh
+make -f /sdk/Makefile OPT=-O1 hello
+./hello
+make -f /sdk/Makefile echo
+./echo IRIX ECHO OK
+```
+
+Look for `IRIX processor R4300`, `Hello from IRIX, int 4, pointer 4`
+and `IRIX ECHO OK`. Use `./echo` to select the executable you just built.
+For the full test, `/sbin/sh /sdk/irix` builds and runs `hello` at
+`-O0`, `-O1` and `-O2`, then builds and runs `echo`. That script uses
+`/var/hello` and `/var/echo`. Save any files with those names first.
+
+### Keep the program across boots
+
+`/var` and `/tmp` are volatile. If the boot log says
+`EFS root mounted read-write` (`rootrw=1`), save both files under a
+new name on the root volume. This example assumes a fresh root and
+the working directory `/var/irixdev`.
+
+```sh
+mkdir /projects
+cat greet.c > /projects/greet.c
+cat greet > /projects/greet
+chmod 755 /projects/greet
+sync
+/projects/greet
+```
+
+Run `/projects/greet` again after a clean reboot with `rootrw=1`. Before
+[switching a used SDK root back to read-only](../ip64/romfs.md#switch-a-used-sdk-root-back-to-read-only),
+check the console links. If the root is read-only,
+save the source to a fresh ROMFS file with `cat greet.c > /romfs/greet.c`
+and `sync`. On the next boot, copy it back into a RAM directory with
+`cat /romfs/greet.c > greet.c` and repeat the `cc` command. ROMFS does
+not store Unix execute permissions. Always use `halt` and wait for
+`IP64 halted` before switching off the N64.
+
+On a physical 8 MiB N64 running the 48 MiB SDK image in multiuser mode,
+IDO 7.1 produced a 13,148-byte ELF identical to the ares build. After
+`sync` and `reboot` through IPL3, `/var/irixdev` was gone. Both files in
+`/projects` still matched the originals byte for byte, and the saved
+executable printed `Hello from IRIX on N64` without recompilation.
+
+## Test in ares
+
 The ares tests use `test.efs` with separate credentials. They leave the
-private `irix.efs` unchanged. Each compilation test leaves its UART transcript in `build.log` and the emulator
-trace in `build.trace` beside its EFS image. The frontend samples the
+private `irix.efs` unchanged. Each compilation test leaves its UART
+transcript in `build.log` and the emulator trace in `build.trace` beside
+its EFS image. The frontend samples the
 kernel's free page count and allocated RAM disk pages every 65,536
 instructions from the first prompt. The minimum free count includes the
 effects of kernel allocations and the file cache. This measures free
@@ -144,28 +256,19 @@ against `5.3`, `6.2`, `6.3` and `6.4`. Both `6.5` and `6.5-IP64_O32`
 trigger its "Trying 6.x" message. The tool then follows the same code
 path as for the recognized 6.x releases.
 
-For an interactive SDK build as root after a fresh boot, run the following
-commands. The conditional adds the virtual reservation only on kernels
-without compressed swap.
+For interactive builds, follow the [SDK shell instructions](../sdk/README.md#start-a-build-session-on-the-n64).
+If you disabled compressed swap, run this once as root before linking.
 
 ```sh
-cd /var
-PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
-ROOT=
-TOOLROOT=
-TMPDIR=/var
-export PATH ROOT TOOLROOT TMPDIR
 if test ! -b /hw/disk/zram && test ! -f /var/vswap; then
     : > /var/vswap
     swap -a -v 2048 /var/vswap
 fi
-make -f /sdk/N64.mk onetri.z64
 ```
 
-Save the ROM under a fresh filename on `/romfs` before running
-`make -f /sdk/N64.mk clean`. Use the makefile directly on a terminal.
-The automated test sends the binaries over the emulated UART with output processing
-disabled. The host boots each captured image in a fresh ares process.
+The automated `make ares-sdk` test sends the binaries over the emulated
+UART with output processing disabled. The host boots each captured image
+in a fresh ares process.
 
 * `bars.z64` and `tiles.z64` exercise libultra VI modes. The test checks all
   76,800 pixels per image and saves PNG previews.
@@ -174,6 +277,13 @@ disabled. The host boots each captured image in a fresh ares process.
   addresses. It does not verify triangle pixels without a rasterizer.
 
 Successful runs publish these files under `out/dev/sdk20l/`.
+
+On a physical 8 MiB N64 with the 29 MiB SDK image, the kernel mounted EFS
+read-write with `rootrw=1`. After a 4.5 MiB memory test filled the 1 MiB
+compressed swap device, all three examples built in the same multiuser
+session. The UART transfers matched the ares builds byte for byte.
+The final `swap -l` reported 1656 of 2048 blocks free. These counters
+measure logical swap slots. They do not measure compressed RAM use.
 
 On a physical 8 MiB N64 the earlier 28 MiB image booted at level 2 with USB
 Ethernet and a compressed 512 KiB RAM disk. The console built and ran

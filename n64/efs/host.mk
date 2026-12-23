@@ -164,6 +164,7 @@ check-efs: mkfs_efs n64/tests/efs.proto $(EFS_ORIG)/mkfs/testproto
 	    ../mkfs_efs -q probe 2048 128 1 32 512 1 1 "$(abspath n64/tests/efs.proto)"; \
 	    echo '7a1b4424d416068fdae41e2390cda73d6316b120abb612ff49a428380de7d57a  probe' | shasum -a 256 -c -; \
 	    ../efscat probe /probe >read; cmp read stamp; \
+	    test "$$(../efscat --space probe)" = 'probe: 1024 KiB, 750 KiB free, 127 free inodes'; \
 	    ../mkfs_efs -q special 2048 128 1 32 512 1 1 "$(abspath $(EFS_ORIG)/mkfs/testproto)"; \
 	    cat probe probe >large; echo tail >>large; \
 	    echo 'none 8192 256 d--755 0 0 a d--755 0 0 b d--755 0 0 $$' >proto; \

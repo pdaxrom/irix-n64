@@ -27,7 +27,8 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make audit` | Check the local kernel's symbols and TLB restore sequence |
 | `make rootfs` | Default multiuser EFS in `out/macos-efs/multi.efs` |
 | `make ido-rootfs`, `make ido-cart-kit` | Minimal single-user test EFS in `out/macos-efs/irix.efs` or its cartridge kit |
-| `make dev-rootfs`, `make sdk-rootfs` | [Development ROM and EFS](n64/dev/README.md) with IDO 7.1, optionally including SDK 2.0L |
+| `make dev-rootfs` | [Development ROM and 24 MiB EFS](n64/dev/README.md) with IDO 7.1 |
+| `make sdk-rootfs` | IDO 7.1 and N64 SDK 2.0L. The [SDK root size](n64/dev/README.md#choose-the-sdk-root-size) defaults to 29 MiB. Use `make sdk-rootfs SDK_ROOTFS_KB=49152` for 48 MiB. |
 | `make ares-initstate ares-sdk-initstate` | Boot both profiles with the default, single-user and explicit multiuser settings |
 | `make route`, `make proclaim` | Static o32 networking tools in `out/ip64-user/` |
 | `make ntpdate` | Build the SGI Freeware o32 client for [time synchronization after DHCP](n64/ip64/console.md#time-synchronization) |
@@ -62,7 +63,9 @@ The default is `root=romfs://irix.efs`. A [boot variable](n64/ip64/bootenv.md) c
 
 To switch off the console, run `halt` as root, wait for `IP64 halted` on UART or TV, then use the power switch. Run `reboot` to reload the current ROM through IPL3. The [physical RESET button](n64/ip64/romfs.md#shutdown-and-reset) can leave a writable volume dirty.
 
-* [Build C programs inside IRIX on an 8 MiB N64 in ares](n64/dev/README.md) with `make ares-dev`. Use `make ares-sdk` to compile Nintendo 64 SDK 2.0L demos in the guest and boot the resulting ROMs.
+* [Build a native IRIX program on the N64](n64/dev/README.md#build-a-native-irix-program-on-the-n64) with IDO 7.1, run the resulting o32 ELF and save it on writable EFS.
+* [Use the N64 SDK on a physical console](n64/sdk/README.md) to compile C, link libultra, build a ROM and save it to N64cart from IRIX.
+* [Test native compilation in ares](n64/dev/README.md) with `make ares-dev`. Use `make ares-sdk` to compile Nintendo 64 SDK 2.0L demos in the guest and boot the resulting ROMs.
 * [Prepare the N64cart and boot from ROM Manager](n64/README.md#first-boot-on-hardware) with an Expansion Pak and a serial terminal.
 * [Select the display resolution and depth](n64/ip64/bootenv.md) through N64cart save SRAM.
 * [Bring up USB Ethernet on the console](n64/efs/README.md#usb-networking) or [run the isolated DHCP, route, DNS and ping test in ares](n64/ares/README.md#usb-network-test).
