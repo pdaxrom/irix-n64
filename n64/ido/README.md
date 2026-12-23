@@ -8,7 +8,7 @@ This build runs on Apple Silicon macOS. It uses the C and assembler passes from 
 * Install the [usual N64 tools](../README.md#build) and GNU Make (`gmake` on macOS). Keep the ReBSD and N64cart checkouts in the usual locations or set `REBSD` and `N64CART`.
 * The [macOS port of lboot](../lboot/README.md) uses the host C compiler, flex, bison, pkg-config and libelf. On the tested Mac, Xcode supplies the compiler, flex and bison. Install the remaining host dependencies with `brew install make pkgconf libelf`.
 
-A fresh build generates its own IP64 configuration. It requires no SSH connection, Indy-generated source, prebuilt kernel or EFS image. The default `make` also needs [installed IRIX files](../efs/README.md#prepare-the-input-files-once) for the minimal root filesystem.
+A fresh build generates its own IP64 configuration. It requires no SSH connection, Indy-generated source, prebuilt kernel or EFS image. The default `make` also needs [installed IRIX files](../efs/README.md#prepare-the-input-files-once) for the multiuser root filesystem, including the network utilities.
 
 ## Build and test
 
@@ -26,7 +26,7 @@ Each local step builds its own prerequisites. The names below work with `INDY` s
 
 The local `upload` and `fetch` targets operate entirely on disk. The native variants require an SSH destination. `make package` and `make native-package` create the same private `out/indy.tgz` archive locally.
 
-The commands `make`, `make macos` and `make cart-kit` all build the kernel, ROM and minimal EFS. The verified cartridge files are in `out/macos-efs/n64cart/`. Run `make n64` to skip the filesystem. It shares the local build with `make rom`, `make ido` and `make ido-n64`. For the [IRIX toolchain](../README.md#native-irix-build), use `make native-n64 INDY=user@indy` for the kernel and ROM or `make native INDY=user@indy` for the complete kit.
+The commands `make`, `make macos` and `make cart-kit` all build the kernel, ROM and [multiuser EFS](../ip64/console.md). Use `make ido-cart-kit` for the minimal test image. The verified cartridge files are in `out/macos-efs/n64cart/`. Run `make n64` to skip the filesystem. It shares the local build with `make rom`, `make ido` and `make ido-n64`. For the [IRIX toolchain](../README.md#native-irix-build), use `make native-n64 INDY=user@indy` for the kernel and ROM or `make native INDY=user@indy` for the complete kit.
 
 ```sh
 make

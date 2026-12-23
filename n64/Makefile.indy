@@ -13,6 +13,7 @@ TLBOBJS=csu.o spl.o tlb.o process.o utlbmiss.o fullfault.o backtouser.o kmiss.o 
 CART_POLL=0
 CART_USB=1
 VAR_KB=128
+VAR_COMPRESS=0
 BOARD=bootenv.o si.o joybus.o romfs.o flash.o usbecm.o usbn.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o
 VAROBJS=vardisk.o ram.o $(BASE)/../out/cartstore.o $(BASE)/../out/rom_restart.o
 VECTORS=-u utlbmiss -u first_address -u VEC_tlbmiss -u VEC_tlbmod -u VEC_addrerr -u VEC_ibe -u VEC_dbe -u VEC_trap -u VEC_cpfault -u VEC_int -u VEC_unexp -u VEC_nofault -u VEC_breakpoint -u VEC_fpe -u _physmem_start
@@ -124,7 +125,7 @@ os.a: startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o ex
 FORCE:
 
 vardisk.o: $(CFG)/vardisk.c $(RULES) FORCE
-	/usr/bin/cc $(KCFLAGS) -DIP64_VAR_KB=$(VAR_KB) -c $(CFG)/vardisk.c -o $@
+	/usr/bin/cc $(KCFLAGS) -DIP64_VAR_KB=$(VAR_KB) -DIP64_VAR_COMPRESS=$(VAR_COMPRESS) -I$(BASE)/../out/ramcomp -c $(CFG)/vardisk.c -o $@
 
 ram.o: overlay/io/ram.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c overlay/io/ram.c -o $@

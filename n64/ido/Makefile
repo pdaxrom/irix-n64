@@ -8,6 +8,7 @@ M := $(N64_INST)/bin/mips64-elf-
 CART_POLL ?= 0
 CART_USB ?= $(if $(filter 1,$(CART_POLL)),0,1)
 VAR_KB ?= 128
+VAR_COMPRESS ?= 0
 IDO_TARGET ?= IP64
 ifeq ($(IDO_TARGET),IP20)
 D := out/ip20-$(IDO_HEADERS)
@@ -18,7 +19,8 @@ PLATFORM := -DLIGHT -DIP20 -DJUMP_WAR -DPROBE_WAR -DBADVA_WAR -D_MEM_PARITY_WAR 
 LINK_FLAGS := -e start --defsym=ip20_base=0x88004000
 LBOOT_PATCH := n64/lboot/ip20.patch
 else ifeq ($(IDO_TARGET),IP64)
-D := out/ido-$(IDO_HEADERS)
+IDO_DIR ?= out/ido-$(IDO_HEADERS)
+D := $(IDO_DIR)
 PRODUCT := IP64_O32
 IMAGE := unix.n64
 PLATFORM := -DIP64 -D_VCE_AVOIDANCE
@@ -69,7 +71,7 @@ ifeq ($(IDO_TARGET),IP64)
 	if ! cmp -s $(D)/mode.new $(D)/mode; then \
 	    rm -f $(D)/obj/cart.o; mv $(D)/mode.new $(D)/mode; \
 	fi
-	@echo '$(VAR_KB)' >$(D)/varsize.new; \
+	@echo '$(VAR_KB) $(VAR_COMPRESS)' >$(D)/varsize.new; \
 	if ! cmp -s $(D)/varsize.new $(D)/varsize; then \
 	    rm -f $(D)/obj/vardisk.o; mv $(D)/varsize.new $(D)/varsize; \
 	fi
@@ -123,8 +125,8 @@ endif
 INPUTS := $(D)/.stage $(SDK)/$(IDO_HEADERS)/.headers $(ICC) $(if $(BOARD_HEADER),$(wildcard n64/ip64/*.h))
 $(D)/obj/priface.o: EXTRA = -D_INTERFACE_NATIVE
 $(D)/obj/cart.o: EXTRA = -DIP64_CART_POLL=$(CART_POLL) -DIP64_CART_USB=$(CART_USB)
-$(D)/obj/vardisk.o: EXTRA = -DIP64_VAR_KB=$(VAR_KB)
-$(D)/obj/vardisk.o: $(D)/varsize
+$(D)/obj/vardisk.o: EXTRA = -DIP64_VAR_KB=$(VAR_KB) -DIP64_VAR_COMPRESS=$(VAR_COMPRESS) -Iout/ramcomp
+$(D)/obj/vardisk.o: $(D)/varsize $(if $(filter 1,$(VAR_COMPRESS)),out/ramcomp/.stage)
 $(D)/obj/video.o: EXTRA = -I$(N64_INST)/mips64-elf/include
 $(call obj,$(MASTER)): EXTRA = -DDEFAULTSEMAMETER=1 -DNOPROBE
 $(call obj,$(filter $(K)/bsd/%,$(FILES))): EXTRA = -I$(K)/bsd -signed
@@ -158,7 +160,7 @@ ALL_OBJS := $(OBJS) $(call obj,$(EXTRA_SRC))
 # the previous link. Track which configuration reached the final ELF.
 LINK_CONFIG := $(CONFIG)
 ifeq ($(IDO_TARGET),IP64)
-LINK_CONFIG += $(CART_POLL) $(CART_USB) $(VAR_KB)
+LINK_CONFIG += $(CART_POLL) $(CART_USB) $(VAR_KB) $(VAR_COMPRESS)
 endif
 ifneq ($(LINK_CONFIG),$(shell cat $(D)/linked 2>/dev/null))
 $(D)/out/$(IMAGE): force-sysgen

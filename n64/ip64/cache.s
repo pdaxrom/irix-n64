@@ -47,7 +47,8 @@ n64_pi_sync:
         .ent n64_pi_lock
 n64_pi_lock:
         mfc0    $2,$12
-        li      $8,-2
+        /* VEC_tlbmiss can set IE during a PI transfer. Mask IM too. */
+        li      $8,0xffff00fe
         and     $8,$8,$2
         mtc0    $8,$12
         nop

@@ -95,6 +95,8 @@ ROMFS_TEST = out/dev/romfs-test
 EFSCAT ?= out/macos-efs/efscat
 # The writable runs use a private in-memory NOR copy. Only a normal
 # shutdown is expected to produce an EFS image with a clean superblock.
+# init writes its prefix separately. The exiting shell can print Hangup
+# between "INIT: " and the run-level message on the shared UART.
 POWER_TESTS = power-reboot power-shutdown power-reset power-reset-write
 .PHONY: power $(POWER_TESTS)
 power: $(POWER_TESTS)
@@ -114,13 +116,13 @@ $(POWER_TESTS): $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	$(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/cart.bin" $(DEV_MODE) $(PI_CYCLES) >$$log.log 2>$$log.trace || \
 	    { tail -14 $$log.log; tail -7 $$log.trace; exit 1; }; \
 	case $$IP64_POWER in \
-	    reboot) grep -q '^INIT: New run level: 6' $$log.log; \
+	    reboot) grep -Eq '^(INIT: )?New run level: 6' $$log.log; \
 	        test "$$(grep -c '^EFS root mounted read-write ' $$log.log)" = 2; \
 	        $(B)/pack --extract "$$tmp/final.bin" romfs://irix.efs > "$$tmp/final.efs"; \
 	        $(EFSCAT) "$$tmp/final.efs" /proof | grep -qx WARM-PERSISTED;; \
 	    shutdown) if test "$(CART_USB)" = 1; then grep -q '^IRIS console login: root' $$log.log; fi;; \
 	esac; \
-	if test "$$IP64_POWER" != reset; then grep -q '^INIT: New run level: 0' $$log.log; fi; \
+	if test "$$IP64_POWER" != reset; then grep -Eq '^(INIT: )?New run level: 0' $$log.log; fi; \
 	echo "PASS $@ $$(grep '^Power:' $$log.trace)"
 
 .PHONY: romfs-test
@@ -164,17 +166,44 @@ romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/irix.e
 # displacement from the load in this kernel, independent of the GP offset.
 DEV = out/dev/$(if $(filter 1,$(WITH_N64)),sdk20l,ido71)
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
+LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
+
+# Pack once. Only the manager's initstate setting changes across boots.
+.PHONY: initstate
+initstate: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
+	@set -eu; umask 077; test -s "$(ARES_MULTI)"; \
+	tmp=$$(mktemp -d $(B)/levels.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	$(B)/pack $(EFS) "$$tmp/flash.bin"; \
+	for state in '' s 2; do \
+	    log=$(B)/$(ARES_IMAGE)-initstate-$${state:-default}; \
+	    $(LOGIN_ENV) IP64_INITSTATE="$$state" $(B)/ip64 "$(PIF)" $(ROM).z64 \
+	        "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) >$$log.log 2>$$log.trace; \
+	    grep -q '^ARES-DONE' $$log.log; \
+	    if test -n "$$state"; then grep -q "^IP64 SRAM initstate=$$state" $$log.log; \
+	    elif grep -q '^IP64 SRAM initstate=' $$log.log; then exit 1; fi; \
+	    if test "$$state" = s; then \
+	        grep -q '^Entering Single User Mode' $$log.log; \
+	        if grep -Eq 'console login:|/sbin/getty|/usr/etc/(syslogd|proclaim|inetd)' $$log.log; then exit 1; fi; \
+	    else \
+	        grep -q '^IRIS console login: root' $$log.log; \
+	        grep -q '/sbin/getty tport' $$log.log; \
+	        grep -q '/usr/etc/syslogd' $$log.log; \
+	    fi; \
+	    echo "PASS $(EFS) initstate=$${state:-default}"; \
+	done
+
 .PHONY: development
-development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/irix.efs
+development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(DEV)/run.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
-	$(B)/pack $(DEV)/irix.efs "$$tmp/flash.bin"; \
+	$(B)/pack $(DEV)/test.efs "$$tmp/flash.bin"; \
 	mem=$$("$(N64_INST)/bin/mips64-elf-objdump" -t --disassemble=global_freemem_calculate $(ROM).elf | \
 	    awk '$$NF == "Nodepdaindr" { node=$$1 } $$NF == "ip64_var_pages" { pages=$$1 } \
 	        $$3=="lw" && $$4 ~ /,[0-9]+\([a-z][0-9]\)/ { split($$4,a,/[,()]/); offset=a[2]; loads++ } \
 	        END { if (!node || !pages || !offset || loads!=1) exit 1; print node,offset,pages }'); \
-	log=$(DEV)/build; echo "Booting $(ROM).z64 with $(DEV)/irix.efs, log=$$log.log"; \
-	IP64_BUILD_MEMORY="$$mem" IP64_SDK="$$tmp" IP64_CART_USB=$(CART_USB) \
+	log=$(DEV)/build; echo "Booting $(ROM).z64 with $(DEV)/test.efs, log=$$log.log"; \
+	$(LOGIN_ENV) IP64_INITSTATE="$(ARES_INITSTATE)" \
+	IP64_BUILD_MEMORY="$$mem" IP64_SDK="$$tmp" \
 	    $(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -15 $$log.log; tail -5 $$log.trace; exit 1; }; \
 	grep '^RDRAM end=00800000 ' $$log.log; \

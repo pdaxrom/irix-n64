@@ -1,0 +1,33 @@
+--- a/disk/ramcomp.c
++++ b/disk/ramcomp.c
+@@ -3,6 +3,8 @@
+ #include <sys/errno.h>
+ #include <disk/ramcomp.h>
+ 
++/* IP64 supplies a sparse backing store for the same block codec. */
++#ifndef RAMCOMP_CODEC_ONLY
+ #define RAMCOMP_UNITS_PER_BLOCK \
+     (RAMCOMP_BLOCK_BYTES / RAMCOMP_UNIT_BYTES)
+ #define RAMCOMP_HOWMANY(value, unit) (((value) + (unit) - 1) / (unit))
+@@ -197,6 +199,8 @@
+     }
+ }
+ 
++#endif
++
+ static int
+ ramcomp_is_zero(const u_char *src)
+ {
+@@ -387,6 +391,7 @@
+     return op == RAMCOMP_BLOCK_BYTES ? 0 : EIO;
+ }
+ 
++#ifndef RAMCOMP_CODEC_ONLY
+ static void
+ ramcomp_copy_to_store(struct ramcomp *ramcomp, unsigned unit,
+     const u_char *src, unsigned len)
+@@ -681,3 +686,4 @@
+     }
+     return 0;
+ }
++#endif

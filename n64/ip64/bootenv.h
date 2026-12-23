@@ -12,6 +12,7 @@
 #define IP64_ENV_DEPTH    "videodepth="
 #define IP64_ENV_ROOT     "root="
 #define IP64_ENV_ROOTRW   "rootrw="
+#define IP64_ENV_INITSTATE "initstate="
 #define IP64_DEFAULT_ROOT "romfs://irix.efs"
 #define IP64_VIDEO_LOW    "320x240"
 #define IP64_VIDEO_HIGH   "640x480"

@@ -50,6 +50,7 @@ struct Randnet : n::Controller {
 
 struct Consoles {
   Randnet *kbd = nullptr;
+  const char *initstate = nullptr;
   std::string root, user, screen;
   unsigned phase = 0, logins = 0, catLines = 0;
   bool uartDone = false, tvRelogin = false, tvDone = false;
@@ -76,6 +77,11 @@ struct Consoles {
     std::memcpy(sram + 16, kernel, sizeof(kernel));
     unsigned n = sizeof(kernel) + std::sprintf((char*)sram + 16 + sizeof(kernel),
                                               "videotiming=%s%cvideodepth=%s", video, 0, depth) + 2;
+    if (initstate && *initstate) {
+      if (std::strcmp(initstate,"s") && std::strcmp(initstate,"2"))
+        fail("Expected initstate s or 2");
+      n += std::sprintf((char*)sram + 16 + n - 1, "initstate=%s", initstate) + 1;
+    }
     sram[11] = n;
     unsigned crc = ip64_env_crc32(sram + 16, n);
     for (int i = 0; i < 4; ++i) sram[12+i] = crc >> (24 - 8*i);

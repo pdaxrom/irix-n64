@@ -12,6 +12,7 @@ IRIX62 := $(INST_ROOT)/IRIX/irix62
 BASE := $(IRIX62)/1/dist
 IDO := $(IRIX62)/devopts-7.1/dist
 IMAGE := $(D)/$(COMPILER)
+DISK ?= irix
 MKFS_EFS ?= out/macos-efs/mkfs_efs
 EPOCH := $(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),946684800)
 GEOMETRY := 40960 512 1 32 511 1 1
@@ -45,7 +46,7 @@ $(OS_FILES): $(MEDIA)/os/%: $(OS)/%
 image: $(OS_FILES) $(IPL3_COMPAT)
 define install_sdk
 mkdir -p usr/include/PR usr/lib/PR usr/src/PR/demos/onetri; \
-echo '# Single-user EFS with a RAM-backed /var' > etc/fstab; \
+echo '# EFS with a RAM-backed /var' > etc/fstab; \
 headers=$$(grep '^f ' "$(abspath $(MEDIA))/os/ultra.idb" | cut -d' ' -f5 | grep '^usr/include/PR/[A-Za-z0-9_.-]*\.h$$'); \
 load os/ultra dev usr/include/ultra64.h $$headers usr/sbin/makerom usr/sbin/r4300_check \
     usr/lib/libultra_rom.a $(addprefix usr/lib/PR/,$(PR)) $(addprefix usr/src/PR/demos/onetri/,$(TRI)); \
@@ -72,6 +73,20 @@ $(D)/inst: n64/dev/inst.c
 
 include n64/efs/power.mk
 
+ifneq ($(MULTI_PROTO),)
+# Keep the installer tree independent of irix-root. The shared prototype
+# takes absolute paths from that tree and relative paths from the staging area.
+GEOMETRY := $(if $(filter 1,$(WITH_N64)),57344,49152) 768 1 32 511 1 1
+MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping
+define stage_multi
+cp $(MULTI_FILES) "$$tmp/"; \
+cp $(KERNEL) "$$tmp/unix"; \
+(cd "$$tmp/root"; cp sbin/init sbin/sleep sbin/sync sbin/uadmin etc/TIMEZONE ..); \
+cp $(POWER_SCRIPTS) "$$tmp/"; \
+cat n64/efs/inittab.power >> "$$tmp/inittab";
+endef
+endif
+
 # Supply unmodified o32 tools when the saved Indy tree predates them.
 .PHONY: power-tools
 power-tools: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
@@ -89,9 +104,9 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) n64/efs/inittab.power
 	tmp=$$(mktemp -d $(IMAGE)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	mkdir "$$tmp/root"; \
 	(cd "$$tmp/root"; \
-	    mkdir -p dev hw romfs etc lib lib32 sbin sdk var usr/bin usr/sbin usr/lib usr/lib32 usr/include/sys; \
+	    mkdir -p dev hw romfs etc lib lib32 sbin sdk var usr/bin usr/etc usr/sbin usr/lib usr/lib32 usr/include/sys; \
 	    load() { pkg="$(abspath $(MEDIA))/$$1"; part=$$2; shift 2; "$(abspath $(D))/inst" "$$pkg.idb" "$$pkg.$$part" "$$@"; }; \
-	    load base/eoe sw etc/ioctl.syscon $(addprefix sbin/,$(TOOLS)) \
+	    load base/eoe sw etc/ioctl.syscon $(MULTI_BASE) $(addprefix sbin/,$(TOOLS)) \
 	        lib/libc.so.1 lib/libmalloc.so lib32/libc.so.1 usr/lib/libgen.so usr/lib32/libgen.so \
 	        usr/lib32/libmalloc.so usr/include/standards.h usr/include/string.h \
 	        $(addprefix usr/include/sys/,$(addsuffix .h,$(SYS))); \
@@ -123,6 +138,8 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) n64/efs/inittab.power
 	    $(install_test) \
 	    $(install_sdk) \
 	); \
-	sh n64/dev/proto "$$tmp/root" $(wordlist 1,2,$(GEOMETRY)) > "$$tmp/root.proto"; \
-	SOURCE_DATE_EPOCH=$(EPOCH) $(MKFS_EFS) -q -R "$$tmp/root" "$$tmp/image" $(GEOMETRY) "$$tmp/root.proto"; \
-	mv "$$tmp/root.proto" $(IMAGE)/root.proto; mv "$$tmp/image" $(IMAGE)/irix.efs
+	$(stage_multi) \
+	sh n64/dev/proto "$$tmp/root" $(wordlist 1,2,$(GEOMETRY)) $(abspath $(MULTI_PROTO)) > "$$tmp/root.proto"; \
+	(cd "$$tmp"; SOURCE_DATE_EPOCH=$(EPOCH) $(abspath $(MKFS_EFS)) -q -R root image $(GEOMETRY) root.proto); \
+	mv "$$tmp/root.proto" $(IMAGE)/$(if $(filter test,$(DISK)),test,root).proto; \
+	mv "$$tmp/image" $(IMAGE)/$(DISK).efs

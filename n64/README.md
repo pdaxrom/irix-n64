@@ -116,11 +116,29 @@ After mounting `/hw`, process 0 mounts a second EFS filesystem from
 byte-oriented map in `efs_bitmap.c`. The word-oriented helpers on big-endian
 MIPS leave the root directory block available for a second allocation.
 The [sparse block device](ip64/vardisk.c) starts with two
-4 KiB pages for the superblock, bitmap, 32 inodes and root directory.
+4 KiB pages for the superblock, bitmap, 44 inodes and the directory blocks for `/var` and `/var/adm`.
 Unallocated pages read as zero. Each new page is allocated when IRIX
 writes the corresponding blocks back to the device. The EFS cache uses
 additional memory. Deleting a file frees EFS blocks for reuse. Backing
-pages stay allocated until reset, when all changes under `/var` disappear.
+pages on the standard image stay allocated until reset, when all changes
+under `/var` disappear.
+
+The [development kernel](dev/README.md) enables `VAR_COMPRESS=1`.
+[IP64](ip64/varcomp.h) uses the ReBSD `sys/disk/ramcomp.c` codec for
+1 KiB blocks after the two initial pages. Each block occupies zero to
+four 256-byte units. Uncompressible blocks use the original bytes. The
+driver packs occupied units into 4 KiB pages and frees empty trailing
+pages when blocks shrink or are overwritten with zeros. Removing a file
+does not send a discard request from EFS. A write reserves space for its
+uncompressed result before modifying storage. Low memory can still
+cause a write to fail. The kernel also needs a block map and a shared
+compression workspace. The EFS size limit stays the same in both modes.
+
+Use `make cart-kit VAR_COMPRESS=1` to try this on the standard kernel or
+`make sdk-rootfs VAR_COMPRESS=0` for an uncompressed development build.
+The native kernel accepts the same switch. `make test-varcomp` exercises
+partial writes, incompressible data, checksums, failed allocations and
+page release on the host.
 
 The default limit is 128 KiB (32 pages), including filesystem metadata.
 To change it, run `make rom VAR_KB=256` or
@@ -196,7 +214,7 @@ The VR4300 interrupt mask only protects the CPU. While the flash driver owns PI,
 
 ### First boot on hardware
 
-Install the Expansion Pak for 8 MiB total RDRAM. Use an N64cart with UART, a working ROM Manager and at least 6 MiB free in ROMFS. The default image gives direct root access, so use a trusted terminal. For [two authenticated consoles](ip64/console.md), allow 10 MiB for the pair, build with `make multi-cart-kit` and substitute `multi-cart` for `n64cart` in both directory names below.
+Install the Expansion Pak for 8 MiB total RDRAM. Allow 12 MiB free in ROMFS for the default pair. Keep the USB Ethernet link private and have the [login credentials](ip64/console.md#build-and-boot) ready. The minimal `make ido-cart-kit` and native kits need 6 MiB and give direct shell access on UART.
 
 Run `make` for the local build. For the native build, run `make native INDY=user@indy` and use `out/n64cart` in the first `cd` below. With the native kernel and rootfs already cached, `make native-cart-kit` works offline. The following commands assume an initialized cartridge in USB ROMFS mode. Stop if either name already exists. Keep the existing manager, firmware and configuration. Do not format the cartridge or write a raw flash image.
 
@@ -232,16 +250,15 @@ Upload only the two files below. The kernel looks for the exact name `irix.efs` 
    ```
 
 3. Power on the N64 with the cartridge installed. Hold B during an autoboot countdown to return to ROM Manager. In the root directory highlight `irix.z64` and press A. Leave cheats off. Use TV Mode **Auto**. To pass [boot variables](ip64/bootenv.md) select **SRAM 1Mbit** with a manager that supplies the IP64 record. Empty SRAM selects 320 × 240 at 16 bits. The single-user framebuffer mirrors the UART console. There is no boot selector or startup key.
-4. Look for these milestones in order. Other messages and free page counts may appear between them.
+4. The default macOS kit boots in multiuser mode. Set [`initstate=s`](ip64/bootenv.md#boot-mode) to use the authenticated single-user console. For the default boot, look for these milestones in order. Other messages and free page counts may appear between them.
 
 ```text
 IRIX 6.5.7m o32 IP64 (N64): mlsetup
 Starting IRIX VM
-romfs://irix.efs bytes=00400000
+romfs://irix.efs bytes=00a00000
 EFS root mounted read-only
 IRIX PID 1: starting icode
-INIT: SINGLE USER MODE
-#
+IRIS console login:
 ```
 
 The minimal shell still warns about the missing password database and csh. Errors creating utmp or utmpx indicate a problem with `/var`. At the prompt run `/sbin/uname -a` and `/sbin/expr 40 + 2`. Look for `IP64` and `42` respectively. If boot stalls, keep the complete serial log, including any `FAULT` line. No `mlsetup` means the UART path and ROM handoff are still unconfirmed. With `romfs://irix.efs unavailable`, check the root filename, file type, readback and SPI access.
@@ -318,7 +335,7 @@ After the mount, `p0init()` creates process 0. The initial system thread launche
 
 ## Minimal userspace
 
-For the local build, [prepare the inputs](efs/README.md#prepare-the-input-files-once), then run `make -j6 test-user` to build the minimal root and run the userspace tests. Use `make rootfs` for the image alone or `make -j6 test` for the full suite. Use `make net-rootfs` to add the network tools in a separate image. These commands use `out/macos-efs/` and require no SSH access.
+For the local build, [prepare the inputs](efs/README.md#prepare-the-input-files-once), then run `make -j6 test-user` to build the minimal root and run the userspace tests. Use `make ido-rootfs` for the image alone or `make -j6 test` for the full suite. Use `make net-rootfs` to add the network tools in a separate image. These commands use `out/macos-efs/` and require no SSH access.
 
 With the native kernel built, run these commands on the workstation.
 

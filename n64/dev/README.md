@@ -10,7 +10,11 @@ on the emulated VR4300 with 8 MiB of RDRAM.
 Use the [macOS kernel prerequisites](../ido/README.md#inputs) and the
 [headless ares setup](../ares/README.md#running-the-test). Run `make ares-fetch`
 once if the pinned checkout is missing. The development images can be built
-without `irix-root` or an Indy connection.
+without `irix-root` or an Indy connection. They use the same
+[ReBSD input drivers](../ip64/console.md#build-and-boot) and
+[network tools](../efs/README.md#build) as the standard multiuser image.
+The development kernel uses `sys/disk/ramcomp.c` and `ramcomp.h` from
+the same ReBSD checkout. Set `REBSD` to override its location.
 
 Set `INST_ROOT` to the directory containing the following extracted installation
 media. The default is `/Volumes/Distr/IRIX/inst`.
@@ -33,18 +37,36 @@ libraries is present. Keep the media, generated images and binaries local.
 | Command | Output or test |
 | --- | --- |
 | `make dev-rom` | `out/irix-dev.z64` and matching `out/irix-dev.elf` |
-| `make dev-rootfs` | `out/dev/ido71/irix.efs`, 20 MiB |
+| `make dev-rootfs` | Development ROM and `out/dev/ido71/irix.efs`, 24 MiB |
 | `make ares-dev` | Build both images and run the native IRIX tests |
-| `make sdk-rootfs` | `out/dev/sdk20l/irix.efs`, 24 MiB including SDK 2.0L |
+| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs`, 28 MiB including SDK 2.0L |
 | `make ares-sdk` | Build the development kernel and SDK image, compile and test three ROMs |
+| `make ares-sdk ARES_INITSTATE=s` | Compile and boot the same three ROMs from single-user mode |
+| `make ares-sdk-initstate` | Check default, single-user and level 2 startup using one SDK filesystem |
+| `make ares-sdk-multi` | Check concurrent logins and services with the SDK installed |
 
-Both EFS images boot into a trusted single-user UART shell. They omit the
-multiuser accounts, network daemons, graphics tools and desktop. The stock
-6.2 init may warn about the missing password entry and C shell before
-starting `/bin/sh`. The root volume defaults to read-only. `/tmp` points to `/var`,
-the existing sparse RAM-backed EFS volume. The development kernel sets
-`DEV_VAR_KB=512` as a ceiling. Files in this volume disappear on reset.
-The regular kernel still defaults to 128 KiB.
+## Boot the same EFS in either mode
+
+Keep `out/irix-dev.z64` with the EFS built by the same command. For
+example, install them in ROMFS as `irix-sdk.z64` and `irix-sdk.efs` and set
+`root=romfs://irix-sdk.efs` for that ROM in the [SRAM environment](../ip64/bootenv.md).
+Use SRAM 1 Mbit. The image includes the matching kernel ELF at `/unix`.
+Allow about 30 MiB for the SDK pair and additional space for saves and
+the ROMs you plan to build.
+
+The standard and development profiles share the same accounts. Keep the
+host file `out/macos-efs/accounts/passwords` private. Boot with
+`initstate=2` or omit the setting to start normal services and log in on
+UART or TV. Keep the network private because Telnet sends passwords in
+clear text. For a maintenance shell with more free memory, set
+`initstate=s` and enter the root password on UART.
+
+The root volume defaults to read-only. The EFS file on flash is
+uncompressed. `/tmp` points to `/var`, a separate sparse EFS in RAM with
+a `DEV_VAR_KB=512` ceiling. The [RAM disk](../README.md#writable-var)
+compresses its data blocks by default in the development kernel. Use
+`make sdk-rootfs VAR_COMPRESS=0` to disable this. Files in RAM disappear
+on reset. The standard kernel defaults to 128 KiB without compression.
 
 The kernel can boot either image by its [ROMFS path](../ip64/romfs.md).
 Use `/romfs` to save individual outputs across boots. Use `halt` before
@@ -71,12 +93,16 @@ make -f /sdk/Makefile OPT=-O1 hello
 ./hello
 ```
 
-Each ares test leaves the UART transcript in `build.log` and the emulator
+The ares tests use `test.efs` with separate credentials. They leave the
+private `irix.efs` unchanged. Each compilation test leaves its UART transcript in `build.log` and the emulator
 trace in `build.trace` beside its EFS image. The frontend samples the
 kernel's free page count and allocated RAM disk pages every 65,536
 instructions from the first prompt. The minimum free count includes the
 effects of kernel allocations and the file cache. This measures free
 memory across the entire machine. A short-lived peak can fall between samples.
+The maximum backing size counts the pages held by the RAM disk. Its block
+map, codec and workspace are part of the kernel. The two extrema can occur
+at different times.
 
 ## Nintendo 64 SDK 2.0L
 
@@ -92,11 +118,28 @@ The [SDK test script](../sdk/build) uses IRIX `swap -a -v 2048` on an empty
 file. This permits 1 MiB of additional virtual reservations for `nld`.
 `swap -l` reports zero physical swap blocks. Virtual swap cannot store pages
 and larger builds can still exhaust physical RAM. This setting lasts until
-reset and is only applied when running the SDK script. On this minimal
+reset. The SDK test script enables it automatically. On this minimal
 installation, `makerom` reports its 6.x fallback and a missing `showprods`
 version query. Check the ROM boot tests to confirm successful output.
 
-The test sends the binaries over the emulated UART with output processing
+For an interactive SDK build as root after a fresh boot, run the following
+commands. The virtual swap setup is needed once per boot.
+
+```sh
+cd /var
+PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+ROOT=
+TOOLROOT=
+TMPDIR=/var
+export PATH ROOT TOOLROOT TMPDIR
+: > /var/vswap
+swap -a -v 2048 /var/vswap
+make -f /sdk/N64.mk onetri.z64
+```
+
+Save the ROM under a fresh filename on `/romfs` before running
+`make -f /sdk/N64.mk clean`. Use the makefile directly on a terminal.
+The automated test sends the binaries over the emulated UART with output processing
 disabled. The host boots each captured image in a fresh ares process.
 
 * `bars.z64` and `tiles.z64` exercise libultra VI modes. The test checks all
@@ -106,3 +149,30 @@ disabled. The host boots each captured image in a fresh ares process.
   addresses. It does not verify triangle pixels without a rasterizer.
 
 Successful runs publish these files under `out/dev/sdk20l/`.
+
+On a physical 8 MiB N64 the dual-mode image booted at level 2 with USB
+Ethernet and a compressed 512 KiB RAM disk. The console built and ran
+`hello` at all three optimization levels and built and ran IRIX `echo`.
+All three SDK ROMs transferred over UART matched the earlier single-user
+hardware builds byte for byte. Those earlier ROMs ran on the console.
+The multiuser run also verified concurrent UART and Telnet shells with
+a separate TV login prompt.
+
+### SDK build memory on 8 MiB
+
+These ares runs built all three demos with UART interrupts, USB enabled,
+320×240 RGBA16 output and a 512 KiB RAM disk. Use `make ares-sdk` with
+`VAR_COMPRESS=0` or `VAR_COMPRESS=1`. Add `ARES_INITSTATE=s` for the
+single-user runs. Each ROM matched across all four runs and the earlier
+physical build.
+
+| Mode | RAM disk compression | Peak RAM disk backing | Minimum free RAM |
+| --- | --- | ---: | ---: |
+| Single-user | Off | 284 KiB | 708 KiB |
+| Single-user | On | 196 KiB | 712 KiB |
+| Multiuser | Off | 292 KiB | 216 KiB |
+| Multiuser | On | 200 KiB | 236 KiB |
+
+The compressed configuration occupied four additional kernel pages
+(16 KiB) at boot. The savings are workload dependent. Use single-user
+mode for builds that need more headroom.

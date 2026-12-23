@@ -21,7 +21,7 @@ CLIENT := $(addprefix $(D)/,dhclient.o funcs.o dhc0.o ui0.o bitswap.o)
 
 .PHONY: all runtime route proclaim hostname syslogd terminals process-tools mac-runtime
 REBSD ?= $(HOME)/Work/N64/retrobsd
-TERMINALS := $(D)/getty $(D)/login $(D)/suattr $(D)/n64input
+TERMINALS := $(D)/getty $(D)/login $(D)/su $(D)/suattr $(D)/n64input
 PROCESS := $(D)/ps $(D)/killall $(D)/mount
 LOGGING := $(D)/syslogd $(D)/logger $(D)/mknod
 SERVERS := $(D)/inetd $(D)/telnetd
@@ -83,6 +83,7 @@ $(D)/suattr.c: orig/eoe/cmd/suattr/suattr.c n64/user/suattr.patch | $(D)
 $(D)/suattr.o: $(D)/suattr.c
 $(D)/suattr.o: EXTRA := -DIP64
 $(D)/getty.o: orig/eoe/cmd/getty/getty.c
+$(D)/su.o: orig/eoe/cmd/su/su.c
 $(D)/login.o: $(D)/login.c
 $(D)/login.o: EXTRA := -DEXECSH -DIP64
 # login's setup_environ needs the 6.5 formatter missing from libc.a.
@@ -134,7 +135,7 @@ $(D)/mntproc: orig/eoe/cmd/initpkg/mntproc.sh | $(D)
 
 # ps, syslogd and inetd use the MAC routines from the 6.5 C library.
 MAC := $(addprefix $(D)/,mac_posix.o mac_label.o mac_util.o)
-mac-runtime: $(MAC)
+mac-runtime: $(MAC) $(D)/mac_dup.o $(D)/mac_cleared.o
 $(D)/mac_util.c $(D)/mac_cleared.c: $(D)/%.c: $(LIBC)/src/mls/%.c n64/user/%.patch | $(D)
 	install -m 644 $< $@
 	git apply --directory=$(D) --whitespace=error n64/user/$*.patch
@@ -160,7 +161,7 @@ $(D)/sgi_sesmgr.o: $(LIBC)/src/sesmgr/sgi_sesmgr.s orig/eoe/include/sys.s $(K)/s
     $(RULES) $(ICC) $(SDK)/62/.headers | $(D)
 	$(ICC) -cckr $(CF) -c $< -o $@
 
-$(addprefix $(D)/,getty.o login.o snprintf.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o \
+$(addprefix $(D)/,getty.o login.o su.o snprintf.o suattr.o ia.o deflt.o cap_env.o n64input.o ps.o killall.o \
     mount.o hostname.o syslogd.o logger.o mknod.o mac_dup.o mac_cleared.o inetd.o) $(MAC) $(T6) $(TELNET): \
     $(D)/compat/ctype.h $(RULES) $(ICC)
 	$(ICC) -I$(D)/compat $(CF) $(EXTRA) -c $(filter %.c,$^) -o $@
@@ -169,6 +170,8 @@ $(D)/getty.elf: $(D)/getty.o $(D)/cap_acquire.o $(D)/cap_posix.o
 $(D)/suattr.elf: $(addprefix $(D)/,suattr.o cap_env.o cap_acquire.o cap_posix.o)
 $(D)/login.elf: $(addprefix $(D)/,login.o snprintf.o ia.o deflt.o cap_env.o cap_acquire.o cap_posix.o)
 $(D)/login.elf: EXTRA_LIB := $(LIB)/libgen.a
+$(D)/su.elf: $(addprefix $(D)/,su.o ia.o deflt.o cap_env.o cap_acquire.o cap_posix.o) $(MAC) $(D)/mac_cleared.o $(D)/mac_dup.o
+$(D)/su.elf: EXTRA_LIB := $(LIB)/libgen.a
 $(D)/n64input.elf: $(D)/n64input.o
 $(D)/ps.elf: $(D)/ps.o $(MAC)
 $(D)/killall.elf: $(D)/killall.o
@@ -180,7 +183,7 @@ $(D)/syslogd.elf: $(D)/syslogd.o
 $(D)/inetd.elf: $(D)/inetd.o $(D)/mac_cleared.o
 $(D)/syslogd.elf $(D)/inetd.elf: $(T6) $(D)/sgi_sesmgr.o $(D)/mac_dup.o $(MAC)
 .PHONY: server-runtime
-server-runtime: $(T6) $(D)/sgi_sesmgr.o $(D)/mac_dup.o
+server-runtime: $(T6) $(D)/sgi_sesmgr.o
 $(D)/telnetd.elf: $(TELNET)
 $(D)/telnetd.elf: EXTRA_LIB := $(LIB)/libtermlib.a
 $(addsuffix .elf,$(PROCESS) $(D)/hostname $(D)/syslogd $(SERVERS)): $(D)/cap_acquire.o $(D)/cap_posix.o

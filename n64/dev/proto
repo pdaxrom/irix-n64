@@ -3,8 +3,33 @@
 set -eu
 export LC_ALL=C
 directory() (
+    # Keep the system prototype's device nodes, ownership and permissions.
+    # Add compiler files from the matching directory in the installer tree.
+    seen=" "
+    if test "${2-}" = merge; then
+        while read -r name mode rest; do
+            test "$name" != '$' || break
+            case "$1/$name" in
+                ./usr/bin|./usr/lib)
+                    # The SDK needs real directories here instead of links.
+                    test "$mode" = l--777
+                    continue ;;
+                ./tmp)
+                    # Compiler scratch files belong on the RAM-backed /var.
+                    test "$mode" = d--777
+                    read -r end
+                    test "$end" = '$'
+                    continue ;;
+            esac
+            echo "$name $mode $rest"
+            seen="$seen$name "
+            case "$mode" in d*) directory "$1/$name" merge ;; esac
+        done
+        test "$name" = '$'
+    fi
     for entry in "$1"/*; do
         name=${entry##*/}
+        case "$seen" in *" $name "*) continue ;; esac
         if test -L "$entry"; then
             echo "$name l--777 0 0 $(readlink "$entry")"
         elif test -d "$entry"; then
@@ -25,4 +50,14 @@ cd "$1"
 echo none
 echo "$2 $3"
 echo 'd--755 0 0'
-directory .
+if test -n "${4-}"; then
+    {
+        read -r boot
+        read -r geometry
+        read -r root
+        test "$root" = 'd--755 0 0'
+        directory . merge
+    } < "$4"
+else
+    directory .
+fi

@@ -4,6 +4,13 @@ INDY ?=
 CART_POLL ?= 0
 CART_USB ?= $(if $(filter 1,$(CART_POLL)),0,1)
 VAR_KB ?= 128
+ifdef VAR_COMPRESS
+ifneq ($(VAR_COMPRESS),0)
+ifneq ($(VAR_COMPRESS),1)
+$(error VAR_COMPRESS must be 0 or 1)
+endif
+endif
+endif
 ifneq ($(CART_POLL),0)
 ifneq ($(CART_POLL),1)
 $(error CART_POLL must be 0 or 1)
@@ -31,6 +38,8 @@ N64_SRC = $(REBSD)/sys/mips/n64
 USB_SRC = $(N64_SRC)/n64cart_usbnet.c
 INPUT_SRC = $(addprefix $(N64_SRC)/,si.c si.h joybus.c joybus.h)
 INPUT_STAGE = $(OUT)/input/.stage
+RAMCOMP_STAGE = $(OUT)/ramcomp/.stage
+RAMCOMP_INPUT = $(if $(filter 1,$(VAR_COMPRESS)),$(RAMCOMP_STAGE))
 FONT = $(N64_INST)/mips64-elf/include/font.h
 BOARD = n64/Makefile.indy n64/entry.s n64/early.c n64/ip64
 TAR = COPYFILE_DISABLE=1 tar --format ustar
@@ -61,9 +70,9 @@ audit: ido-audit
 test: ido-test
 test-user: ido-test-user
 test-efs: ido-test-efs
-rootfs: ido-rootfs
+rootfs: multi-rootfs
 net-rootfs: ido-net-rootfs
-cart-kit: ido-cart-kit
+cart-kit: ido multi-rootfs
 ares-test: ido-ares-test
 ares-net: ido-ares-net
 ares-io: ido-ares-io
@@ -71,15 +80,26 @@ ares-io: ido-ares-io
 include n64/efs/power.mk
 include n64/efs/host.mk
 
-# These single-user images use installation media instead of an Indy tree.
-# Share one development kernel between the two compiler images.
-.PHONY: dev-rootfs sdk-rootfs dev-rom ares-dev ares-sdk
+# Use the same multiuser prototype with the installer-supplied base system.
+DEV_IMAGES = dev-rootfs sdk-rootfs
+DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs
+.PHONY: $(DEV_IMAGES) $(DEV_TEST_IMAGES) dev-rom ares-dev ares-sdk
 DEV_VAR_KB ?= 512
-dev-rootfs sdk-rootfs: $(MKFS_EFS) $(POWER_STAGE)
-	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-rootfs,$@),1,0) MKFS_EFS=$(MKFS_EFS)
+DEV_COMPRESS = $(or $(VAR_COMPRESS),1)
+$(DEV_IMAGES): $(EFS_DIR)/accounts/shadow
+$(DEV_TEST_IMAGES): $(EFS_DIR)/test-accounts/shadow
+$(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(MULTI_INPUTS) dev-rom
+	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-%,$@),1,0) MKFS_EFS=$(MKFS_EFS) \
+	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/irix-dev.unix \
+	    MULTI_FILES="$(NET_CONFIG) $(NET_TOOLS) $(MULTI_CONFIG) $(MULTI_TOOLS) $(filter %/shadow,$^)" \
+	    DISK=$(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
+	@echo 'Login passwords in $(dir $(filter %/shadow,$^))passwords'
 
-dev-rom:
-	$(MAKE) ido-rom VAR_KB=$(DEV_VAR_KB) IDO_IMAGE=irix-dev
+# The two kernels have different /var limits and may be built in parallel.
+dev-rom: ido-setup out/usbecm.c out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(FONT) \
+    $(if $(filter 1,$(DEV_COMPRESS)),$(RAMCOMP_STAGE))
+	$(MAKE) ido-rom ido-fetch VAR_KB=$(DEV_VAR_KB) VAR_COMPRESS=$(DEV_COMPRESS) \
+	    IDO_IMAGE=irix-dev IDO_DIR=out/ido-dev-$(IDO_HEADERS)
 
 .PHONY: ares-power
 ares-power: ido-rom ido-rootfs ares-tools $(EFSCAT) $(if $(filter 1,$(CART_USB)),$(EFS_DIR)/multi-test.efs)
@@ -91,11 +111,19 @@ ares-romfs: ido-rom ido-rootfs ares-tools $(MKFS_EFS) $(EFSCAT)
 	$(MAKE) -f n64/dev/host.mk image WITH_N64=0 CART_TEST=1 MKFS_EFS=$(MKFS_EFS)
 	$(MAKE) -f n64/ares/Makefile romfs-test ARES_IMAGE=$(IDO_IMAGE) EFSCAT=$(EFSCAT) EFS=$(EFS_DIR)/irix.efs
 
-ares-dev: dev-rootfs
-ares-sdk: sdk-rootfs
-ares-dev ares-sdk: dev-rom ares-tools
+ares-dev: dev-test-rootfs
+ares-sdk: sdk-test-rootfs
+ares-dev ares-sdk: ares-tools
 	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev \
+	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
 	    WITH_N64=$(if $(filter ares-sdk,$@),1,0) DEV_VAR_KB=$(DEV_VAR_KB)
+
+.PHONY: ares-initstate ares-sdk-initstate
+ares-initstate: ido-rom $(EFS_DIR)/multi-test.efs
+ares-sdk-initstate: sdk-test-rootfs
+ares-initstate ares-sdk-initstate: ares-tools
+	$(MAKE) -f n64/ares/Makefile initstate ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
+	    $(if $(filter ares-sdk-initstate,$@),ARES_IMAGE=irix-dev EFS=out/dev/sdk20l/test.efs,ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
 
 PROCLAIM_FILES = dhclient.c funcs.c dhc0.c ui0.c bitswap.c dhcp.h dhcp_common.h
 PROCLAIM_SRC = out/proclaim-src
@@ -117,8 +145,8 @@ user-mac: user-caps
 server-runtime: user-mac
 	$(MAKE) -f n64/user/Makefile server-runtime
 
-route terminals hostname telnetd: user-caps
-process-tools: user-mac
+route hostname telnetd: user-caps
+process-tools terminals: user-mac
 inetd syslogd: server-runtime
 process-tools hostname syslogd inetd telnetd:
 	$(MAKE) -f n64/user/Makefile $@
@@ -148,6 +176,12 @@ $(INPUT_STAGE): $(INPUT_SRC) n64/ip64/joybus.patch | $(OUT)
 	git apply --directory=$(@D) --whitespace=error n64/ip64/joybus.patch
 	touch $@
 
+$(RAMCOMP_STAGE): $(REBSD)/sys/disk/ramcomp.c $(REBSD)/sys/disk/ramcomp.h n64/ip64/ramcomp.patch | $(OUT)
+	mkdir -p $(@D)/disk
+	cp $(filter %.c %.h,$^) $(@D)/disk/
+	git apply --directory=$(@D) --whitespace=error n64/ip64/ramcomp.patch
+	touch $@
+
 # Keep the native working directory layout on IRIX. Only the named
 # helpers and shared sources go into the root of the transfer archive.
 NATIVE_FILES = -C "$(CURDIR)/n64/common" $(SHARED) -C "$(CURDIR)/n64/native" $(NATIVE_HELPERS)
@@ -165,9 +199,9 @@ native-upload: native-check-indy native-package
 native-ip20: native-check-indy
 	$(SSH) "$(INDY)" 'cd $(TREE) && bash build'
 
-native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(INPUT_STAGE) $(FONT)
-	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(OUT)/input $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
-	    $(SSH) "$(INDY)" 'cd $(TREE) && tar xmf - && bash n64/ip64/build $(CART_POLL) $(CART_USB) $(VAR_KB)'
+native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(INPUT_STAGE) $(RAMCOMP_INPUT) $(FONT)
+	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(OUT)/input $(dir $(RAMCOMP_INPUT)) $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
+	    $(SSH) "$(INDY)" 'cd $(TREE) && tar xmf - && bash n64/ip64/build $(CART_POLL) $(CART_USB) $(VAR_KB) $(or $(VAR_COMPRESS),0)'
 
 native-fetch: native-check-indy | $(OUT)
 	$(SSH) "$(INDY)" 'cd $(REMOTE) && gzip -1c unix.n64' > $(OUT)/kernel.gz
@@ -187,7 +221,7 @@ IDO_IMAGE ?= irix-ido$(IDO_HEADERS)
 IDO_DIR = out/ido-$(IDO_HEADERS)
 IDO_OUT = $(IDO_DIR)/out
 IDO_MK = n64/ido/Makefile
-IDO_MODE = CART_POLL=$(CART_POLL) CART_USB=$(CART_USB) VAR_KB=$(VAR_KB)
+IDO_MODE = CART_POLL=$(CART_POLL) CART_USB=$(CART_USB) VAR_KB=$(VAR_KB) VAR_COMPRESS=$(or $(VAR_COMPRESS),0)
 .PHONY: ido ido-setup ido-stage ido-upload ido-ip20 ido-master ido-kernel ido-board ido-fetch
 .PHONY: ido-n64 ido-rom ido-diag-rom ido-measure ido-audit
 .PHONY: native-rom native-diag-rom native-measure native-audit
@@ -227,7 +261,7 @@ native-master: native-check-indy | $(OUT)/native
 
 # Share preparation when several local goals are requested together. Resolve
 # the staged source prerequisites in a submake after the tree exists.
-ido-master: ido-setup ido-stage lboot out/usbecm.c out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(FONT)
+ido-master: ido-setup ido-stage lboot out/usbecm.c out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(RAMCOMP_INPUT) $(FONT)
 	$(MAKE) -f $(IDO_MK) master $(IDO_MODE)
 
 ido-kernel: ido-master
@@ -269,7 +303,7 @@ native-diag-rom: native-rom native-audit
 
 # Each local group owns distinct logs and stages only its own QEMU inputs.
 .PHONY: ido-test ido-test-core ido-test-user ido-test-efs
-ido-test: ido-test-core ido-test-efs ido-test-user test-cart
+ido-test: ido-test-core ido-test-efs ido-test-user test-cart test-varcomp
 ido-test-core: ido-rom
 	$(MAKE) -C $(IDO_OUT) -f ../n64/Makefile test MODES="$(CORE_MODES)"
 
@@ -328,17 +362,17 @@ KIT_ROOT = $(OUT)/irix.efs
 # Stage only the two ROMFS files. Never write a device or ship a QEMU fixture.
 .PHONY: native-cart-kit ido-cart-kit multi-cart-kit
 multi-cart-kit: CART_DIR = $(EFS_DIR)/multi-cart
-multi-cart-kit: KIT_ROM = $(OUT)/$(IDO_IMAGE).z64
-multi-cart-kit: KIT_ROOT = $(EFS_DIR)/multi.efs
+cart-kit multi-cart-kit: KIT_ROM = $(OUT)/$(IDO_IMAGE).z64
+cart-kit multi-cart-kit: KIT_ROOT = $(EFS_DIR)/multi.efs
 multi-cart-kit: ido multi-rootfs
-ido-cart-kit: CART_DIR = $(EFS_DIR)/n64cart
+cart-kit ido-cart-kit: CART_DIR = $(EFS_DIR)/n64cart
 ido-cart-kit: KIT_ROM = $(OUT)/$(IDO_IMAGE).z64
 ido-cart-kit: KIT_ROOT = $(EFS_DIR)/irix.efs
 ido-cart-kit: ido $(EFS_DIR)/user.bin
 native-cart-kit: native-rom native-audit native-rootfs $(OUT)/user.bin
-native-cart-kit ido-cart-kit multi-cart-kit:
+native-cart-kit ido-cart-kit multi-cart-kit cart-kit:
 	@test "$$(od -An -tx1 -N4 $(KIT_ROM) | tr -d '[:space:]')" = 80371240
-	@test "$$(wc -c < $(KIT_ROOT))" -eq $(if $(filter multi-cart-kit,$@),$(MULTI_BYTES),4194304)
+	@test "$$(wc -c < $(KIT_ROOT))" -eq $(if $(filter cart-kit multi-cart-kit,$@),$(MULTI_BYTES),4194304)
 	install -d -m 700 $(CART_DIR)
 	install -m 600 $(KIT_ROM) $(CART_DIR)/irix.z64
 	install -m 600 $(KIT_ROOT) $(CART_DIR)/irix.efs
@@ -348,7 +382,7 @@ native-cart-kit ido-cart-kit multi-cart-kit:
 # Rehearse the Indy patch order on private copies of only the touched files.
 IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
-check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
+check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd/telnetd n64/user/telnetd.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/suattr n64/user/suattr.patch
@@ -378,6 +412,11 @@ $(OUT)/usb-host.c: $(OUT)/usbecm.c n64/tests/usb.patch
 	cp $< $(OUT)/usb-test/usbecm.c
 	git apply --directory=$(OUT)/usb-test --whitespace=nowarn n64/tests/usb.patch
 	mv $(OUT)/usb-test/usbecm.c $@
+
+.PHONY: test-varcomp
+test-varcomp: $(RAMCOMP_STAGE)
+	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -Iout/ramcomp -In64/ip64 n64/tests/varcomp.c -o $(OUT)/test-varcomp
+	$(OUT)/test-varcomp
 
 # Recent N64cart checkouts also supply the manager's host-testable SRAM encoder.
 MANAGER_ENV := $(wildcard $(N64CART)/rom/src/core/bootenv.c)
@@ -479,13 +518,19 @@ local_ares_args = ARES_IMAGE=$(or $(ARES_IMAGE),$(IDO_IMAGE)) \
     $(if $(EFS),-W "$(EFS)",EFS=$(EFS_DIR)/$(1).efs) \
     FLASH=$(or $(FLASH),$(if $(EFS),out/ip64-ares/cart-custom$(2).bin,$(EFS_DIR)/cart$(2).bin))
 ido-ares-test ido-ares-io: ARES_ARGS = $(call local_ares_args,irix)
-.PHONY: ares-multi
+.PHONY: ares-multi ares-sdk-multi
 ares-multi: $(EFS_DIR)/multi-test.efs ido ares-tools
+ares-multi: MULTI_ROM = $(IDO_IMAGE)
+ares-multi: MULTI_EFS = $(EFS_DIR)/multi-test.efs
+ares-sdk-multi: sdk-test-rootfs ares-tools
+ares-sdk-multi: MULTI_ROM = irix-dev
+ares-sdk-multi: MULTI_EFS = out/dev/sdk20l/test.efs
+ares-multi ares-sdk-multi:
 	@test "$(CART_USB)" = 1 || { echo 'ares-multi requires CART_USB=1'; exit 1; }
 	@set -e; for video in $(or $(ARES_VIDEO),320x240 640x480); do for depth in $(or $(ARES_DEPTH),16 32); do \
 	    $(MAKE) -f n64/ares/Makefile test ARES_MODES=U ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
-	        ARES_VIDEO=$$video ARES_DEPTH=$$depth SUFFIX=-multi-$$video-$$depth ARES_IMAGE=$(IDO_IMAGE) \
-	        EFS=$(EFS_DIR)/multi-test.efs FLASH=$(EFS_DIR)/cart-multi.bin; \
+	        ARES_VIDEO=$$video ARES_DEPTH=$$depth SUFFIX=-multi-$$video-$$depth ARES_IMAGE=$(MULTI_ROM) \
+	        EFS=$(MULTI_EFS) FLASH=$(dir $(MULTI_EFS))cart-multi.bin; \
 	done; done
 
 ido-ares-net: ARES_ARGS = $(call local_ares_args,net,-net)

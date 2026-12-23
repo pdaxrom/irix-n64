@@ -244,6 +244,17 @@ struct Cart : n::PIDevice {
       std::fflush(stdout);
     } else {
       line += c;
+      if (consoles.initstate) {
+        if (line.find(consoles.root) != std::string::npos) fail("Password echoed on UART");
+        if (line == "IRIS console login: ") receive("root\r");
+        if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
+          receive((consoles.root + "\r").c_str());
+        if (line == "# " && !prompts++) {
+          if (sdk.dir) receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
+          else receive("/sbin/ps -ef && echo ARES-DONE\r");
+        }
+        return;
+      }
       if (power != Power::None) {
         if (!consoles.root.empty()) {
           if (line.find(consoles.root) != std::string::npos) fail("Password echoed on UART");
@@ -268,12 +279,6 @@ struct Cart : n::PIDevice {
         return;
       }
       if (romfsTest) return;
-      if (sdk.dir && line == "# " && !prompts) {
-        ++prompts;
-        receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
-        return;
-      }
-      if (sdk.dir) return;
       if (multi) {
         if (line.find(consoles.root) != std::string::npos || line.find(consoles.user) != std::string::npos)
           fail("Password echoed on UART");
@@ -719,7 +724,8 @@ int main(int argc, char** argv) {
   n::cartridgeSlot.port->connect();
   if (!demo) n::pi.attach(cart, 0);
   if (auto path = std::getenv("IP64_MULTI"); path && *path) {
-    cart.multi = cart.power == Cart::Power::None;
+    cart.consoles.initstate = std::getenv("IP64_INITSTATE");
+    cart.multi = cart.power == Cart::Power::None && !cart.consoles.initstate;
     if (auto login = std::getenv("IP64_TELNET"); login && *login) {
       if (!std::strcmp(login, "root")) cart.telnetRoot = true;
       else if (std::strcmp(login, "user")) fail("Unknown Telnet test account");
@@ -739,9 +745,9 @@ int main(int argc, char** argv) {
   n::rdram.hidden.data = hidden.data();
   if (demo) return testDemo(argv[4], argv[5]);
   // Waiting for T2 without terminal traffic adds idle-loop instructions.
-  auto budget = cart.multi ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
+  auto budget = (cart.multi || cart.consoles.initstate) ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
   if (cart.power != Cart::Power::None) budget = 1800000000ull;
-  if (cart.sdk.dir) budget = 10000000000ull;
+  if (cart.sdk.dir) budget = 15000000000ull;
   if (cart.romfsTest) budget = 900000000ull;
   if (cart.timeMode == EchoPeer::TimeMode::Offline || cart.timeMode == EchoPeer::TimeMode::Retry)
     budget += 700000000ull;
@@ -776,6 +782,12 @@ int main(int argc, char** argv) {
                      u32(r[31].u64), u32(r[2].u64), u32(r[4].u64), u32(r[29].u64));
     }
     if (trace.copy && cart.prompts) trace.stackCopy(n::cpu.ipu.pc);
+    // A TLB miss on a flash read destination can change Status mid-transfer.
+    if (!(cart.sys & 16)) {
+      auto& status = n::cpu.scc.status;
+      if (status.interruptEnable && status.interruptMask && !status.exceptionLevel && !status.errorLevel)
+        fail("CPU interrupts unmasked during cartridge SPI transfer");
+    }
     if (n::cpu.instruction()) n::cpu.synchronize();
     cart.tick(n::cpu.profile.cpuCycles);
     if (cart.multi && !(i & 0xfffff)) {

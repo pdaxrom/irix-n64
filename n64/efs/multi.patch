@@ -3,7 +3,7 @@
 @@ -1,9 +1,41 @@
  none
 -8192 256
-+18432 256
++20480 256
  d--755 0 0
 +    unix ---400 0 0 unix
 +    proc d--755 0 0
@@ -98,11 +98,12 @@
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -36,6 +105,15 @@
+@@ -36,6 +105,16 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
 +        getty ---755 0 0 getty
++        su ---755 0 0 su
 +        login l--777 0 0 ../lib/iaf/scheme
 +        suattr ---555 0 3 suattr
 +        n64input ---755 0 0 n64input

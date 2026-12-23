@@ -69,6 +69,18 @@ int main(void)
                         "videodepth=16\0kernname=/unix\0"), "kernname=/unix"));
     assert(!strcmp(ip64_environ[3],"root=romfs://dev/sdk.efs"));
     assert(!strcmp(ip64_environ[4],"rootrw=1") && !ip64_environ[5]);
+    assert(!strcmp(LOAD("initstate=s\0"), "initstate=s") && !ip64_environ[1]);
+    assert(!strcmp(LOAD("initstate=2\0"), "initstate=2") && !ip64_environ[1]);
+    assert(!LOAD("initstate=s\0initstate=2\0"));
+    assert(!LOAD("initstate=\0initstate=s\0"));
+    assert(!LOAD("initstate=0\0"));
+    assert(!LOAD("initstate=6\0"));
+    assert(!LOAD("initstate=s2\0"));
+    assert(!strcmp(LOAD("root=romfs://sdk.efs\0initstate=bad\0"), "root=romfs://sdk.efs"));
+    assert(!ip64_environ[1]);
+    assert(!strcmp(LOAD("initstate=s\0rootrw=0\0root=romfs://sdk.efs\0"
+                        "videotiming=640x480\0videodepth=16\0kernname=/unix\0"), "kernname=/unix"));
+    assert(!strcmp(ip64_environ[5],"initstate=s") && !ip64_environ[6]);
     assert(!LOAD("rootrw=0\0rootrw=1\0"));
     put32(sram.length_be, 0xffffffffu);
     assert(!ip64_read_bootenv());
@@ -90,10 +102,12 @@ int main(void)
     bootenv_init(&vars);
     assert(bootenv_set_var(&vars,-1,"root","romfs://dev/sdk.efs",NULL,0));
     assert(bootenv_set_var(&vars,-1,"rootrw","1",NULL,0));
+    assert(bootenv_set_var(&vars,-1,"initstate","s",NULL,0));
     assert(bootenv_encode_block(&vars,(unsigned char *)&sram,NULL,NULL));
     assert(!strcmp(ip64_read_bootenv(),"root=romfs://dev/sdk.efs"));
-    assert(!strcmp(ip64_environ[1],"rootrw=1") && !ip64_environ[2]);
-    puts("PASS N64cart manager root and rootrw SRAM encoding");
+    assert(!strcmp(ip64_environ[1],"rootrw=1"));
+    assert(!strcmp(ip64_environ[2],"initstate=s") && !ip64_environ[3]);
+    puts("PASS N64cart manager root, rootrw and initstate SRAM encoding");
 #endif
     puts("PASS IP64 SRAM record, CRC, bounds, option allowlist and fallback");
 }

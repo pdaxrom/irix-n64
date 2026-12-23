@@ -49,9 +49,9 @@ All output below is relative to `out/macos-efs/`.
 |---|---|
 | `mkfs_efs` | Host executables `mkfs_efs` and `efscat` |
 | `ido-probe` | 1 MiB `probe.efs` with `/probe`, independent of installed binaries |
-| `rootfs` | 4 MiB `irix.efs` and a separate copy of `init` for the debugger |
+| `ido-rootfs` | 4 MiB `irix.efs` and a separate copy of `init` for the debugger |
 | `net-rootfs` | 4 MiB `net.efs` for the USB Ethernet tests |
-| `multi-rootfs` | 9 MiB `multi.efs` with DHCP, [boot time synchronization](../ip64/console.md#time-synchronization), TV, UART and [Telnet logins](../ip64/console.md#telnet-login), [procfs and process tools](../ip64/console.md#processes) and the kernel ELF |
+| `rootfs` or `multi-rootfs` | 10 MiB `multi.efs` with DHCP, [boot time synchronization](../ip64/console.md#time-synchronization), TV, UART and [Telnet logins](../ip64/console.md#telnet-login), [procfs and process tools](../ip64/console.md#processes) and the kernel ELF |
 | `multi-cart-kit` | Matching ROM and EFS in `multi-cart/` with `SHA256SUMS` |
 | `check-multi` | Compare the installed login files, tools and kernel against the build inputs |
 | `all` (default) or `cart-kit` | `n64cart/irix.z64`, `n64cart/irix.efs` and `n64cart/SHA256SUMS` |
@@ -63,13 +63,15 @@ extraction. The 4 MiB single-user images do not include this client.
 
 The [multiuser kit](../ip64/console.md) stores its generated passwords in the private host file `accounts/passwords`. Keep that file on the workstation.
 
-The default kit uses the minimal root and the local IDO ROM. Only the two files named `irix.z64` and `irix.efs` belong on the cartridge. The build never writes a device. The test root gives direct single-user shell access and mounts read-only. Keep the images private.
+The default kit uses the multiuser root and the local IDO ROM. Set
+[`initstate=s`](../ip64/bootenv.md#boot-mode) for single-user login on the
+same image. Use `make ido-cart-kit` to stage the 4 MiB test root instead. Only the two files named `irix.z64` and `irix.efs` belong on the cartridge. The build never writes a device. The test root gives direct single-user shell access and mounts read-only. Keep the images private.
 
-The native [IRIX targets](../README.md#minimal-userspace) still run `/sbin/mkfs_efs` on the Indy. Both paths use the same prototypes and geometry. Native images, archives and cartridge files have separate paths.
+The native [IRIX targets](../README.md#minimal-userspace) still run `/sbin/mkfs_efs` on the Indy. The native kit shares the minimal prototype and geometry with `make ido-cart-kit`. Native images, archives and cartridge files have separate paths.
 
 ## USB networking
 
-Run `make net-rootfs` and install `out/macos-efs/net.efs` as `irix.efs` in the root of N64cart ROMFS. The standard kit still contains the minimal image. The network image fits in 4 MiB using sixteen groups of 511 blocks. The driver can index every sector directly.
+Run `make net-rootfs` and install `out/macos-efs/net.efs` as `irix.efs` in the root of N64cart ROMFS. The default kit already includes networking and authenticated logins. The network image fits in 4 MiB using sixteen groups of 511 blocks. The driver can index every sector directly.
 
 The [userland Makefile](../user/Makefile) builds `route` and `proclaim` with IDO and the nonshared o32 startup objects and C library from the pinned 6.2 SDK. The unmodified 6.5.7m `route.c` also needs the matching IRIX headers and the original `sysctl.c`, `cap_acquire.c` and `cap_posix.c`. The [Proclaim patch](../user/proclaim.patch) applies only to a private copy. The native network target uses the installed route command and compiles the same patched Proclaim sources on IRIX.
 

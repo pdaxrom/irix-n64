@@ -1,5 +1,5 @@
 /* A sparse, volatile EFS block device for IP64. The first two pages
- * contain the superblock, bitmap, 32 inodes and root directory. */
+ * contain the superblock, bitmap, 44 inodes and both initial directories. */
 #include <sys/types.h>
 #include <sys/param.h>
 #include <sys/buf.h>
@@ -26,11 +26,14 @@ struct mounta ip64_var_mount;
 extern int efs_fstype;
 extern void ip64_efs_mkfs(char *, int);
 extern void flush_cache(void);
+#if IP64_VAR_COMPRESS
+#include "varcomp.h"
+#endif
 
 int
 ip64_var_io(buf_t *bp)
 {
-    int mapped = BP_ISMAPPED(bp);
+    int error = 0, mapped = BP_ISMAPPED(bp);
     unsigned offset, remain = bp->b_bcount;
     char *data;
     if (bp->b_blkno < 0 || bp->b_blkno >= ip64_var_blocks)
@@ -38,6 +41,7 @@ ip64_var_io(buf_t *bp)
     offset = (unsigned)bp->b_blkno * BBSIZE;
     if (remain > VAR_BYTES - offset) return ENXIO;
 
+#if !IP64_VAR_COMPRESS
     /* Never sleep for memory on the buffer writeback path. Allocate
      * before copying so an allocation failure cannot split a write.
      * The IP64 kernel is uniprocessor. Pages live until reset. */
@@ -54,10 +58,21 @@ ip64_var_io(buf_t *bp)
             } else kmem_free(p, NBPC);
         }
     }
+#endif
     data = (char *)bp_mapin(bp);
     if (!data) return EIO;
     /* As for the cartridge, bp_mapin can alias the other D-cache index. */
     flush_cache();
+#if IP64_VAR_COMPRESS
+    if (remain && offset + remain > VC_START) {
+        unsigned skip = offset < VC_START ? VC_START - offset : 0;
+        int s = splhi();
+        error = vc_io(offset + skip - VC_START, data + skip, remain - skip,
+                      bp->b_flags & B_READ);
+        splx(s);
+        remain = error ? 0 : skip;
+    }
+#endif
     while (remain) {
         char *p = pages[offset / NBPC];
         unsigned at = offset % NBPC, n = MIN(remain, NBPC - at);
@@ -70,7 +85,7 @@ ip64_var_io(buf_t *bp)
     }
     flush_cache();
     if (!mapped) bp_mapout(bp);
-    return 0;
+    return error;
 }
 
 void

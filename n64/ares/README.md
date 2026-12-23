@@ -86,6 +86,8 @@ Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latc
 ### Multiuser console test
 
 ```sh
+make -j6 ares-initstate ares-sdk-initstate
+make -j6 ares-sdk-multi ARES_VIDEO=320x240 ARES_DEPTH=16
 make -j6 ares-multi
 make ares-multi ARES_VIDEO=640x480 ARES_DEPTH=32
 make ares-multi ARES_VIDEO=320x240 ARES_DEPTH=16 ARES_NTP=dhcp
@@ -98,6 +100,14 @@ The full test boots the same ROM in four combinations of `320x240` or
 `kernname=/unix`, `videotiming` and `videodepth` in the
 [SRAM record](../ip64/bootenv.md). It checks VI pitch, depth, scaling,
 border pixels and both origins during interlaced output.
+
+The two `initstate` targets each pack one EFS and boot it three times.
+The first run omits the key. The next two supply `initstate=s` and
+`initstate=2` in the SRAM record. Each test authenticates on UART, runs
+`ps -ef` and checks whether the expected processes started.
+`ares-sdk-multi` runs the console tests on the [SDK image](../dev/README.md).
+The CPU check also catches unmasked interrupts during cartridge SPI
+transactions, including TLB faults while writing the destination buffer.
 
 The [multiuser EFS](../ip64/console.md) test has its own generated accounts.
 It checks that [sysetup](../ip64/console.md#host-name) sets the host name

@@ -73,9 +73,9 @@ $(TELNET_CONFIG): $(OUT)/multi-root/%: orig/eoe/cmd/bsd/% n64/efs/host.mk
 MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf network) $(TELNET_CONFIG) \
     $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
     orig/eoe/cmd/login/login.dfl orig/eoe/cmd/initpkg/init.d/sysetup
-MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login suattr n64input ps kill killall mount mntproc \
+MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login su suattr n64input ps kill killall mount mntproc \
     hostname syslogd logger mknod ntpdate inetd telnetd)
-MULTI_GEOMETRY = 18432 256 1 32 511 1 1
+MULTI_GEOMETRY = 20480 256 1 32 511 1 1
 MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))
 .PHONY: multi-rootfs
 multi-rootfs: $(EFS_DIR)/multi.efs
@@ -100,8 +100,9 @@ $(EFS_DIR)/multi.efs: $(EFS_DIR)/accounts/shadow
 $(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
 MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
 $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
-$(MULTI_IMAGES): $(OUT)/multi-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(MULTI_CONFIG) \
-    route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd ido-kernel
+MULTI_INPUTS = $(OUT)/multi-root/root.proto $(NET_CONFIG) $(MULTI_CONFIG) \
+    route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd
+$(MULTI_IMAGES): $(MULTI_INPUTS) $(EFS_DIR)/init ido-kernel
 
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
 # or SOURCE_DATE_EPOCH. Publish only complete, changed files.

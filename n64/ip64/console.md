@@ -14,11 +14,11 @@ shasum -a 256 -c SHA256SUMS
 ```
 
 Install the two files `irix.z64` and `irix.efs` in the cartridge ROMFS
-root. The 9 MiB read-only EFS contains the matching unstripped `/unix`,
+root. The 10 MiB read-only EFS contains the matching unstripped `/unix`,
 so keep the pair together. EFS stays on flash. The kernel allocates
 pages for [writable /var](../README.md#writable-var) as needed.
 
-The image boots to IRIX run level 2 and starts Proclaim for `usbn0`.
+The image defaults to IRIX run level 2 and starts Proclaim for `usbn0`.
 [Inittab](../efs/multi/inittab) starts two independent sessions through
 the SGI `suattr`, `getty` and `/usr/lib/iaf/scheme` login program.
 The two lines have separate STREAMS queues, termio settings and controlling
@@ -31,8 +31,11 @@ terminals. Each getty restarts on logout.
 
 The UART remains the system console. Boot output also appears on TV until
 the first open of `tport`. Opening a new TV session clears its screen.
-The single-user images from `make` and `make net-rootfs` keep the UART
-shell and the TV mirror.
+For single-user maintenance set [`initstate=s`](bootenv.md#boot-mode)
+and enter the root password on UART. SGI's `sulogin` invokes `/bin/su -`
+to start the shell. The image installs `su` without a setuid bit.
+The minimal `make ido-rootfs` and `make net-rootfs` test images keep
+the direct UART shell and TV mirror.
 
 The login shell reads [`/etc/profile`](../efs/multi/profile) on both
 consoles. It runs `/sbin/stty intr '^C'` on the current terminal,

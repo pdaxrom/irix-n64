@@ -37,7 +37,7 @@ while read -r added deleted file; do
     cp "../$file" "overlay/$file"
 done <<< "$files"
 (cd overlay && git apply -p3 --whitespace=nowarn "$cfg/board.patch")
-smake -f "$src/Makefile.indy" CART_POLL="${1:-0}" CART_USB="${2:-1}" VAR_KB="${3:-128}" all > "$logs/native" 2>&1 || {
+smake -f "$src/Makefile.indy" CART_POLL="${1:-0}" CART_USB="${2:-1}" VAR_KB="${3:-128}" VAR_COMPRESS="${4:-0}" all > "$logs/native" 2>&1 || {
     tail -25 "$logs/native"
     exit 1
 }

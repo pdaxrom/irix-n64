@@ -24,7 +24,7 @@ inside the guest. The ROM filename and the ROMFS root image are separate.
 The IRIX runtime loader needs a matching symbol table to load modules.
 Setting the variable alone does not supply that file. Version 1 accepts
 one `kernname` (also spelled `Kernname`) starting with `/unix` and at most
-99 characters in the value. `make multi-cart-kit` supplies the matching
+99 characters in the value. The standard and development images supply the matching
 `/unix`. Omit `kernname` for the 4 MiB single-user images.
 
 The manager can pass the following independent settings through the same
@@ -37,6 +37,7 @@ and looking up the selected EFS image.
 | `videodepth` | `16` for RGBA5551 or `32` for RGBA8888 | `16` |
 | `root` | `romfs://` followed by the image path, up to 255 bytes including the prefix | `romfs://irix.efs` |
 | `rootrw` | `0` for read-only EFS or `1` to request writes inside the EFS image | `0` |
+| `initstate` | `s` for single-user or `2` for multiuser | The image's `initdefault`, normally `2` |
 
 Omit either storage key to use its default. The first path component
 follows the second slash directly. An alternate image can live in a
@@ -47,6 +48,33 @@ enabling writes.
 Unknown keys are ignored. Unsupported display values fall back individually.
 Duplicate supported keys, bad framing, a failed CRC, an invalid root prefix
 or size, or a rootrw value other than 0 or 1 discard the entire record. See [display geometry and RAM use](console.md#video-modes).
+
+## Boot mode
+
+The stock IRIX `init` reads `initstate` through `sgikopt` before using
+[`/etc/inittab`](../efs/multi/inittab). The standard, IDO and SDK images
+all default to level 2. Change the SRAM setting before starting the ROM.
+Both modes use the same EFS file and the same root password from
+`out/macos-efs/accounts/passwords`.
+
+* Omit `initstate` or set `initstate=2` for normal services and independent
+  [TV and UART logins](console.md).
+* Set `initstate=s` for maintenance. Enter the root password on UART at
+  the single-user prompt. The TV mirrors the console. No getty, DHCP
+  client or Telnet server starts.
+
+For example, boot the SDK image in single-user mode with these records.
+
+```text
+root=romfs://irix-sdk.efs
+initstate=s
+```
+
+An unsupported level is ignored without losing the selected root.
+A duplicate `initstate` invalidates the entire record. Omit this key on
+the minimal 4 MiB test images, which have no multiuser login programs.
+
+## Record examples
 
 For example, a manager can build the high-resolution 32-bit record from
 this C array. Its implicit final NUL terminates the list.

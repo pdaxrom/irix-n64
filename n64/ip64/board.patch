@@ -813,8 +813,8 @@
  	fs->fs_firstcg = 2 + BTOBB(fs->fs_bmsize);
  	fs->fs_cgfsize = fs->fs_size - fs->fs_firstcg;
 +#ifdef IP64
-+	/* One page of inodes. The root directory is in the second page. */
-+	fs->fs_cgisize = NBPC / BBSIZE;
++	/* Keep /var and /var/adm in the two initial pages. */
++	fs->fs_cgisize = 2 * NBPC / BBSIZE - fs->fs_firstcg - 2;
 +	fs->fs_sectors = NBPC / BBSIZE;
 +#else
  #define GOOD_INODE_TOTAL(b) (b / 10 + (b > 20000 ? 1000 : b / 20))
