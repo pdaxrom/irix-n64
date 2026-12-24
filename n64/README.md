@@ -156,6 +156,7 @@ a minimum of 44 slots. EFS reserves inode numbers 0 and 1. Use
 | 32 KiB | 44 | 42 | 50 |
 | 128 KiB | 72 | 70 | 235 |
 | 512 KiB | 188 | 186 | 974 |
+| 1024 KiB | 340 | 338 | 1960 |
 | 2048 KiB | 648 | 646 | 3931 |
 
 Unallocated pages read as zero. Each new page is allocated when IRIX
@@ -181,9 +182,12 @@ The native kernel accepts the same switch. `make test-varcomp` exercises
 partial writes, incompressible data, checksums, failed allocations and
 page release on the host.
 
-The default limit is 128 KiB (32 pages), including filesystem metadata.
-To change it, run `make rom VAR_KB=256` or
-`make native-n64 INDY=user@indy VAR_KB=256`. The limit must be a multiple of
+The standard kernel defaults to 128 KiB (32 pages), including filesystem
+metadata. To change it, run `make rom VAR_KB=256` or
+`make native-n64 INDY=user@indy VAR_KB=256`. The IDO and MIPSpro development
+images share a 1 MiB default with or without the N64 SDK. Override it with
+`make dev-rom DEV_VAR_KB=512` or pass `DEV_VAR_KB` to `make dev-rootfs`
+or `make sdk-rootfs`. The limit must be a multiple of
 4 KiB between 32 and 2048 KiB. At the upper bound the one-block bitmap
 covers all 4096 sectors. The limit reserves no space for future writes,
 so leave headroom on the 8 MiB console.

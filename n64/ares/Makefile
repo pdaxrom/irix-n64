@@ -190,6 +190,7 @@ ftp: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	    grep -q '^-rw.* user .* test.bin' $$log.log; grep '^FTP-OK' $$log.log; \
 	    grep '^FILES-48' $$log.log; grep '^INODES-OK' $$log.log; \
 	    awk '/^IP64 \/var EFS limit=128 / { expected=70 } /^IP64 \/var EFS limit=512 / { expected=186 } \
+	        /^IP64 \/var EFS limit=1024 / { expected=338 } \
 	        $$1=="/hw/disk/var" { if (expected && $$7+$$8 != expected) exit 1; used[++n]=$$7 } \
 	        END { if (n!=3 || used[2]<used[1]+49 || used[3]>=used[2]-47) exit 1 }' $$log.log; \
 	    grep -q '^drwx------ .* user .* users .* \.' $$log.log; grep -q '^drwx------ .* root .* root .* /root' $$log.log; \
@@ -321,7 +322,7 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf
 	    $(B)/$(if $(RSS_LAYOUT),cc-rss,ip64) "$(PIF)" $(ROM).z64 "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -15 $$log.log; tail -5 $$log.trace; exit 1; }; \
 	grep '^RDRAM end=00800000 ' $$log.log; \
-	grep '^IP64 /var EFS limit=$(DEV_VAR_KB) KiB ' $$log.log; \
+	grep '^IP64 /var EFS limit=$(DEV_VAR_KB) KiB allocated=2 pages' $$log.log; \
 	grep '^Sampled minimum free ' $$log.trace; \
 	if grep -E 'Swap (in|out) failed on logical swap|PANIC:' $$log.log; then exit 1; fi; \
 	if grep -q '^ZRAM ' $$log.trace; then \

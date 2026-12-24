@@ -6,7 +6,7 @@
 #include <strings.h>
 
 #define NBPC 4096
-#define VAR_BYTES (512 * 1024)
+#define VAR_BYTES (IP64_VAR_KB * 1024)
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
 #define KM_NOSLEEP 1
 static char *pages[VAR_BYTES / NBPC];

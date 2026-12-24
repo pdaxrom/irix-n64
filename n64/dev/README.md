@@ -175,13 +175,22 @@ clear text. For a maintenance shell with more free memory, set
 `initstate=s` and enter the root password on UART.
 
 The root volume defaults to read-only. The EFS file on flash is
-uncompressed. `/tmp` points to `/var/tmp` on a separate sparse EFS in RAM with
-a `DEV_VAR_KB=512` ceiling. The [RAM disk](../README.md#writable-var)
-compresses its data blocks by default in the development kernel. Use
-`make sdk-rootfs VAR_COMPRESS=0` to disable this. Files in RAM disappear
-on reset. The standard kernel defaults to 128 KiB without compression.
+uncompressed. `/tmp` points to `/var/tmp` on a separate sparse EFS in RAM.
+The IDO and MIPSpro profiles both default to a 1 MiB limit
+(`DEV_VAR_KB=1024`), with or without the N64 SDK. The development kernel
+sets this limit when it formats `/var` at boot. Use `make dev-rom` to
+rebuild the ROM alone or `make dev-rom DEV_VAR_KB=512` for the former
+limit. The standard kernel defaults to 128 KiB without compression.
 
-The 512 KiB RAM disk has 186 usable inodes, including the ones occupied
+The [RAM disk](../README.md#writable-var) starts with two 4 KiB backing
+pages and allocates more on demand. The kernel also stores a block map
+and compression workspace. In ares the 1 MiB build left four fewer
+4 KiB pages available at boot than the 512 KiB build. Compression is
+on by default. Use
+`make sdk-rootfs VAR_COMPRESS=0` to disable it. Files in RAM disappear
+on reset.
+
+The 1 MiB RAM disk has 338 usable inodes, including the ones occupied
 by startup files. Run `df -i /var` before a build. To keep a project across
 boots, use `rootrw=1` and [upload it by FTP](../ip64/console.md#ftp-file-transfers)
 as `user`. Log in as the same account and run `cd` to reach
@@ -309,7 +318,7 @@ The default is multiuser. The two ares instances can run in parallel.
 ```sh
 make -j2 ares-cc-rss
 make -j2 ares-cc-rss ARES_INITSTATE=s
-make -j2 ares-cc-rss CC_SAMPLE=expand
+make -j2 ares-cc-rss CC_SAMPLE=expand DEV_VAR_KB=512
 ```
 
 The [guest script](../tests/cc-rss) compiles one unmodified IRIX command
@@ -319,11 +328,11 @@ before boot and checks the program output over UART. Look in
 `out/dev/rss/<command>/<compiler>/` for `multi.log`, `multi.trace`,
 `single.log` and `single.trace`. The trace includes one `CC` line per stage.
 
-The default `deroff.c` workload uses a 1 MiB logical limit for the
-compressed RAM disk. At 512 KiB both compilers ran out of temporary
-space during `uopt`. The normal optimizer threshold leaves `comline`
-unoptimized in both builds. The smaller `expand.c` test uses 512 KiB.
-Set `DEV_VAR_KB` explicitly to try another limit. Both profiles keep the
+The tests inherit the development kernel's 1 MiB limit. With a 512 KiB
+limit both compilers ran out of temporary space during `uopt` on
+`deroff.c`. The normal optimizer threshold leaves `comline` unoptimized
+in both builds. The last command uses 512 KiB to
+reproduce the earlier `expand.c` measurements. Both profiles keep the
 same 8 MiB RDRAM, 320×240 RGBA16 display and USB configuration.
 
 The [ares observer](../ares/rss.hpp) reads the current process at each
@@ -550,8 +559,9 @@ reached 232 KiB and 220 KiB, respectively.
 
 The table below compares compression settings on the earlier 28 MiB image.
 These runs built all three demos with UART interrupts, USB enabled,
-320×240 RGBA16 output and a 512 KiB RAM disk. Use `make ares-sdk` with
-`VAR_COMPRESS=0` or `VAR_COMPRESS=1`. Add `ARES_INITSTATE=s` for the
+320×240 RGBA16 output and a 512 KiB RAM disk. Use
+`make ares-sdk DEV_VAR_KB=512` with `VAR_COMPRESS=0` or `VAR_COMPRESS=1`.
+Add `ARES_INITSTATE=s` for the
 single-user runs. Each ROM matched across all four runs and the earlier
 physical build.
 

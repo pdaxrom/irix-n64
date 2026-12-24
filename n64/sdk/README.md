@@ -115,8 +115,10 @@ Expect `Development System, 7.1` with IDO or `Development System, 6.2`
 with MIPSpro. Both use `/hw/disk/zram`. The default development
 kernel supplies 2048 logical swap blocks of 512 bytes each. On a kernel
 built with `ZRAM_KB=0`, see the [linker reservation notes](../dev/README.md#nintendo-64-sdk-20l).
-The 512 KiB `/var` volume is in RAM. Both `/var` and `/tmp` lose their
-contents on reset. A larger root image leaves this limit unchanged.
+For both IDO and MIPSpro the compressed `/var` RAM disk defaults to a
+1 MiB limit (`DEV_VAR_KB=1024`). It starts with 8 KiB of backing storage
+and grows on demand. Both `/var` and `/tmp` lose their contents on reset.
+A larger root image leaves this limit unchanged.
 
 ## Build a demo and save the ROM
 

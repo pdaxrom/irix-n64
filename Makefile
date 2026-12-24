@@ -87,7 +87,7 @@ DEV_IMAGES = dev-rootfs sdk-rootfs
 DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs zram-test-rootfs cc-rss-test-rootfs
 DEV_DISK = $(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
 .PHONY: $(DEV_IMAGES) $(DEV_TEST_IMAGES) dev-rom ares-dev ares-sdk
-DEV_VAR_KB ?= 512
+DEV_VAR_KB ?= 1024
 DEV_COMPRESS = $(or $(VAR_COMPRESS),1)
 DEV_ZRAM = $(or $(ZRAM_KB),1024)
 $(DEV_IMAGES): $(EFS_DIR)/accounts/shadow
@@ -137,7 +137,6 @@ ares-zram: zram-test-rootfs ares-tools
 # instances can then run concurrently with separate test cartridges.
 CC_SAMPLE ?= deroff
 .PHONY: ares-cc-rss
-ares-cc-rss: DEV_VAR_KB = $(if $(filter expand,$(CC_SAMPLE)),512,1024)
 ares-cc-rss: ares-tools $(EFSCAT)
 	$(MAKE) cc-rss-test-rootfs COMPILER=ido71 DEV_VAR_KB=$(DEV_VAR_KB)
 	$(MAKE) cc-rss-test-rootfs COMPILER=mipspro73 DEV_VAR_KB=$(DEV_VAR_KB)
@@ -453,7 +452,8 @@ $(OUT)/usb-host.c: $(OUT)/usbecm.c n64/tests/usb.patch
 
 .PHONY: test-varcomp
 test-varcomp: $(RAMCOMP_STAGE)
-	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -Iout/ramcomp -In64/ip64 n64/tests/varcomp.c -o $(OUT)/test-varcomp
+	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -DIP64_VAR_KB=$(DEV_VAR_KB) \
+	    -Iout/ramcomp -In64/ip64 n64/tests/varcomp.c -o $(OUT)/test-varcomp
 	$(OUT)/test-varcomp
 
 # Recent N64cart checkouts also supply the manager's host-testable SRAM encoder.
