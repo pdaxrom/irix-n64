@@ -205,6 +205,8 @@ Save both your source and the ROM before powering off.
   check for `EFS root mounted read-write` on UART after boot.
 * **Linker out of memory** — check `swap -l`, close unused sessions
   or boot with `initstate=s`. Keep the framebuffer at 320×240 RGBA16.
+  If `nld` fails during `onetri` after `codesegment.o` was built, keep
+  the objects and [run the final steps directly](../../TODO.md#workaround-and-verification).
 * **Binary output on UART** — `/sdk/build` is the automated ares transfer
   script. For interactive work use `make -f /sdk/N64.mk` with a target.
 

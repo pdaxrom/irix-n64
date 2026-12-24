@@ -449,7 +449,9 @@ copies bytes 64 through 4095 of the libdragon image into each result with
 payload are preserved.
 
 The linker `nld` reserves more address space than it uses. The default
-swap device covers the extra reservation. When booted without that device,
+swap device covered the extra reservation in ares. On a physical N64,
+[`onetri` can exhaust logical swap under `make`](../../TODO.md#reproduce-the-nld-failure).
+When booted without that device,
 the [SDK test script](../sdk/build) falls back to `swap -a -v 2048` on an
 empty file. This allows 1 MiB of virtual reservations until reset.
 The empty file cannot store pages.
