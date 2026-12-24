@@ -23,10 +23,12 @@ CLIENT := $(addprefix $(D)/,dhclient.o funcs.o dhc0.o ui0.o bitswap.o)
 REBSD ?= $(HOME)/Work/N64/retrobsd
 TERMINALS := $(D)/getty $(D)/login $(D)/su $(D)/suattr $(D)/n64input
 PROCESS := $(D)/ps $(D)/killall $(D)/mount
+MONITORS := $(D)/hinv $(D)/top
 LOGGING := $(D)/syslogd $(D)/logger $(D)/mknod
 SERVERS := $(D)/inetd $(D)/telnetd
-PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS) $(LOGGING) $(D)/ntpdate $(SERVERS)
+PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS) $(MONITORS) $(LOGGING) $(D)/ntpdate $(SERVERS)
 include n64/user/ntpdate/Makefile
+include n64/user/monitors.mk
 
 terminals: $(TERMINALS)
 process-tools: $(PROCESS) $(D)/kill $(D)/mntproc

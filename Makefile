@@ -96,7 +96,7 @@ $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(MULTI_INPUTS) dev
 	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-%,$@),1,0) MKFS_EFS=$(MKFS_EFS) \
 	    ZRAM_TEST=$(if $(filter zram-%,$@),1,0) \
 	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/irix-dev.unix \
-	    MULTI_FILES="$(NET_CONFIG) $(NET_TOOLS) $(MULTI_CONFIG) $(MULTI_TOOLS) $(filter %/shadow,$^)" \
+	    MULTI_FILES="$(NET_CONFIG) $(NET_TOOLS) $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^)" \
 	    DISK=$(DEV_DISK)
 	$(if $(filter sdk-%,$@),$(EFSCAT) --space $(OUT)/dev/sdk20l/$(DEV_DISK).efs)
 	@echo 'Login passwords in $(dir $(filter %/shadow,$^))passwords'
@@ -145,20 +145,21 @@ $(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n6
 	git apply --directory=$(@D) --whitespace=error n64/user/proclaim.patch
 	touch $@
 
-.PHONY: route proclaim ntpdate hostname syslogd inetd telnetd user-runtime user-caps user-mac server-runtime terminals process-tools
+.PHONY: route proclaim ntpdate hostname syslogd inetd telnetd user-runtime user-caps user-mac server-runtime terminals process-tools monitors
 user-caps: user-runtime
 	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o out/ip64-user/compat/ctype.h
 
 user-mac: user-caps
-	$(MAKE) -f n64/user/Makefile mac-runtime
+	$(MAKE) -f n64/user/Makefile mac-runtime out/ip64-user/compat/sys/procfs.h
 
 server-runtime: user-mac
 	$(MAKE) -f n64/user/Makefile server-runtime
 
 route hostname telnetd: user-caps
-process-tools terminals: user-mac
+process-tools terminals monitors: user-mac
+monitors: $(INPUT_STAGE)
 inetd syslogd: server-runtime
-process-tools hostname syslogd inetd telnetd:
+process-tools hostname syslogd inetd telnetd monitors:
 	$(MAKE) -f n64/user/Makefile $@
 terminals: $(INPUT_STAGE)
 	$(MAKE) -f n64/user/Makefile terminals REBSD="$(REBSD)"

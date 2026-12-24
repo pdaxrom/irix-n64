@@ -27,8 +27,8 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make audit` | Check the local kernel's symbols and TLB restore sequence |
 | `make rootfs` | Default multiuser EFS in `out/macos-efs/multi.efs` |
 | `make ido-rootfs`, `make ido-cart-kit` | Minimal single-user test EFS in `out/macos-efs/irix.efs` or its cartridge kit |
-| `make dev-rootfs` | [Development ROM and 24 MiB EFS](n64/dev/README.md) with IDO 7.1 |
-| `make sdk-rootfs` | IDO 7.1 and N64 SDK 2.0L. The [SDK root size](n64/dev/README.md#choose-the-sdk-root-size) defaults to 29 MiB. Use `make sdk-rootfs SDK_ROOTFS_KB=49152` for 48 MiB. |
+| `make dev-rootfs` | [Development ROM and 25 MiB EFS](n64/dev/README.md) with IDO 7.1 |
+| `make sdk-rootfs` | IDO 7.1 and N64 SDK 2.0L. The [SDK root size](n64/dev/README.md#choose-the-sdk-root-size) defaults to 30 MiB. Use `make sdk-rootfs SDK_ROOTFS_KB=49152` for 48 MiB. |
 | `make ares-initstate ares-sdk-initstate` | Boot both profiles with the default, single-user and explicit multiuser settings |
 | `make route`, `make proclaim` | Static o32 networking tools in `out/ip64-user/` |
 | `make ntpdate` | Build the SGI Freeware o32 client for [time synchronization after DHCP](n64/ip64/console.md#time-synchronization) |
@@ -37,7 +37,7 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make inetd`, `make telnetd` | Build the IRIX daemons for [Telnet login over USB Ethernet](n64/ip64/console.md#telnet-login) |
 | `make process-tools` | Build `ps`, `kill`, `killall` and the procfs startup tools in `out/ip64-user/` |
 | `make net-rootfs` | Network EFS image with automatic DHCP in `out/macos-efs/net.efs` (set `DHCP=0` for static configuration) |
-| `make multi-rootfs`, `make check-multi` | Build or verify the 10 MiB network EFS with SGI getty, login, [process tools](n64/ip64/console.md#processes) and matching `/unix` |
+| `make multi-rootfs`, `make check-multi` | Build or verify the 10 MiB network EFS with SGI getty, login, [process tools](n64/ip64/console.md#processes), [df, du, hinv and top](n64/ip64/console.md#system-monitoring) and matching `/unix` |
 | `make multi-cart-kit` | [TV, UART and Telnet logins](n64/ip64/console.md) in `out/macos-efs/multi-cart/`. Use an isolated link because Telnet sends passwords in clear text. |
 | `make test` | Host checks and QEMU tests using the local kernel and EFS images |
 | `make test-efs` | Boot the EFS probe in QEMU without installed IRIX files |

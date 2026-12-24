@@ -637,7 +637,28 @@
  
  	if (showconfig) {
                  cnodeid_t node;
-@@ -850,7 +854,9 @@
+@@ -698,17 +702,6 @@
+ 	add_ioboard();
+-
+-	/* Add memory sizes to hardware inventory list,
+-	 * Compatibility kludge follows:
+-	 */
+-	if (((physmem + 1) >> (20 - BPCSHIFT)) < 2048)
+-		/* Less than 2GB, store the real value. */
+-		add_to_inventory(INV_MEMORY, INV_MAIN, 0, interlvmem,
+-				 ctob(physmem));
+-	else
+-		/* >= 2GB, store the largest positive 32-bit value. */
+-		add_to_inventory(INV_MEMORY, INV_MAIN, 0, interlvmem,
+-				 0x7fffffff);
+-	/* This one will always be right. */
++	/* Inventory counts installed RDRAM, including VI scanout pages. */
++	add_to_inventory(INV_MEMORY, INV_MAIN, 0, interlvmem, IP64_RDRAM_BYTES);
+ 	add_to_inventory(INV_MEMORY, INV_MAIN_MB, 0, interlvmem,
+-			 (physmem + 1) >> (20 - BPCSHIFT));
++			 IP64_RDRAM_BYTES >> 20);
+ 
+@@ -850,7 +843,9 @@
  	 */
  	_SAT_PROC_INIT(curuthread, NULL);	/* Setup sat proc info */
  	ONLY_ON_GOLDEN(vfs_mounthwgfs());	/* Mount the hwgfs */
@@ -647,7 +668,7 @@
  	ONLY_ON_GOLDEN(newp = newproc());
  	if (newp) {
  		int szicode = (char *)eicode - (char *)icode;
-@@ -860,6 +866,9 @@
+@@ -860,6 +855,9 @@
  		as_addspaceres_t asres;
  		vasid_t vasid;
  
@@ -657,7 +678,7 @@
  		bcopy("icode", curprocp->p_psargs, 6);
  		bcopy("icode", curprocp->p_comm, 5);
  		_SAT_SET_COMM(curprocp->p_comm);
-@@ -963,7 +972,7 @@
+@@ -963,7 +961,7 @@
  		if (in_p0 && strcmp(bootswapfile, "/dev/swap") != 0)
  			goto setup_dump;		/* don't try to set up swap until later */
  

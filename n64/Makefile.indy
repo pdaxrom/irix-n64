@@ -80,7 +80,7 @@ video.o: $(CFG)/video.c $(CFG)/video.h $(CFG)/bootenv.h $(BASE)/../font.h $(RULE
 early.o: $(SRC)/early.c $(CFG)/cart.h $(CFG)/bootenv.h $(CFG)/video.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(SRC)/early.c -o $@
 
-IP64.o: $(CFG)/IP64.c $(CFG)/IP64.h $(CFG)/video.h $(RULES)
+IP64.o: $(CFG)/IP64.c $(CFG)/IP64.h $(CFG)/video.h $(CFG)/ip64invent.h $(CFG)/cart.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/IP64.c -o $@
 
 kopt.o: overlay/os/kopt.c $(RULES)
@@ -129,7 +129,7 @@ os.a: startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o ex
 
 FORCE:
 
-vardisk.o: $(CFG)/vardisk.c $(RULES) FORCE
+vardisk.o: $(CFG)/vardisk.c $(CFG)/ip64invent.h $(RULES) FORCE
 	/usr/bin/cc $(KCFLAGS) -DIP64_VAR_KB=$(VAR_KB) -DIP64_VAR_COMPRESS=$(VAR_COMPRESS) -DIP64_ZRAM_KB=$(ZRAM_KB) -DIP64_ZRAM_LIMIT_KB=$(ZRAM_LIMIT_KB) -I$(BASE)/../out/ramcomp -c $(CFG)/vardisk.c -o $@
 
 ram.o: overlay/io/ram.c $(RULES)
@@ -157,7 +157,7 @@ unix.n64: joy.o $(CFG)/joy cartuart.o $(CFG)/cartuart $(CFG)/romdisk romdisk.o r
 usbecm.o: $(SRC)/usbecm.c $(CFG)/cart.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(SRC)/usbecm.c -o $@
 
-usbn.o: $(CFG)/usbn.c $(CFG)/cart.h $(RULES)
+usbn.o: $(CFG)/usbn.c $(CFG)/cart.h $(CFG)/ip64invent.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/usbn.c -o $@
 
 flash.o: $(CFG)/flash.c $(CFG)/cart.h $(RULES)
@@ -173,7 +173,7 @@ romdisk.o: $(CFG)/romdisk.c $(CFG)/cart.h $(CFG)/cartstore.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/romdisk.c -o $@
 
 INPUT=$(BASE)/../out/input
-INPUT_DEPS=$(INPUT)/machine/joybus.h $(INPUT)/machine/si.h $(CFG)/cart.h $(RULES)
+INPUT_DEPS=$(INPUT)/machine/joybus.h $(INPUT)/machine/si.h $(CFG)/cart.h $(CFG)/ip64invent.h $(RULES)
 
 bootenv.o: $(CFG)/bootenv.c $(CFG)/bootenv.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/bootenv.c -o $@
@@ -184,7 +184,7 @@ si.o: $(INPUT)/si.c $(CFG)/cart.h $(INPUT_DEPS)
 joybus.o: $(INPUT)/joybus.c $(INPUT_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(INPUT)/joybus.c -o $@
 
-joy.o: $(CFG)/joy.c $(INPUT_DEPS)
+joy.o: $(CFG)/joy.c $(CFG)/video.h $(INPUT_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(CFG)/joy.c -o $@
 
 cartuart.o: $(CFG)/cartuart.c $(CFG)/video.h $(INPUT_DEPS)

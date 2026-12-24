@@ -233,6 +233,22 @@ struct Cart : n::PIDevice {
       if (line == "IP64 waiting for RESET") waiting = true;
       if (power != Power::None && (halted || waiting)) done = true;
       if (line == "ARES-DONE" || line == "# ARES-DONE") done = true;
+      if (consoles.initstate && !*consoles.initstate && !sdk.dir) {
+        if (line == "JOYBUS-MOVED") {
+          // Swap devices on the PIF side. The guest sees only SI responses.
+          n::controllerPort1.device.swap(n::controllerPort2.device);
+          n::controllerPort2.device.swap(n::controllerPort3.device);
+          n::controllerPort2.device.swap(n::controllerPort4.device);
+          receive("hinv -t joybus && hinv -s -t joybus -u 3 && echo JOYBUS-REMOVED\r");
+        } else if (line == "JOYBUS-REMOVED") {
+          n::controllerPort1.device.reset();
+          n::controllerPort2.device.reset();
+          n::controllerPort3.device.reset();
+          consoles.kbd = nullptr;
+          receive("hinv -t joybus; echo JOYBUS-EMPTY-$?; "
+                  "hinv -s -t flash && hinv -s -c video && echo ARES-DONE\r");
+        }
+      }
       if (sdk.dir) sdk.header(line);
       if (romfsTest) {
         if (line == "ROMFS-FAILED" || line == "# ROMFS-FAILED") fail("Guest ROMFS test failed");
@@ -251,7 +267,9 @@ struct Cart : n::PIDevice {
           receive((consoles.root + "\r").c_str());
         if (line == "# " && !prompts++) {
           if (sdk.dir) receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
-          else receive("/sbin/ps -ef && echo ARES-DONE\r");
+          else receive((std::string("/sbin/ps -ef && cat /etc/mtab && df -k && du -sk /sbin && "
+                                    "hinv && top -b -I -d 1 12 && echo ") +
+                        (*consoles.initstate ? "ARES-DONE\r" : "JOYBUS-MOVED\r")).c_str());
         }
         return;
       }
@@ -428,7 +446,7 @@ struct Cart : n::PIDevice {
     case CART_SIGNATURE: return CART_ID;
     case CART_CAPS:
       // Archived kernels gate the startup selector on USB capability.
-      return 2 | CAP_UART | CAP_TXBUF | CAP_QUIET | CAP_ADDR32 |
+      return 2 | CAP_UART | CAP_TXBUF | CAP_QUIET | CAP_ADDR32 | CAP_SRAM_256K |
              (legacy || mode == 'U' || mode == 'M' ? CAP_USB | CAP_IRQ : mode == 'I' ? CAP_IRQ : 0);
     case UART_CTRL: return 0xf0 | control | (tx.size() < capacity ? TX_FREE : 0) |
                            (rx.empty() ? 0 : RX_AVAIL) | (pending ? RX_PENDING : 0);

@@ -1,0 +1,89 @@
+--- a/screen.c
++++ b/screen.c
+@@ -55,8 +55,9 @@
+ char ch_kill;
+ char smart_terminal;
+ 
+-char PC;
+-short ospeed;
++/* IRIX libcurses already defines these termcap variables. */
++extern char PC;
++extern short ospeed;
+ 
+ char *tgetstr();
+ char *tgoto();
+--- a/utils.h
++++ b/utils.h
+@@ -11,13 +11,16 @@
+ 
+ /* prototypes for functions found in utils.c */
+ 
++#include <sys/types.h>
++
++/* o32 must widen int arguments before calling the 64-bit formatters. */
+ int atoiwi();
+-char *itoa();
+-char *itoa7();
+-int digits();
++char *itoa(uint64_t);
++char *itoa7(uid_t);
++int digits(uint64_t);
+ char *strecpy();
+ char **argparse();
+ long percentages();
+ char *errmsg();
+ char *format_time();
+-char *format_k();
++char *format_k(uint64_t);
+--- a/utils.c
++++ b/utils.c
+@@ -88,9 +88,10 @@
+  *	a front end to a more general routine for efficiency.
+  */
+ 
++/* Called through the same callback as username(). */
+ char *itoa7(val)
+ 
+-uint64_t val;
++uid_t val;
+ 
+ {
+     register char *ptr;
+--- a/machine.c
++++ b/machine.c
+@@ -360,14 +360,11 @@
+ 	struct oldproc	*op, *endbase;
+ 	int		pcnt = 0;
+ 	struct utsname	utsname;
+-	char		tmpbuf[20];
+ 
+ 	uname(&utsname);
+ 	irix_ver = (float) atof((const char *)utsname.release);
+-	strncpy(tmpbuf, utsname.release, 9);
+-	tmpbuf[9] = '\0';
+-	sprintf(uname_str, "%s %-.14s %s %s",
++	sprintf(uname_str, "%.4s %.14s %.12s %.4s",
+ 		utsname.sysname, utsname.nodename,
+-		tmpbuf, utsname.machine);
++		utsname.release, utsname.machine);
+ 
+ 	pagesize = getpagesize();
+@@ -822,11 +819,11 @@
+ /* forward definitions for comparison functions */
+-int compare_cpu(struct prpsinfo **pp1, struct prpsinfo **pp2);
+-int compare_size(struct prpsinfo **pp1, struct prpsinfo **pp2);
+-int compare_res(struct prpsinfo **pp1, struct prpsinfo **pp2);
+-int compare_time(struct prpsinfo **pp1, struct prpsinfo **pp2);
+-int compare_state(struct prpsinfo **pp1, struct prpsinfo **pp2);
+-int compare_cmd(struct prpsinfo **pp1, struct prpsinfo **pp2);
+-int compare_prio(struct prpsinfo **pp1, struct prpsinfo **pp2);
++static int compare_cpu(struct prpsinfo **pp1, struct prpsinfo **pp2);
++static int compare_size(struct prpsinfo **pp1, struct prpsinfo **pp2);
++static int compare_res(struct prpsinfo **pp1, struct prpsinfo **pp2);
++static int compare_time(struct prpsinfo **pp1, struct prpsinfo **pp2);
++static int compare_state(struct prpsinfo **pp1, struct prpsinfo **pp2);
++static int compare_cmd(struct prpsinfo **pp1, struct prpsinfo **pp2);
++static int compare_prio(struct prpsinfo **pp1, struct prpsinfo **pp2);
+ 
+ int (*proc_compares[])() = {
+ 	compare_cpu,

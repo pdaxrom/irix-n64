@@ -27,6 +27,13 @@ and `eoe.sw` under `$(INST_ROOT)/IRIX/irix62/1/dist`. The default
 `INST_ROOT` is `/Volumes/Distr/IRIX/inst`. The native build uses the
 installed files on the IRIX host.
 
+The multiuser and development images also use the o32 `sbin/df` and
+`usr/bin/du` binaries and the `ansi`, `dumb`, `vt100` and `xterm` entries
+under `usr/share/lib/terminfo`. If this set is incomplete in `IRIX_ROOT`,
+Make extracts it from the same IRIX 6.2 installation media. The
+[monitor rules](../user/monitors.mk) build `hinv` and `top` from IRIX 6.5
+sources for the IP64 inventory and the running kernel's procfs ABI.
+
 Both builds apply [the initpkg patch](initpkg.patch) to private copies
 of SGI's `halt`, `reboot` and `shutdown` scripts. The patch uses shell
 prompts and `uname -n` on small images without message catalogs or

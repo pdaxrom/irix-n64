@@ -13,6 +13,7 @@
 #include <sys/ktime.h>
 #include <sys/invent.h>
 #include "cart.h"
+#include "ip64invent.h"
 
 short cputype = CPU_IP64;
 int maxcpus = 1;
@@ -124,7 +125,27 @@ void add_cpuboard(void)
     add_to_inventory(INV_PROCESSOR, INV_FPUCHIP, cpuid(), 0,
                      private.p_fputype_word);
 }
-void add_ioboard(void) {}
+void add_ioboard(void)
+{
+    /* Only the N64 startup path programs the VI. The CPU-only test
+     * harness does not implement the RCP register file. */
+    if (ip64_fb_width) {
+        unsigned revision = *(volatile unsigned *)0xa4300004u;
+        add_to_inventory(INV_IOBD, INV_IP64_RCP, 0, 0, revision);
+        add_to_inventory(INV_BUS, INV_IP64_PI, 0, 0, 0);
+        add_to_inventory(INV_VIDEO, INV_IP64_VI, 0, 0, ip64_tv_type());
+        add_to_inventory(INV_AUDIO, INV_IP64_AI, 0, 0, 0);
+    }
+    if (n64_caps) {
+        add_to_inventory(INV_IOBD, INV_IP64_CART, n64_caps & CART_BOARD_MASK,
+                         0, ip64_fw_size);
+        if (n64_caps & (CAP_LED | CAP_RGB_LED | CAP_SI_EEPROM_RTC |
+                        CAP_SRAM_256K | CAP_CIC_AUTO))
+            add_to_inventory(INV_MISC, INV_IP64_CART_IO, 0, 0, n64_caps);
+        if (ip64_rom_size)
+            add_to_inventory(INV_DISK, INV_IP64_FLASH, 0, 0, ip64_rom_size);
+    }
+}
 void init_all_devices(void) { usbnattach(0); }
 void set_leds(int led) {}
 void reset_leds(void) {}

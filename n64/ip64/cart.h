@@ -1,9 +1,15 @@
 #ifndef IP64_CART_H
 #define IP64_CART_H
 #define CART_ID 0x4e363443u
+#define CART_BOARD_MASK 0x000fu
+#define CAP_LED 0x0100u
+#define CAP_RGB_LED 0x0200u
 #define CAP_UART 0x0400u
 #define CAP_USB 0x0800u
 #define CAP_ADDR32 0x1000u
+#define CAP_SI_EEPROM_RTC 0x2000u
+#define CAP_SRAM_256K 0x4000u
+#define CAP_CIC_AUTO 0x8000u
 #define CAP_QUIET 0x10000u
 #define CAP_IRQ 0x20000u
 #define CAP_TXBUF 0x40000u

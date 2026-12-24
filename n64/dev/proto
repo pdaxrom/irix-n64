@@ -10,7 +10,7 @@ directory() (
         while read -r name mode rest; do
             test "$name" != '$' || break
             case "$1/$name" in
-                ./usr/bin|./usr/lib)
+                ./usr/bin|./usr/lib|./usr/sbin)
                     # The SDK needs real directories here instead of links.
                     test "$mode" = l--777
                     continue ;;

@@ -37,9 +37,9 @@ libraries is present. Keep the media, generated images and binaries local.
 | Command | Output or test |
 | --- | --- |
 | `make dev-rom` | `out/irix-dev.z64` and matching `out/irix-dev.elf` |
-| `make dev-rootfs` | Development ROM and `out/dev/ido71/irix.efs`, 24 MiB |
+| `make dev-rootfs` | Development ROM and `out/dev/ido71/irix.efs`, 25 MiB |
 | `make ares-dev` | Build both images and run the native IRIX tests |
-| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs` including SDK 2.0L, 29 MiB by default |
+| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs` including SDK 2.0L, 30 MiB by default |
 | `make ares-sdk` | Build the development kernel and SDK image, compile and test three ROMs |
 | `make ares-sdk ARES_INITSTATE=s` | Compile and boot the same three ROMs from single-user mode |
 | `make ares-sdk-initstate` | Check default, single-user and level 2 startup using one SDK filesystem |
@@ -57,24 +57,23 @@ out/macos-efs/efscat --space out/dev/sdk20l/irix.efs
 
 The build prints the same report automatically. The setting also applies
 to `sdk-test-rootfs`, `ares-sdk`, `ares-sdk-initstate` and `ares-sdk-multi`.
-Repeat it on each invocation or export it in your shell. The 24 MiB IDO-only
+Repeat it on each invocation or export it in your shell. The 25 MiB IDO-only
 profile, standard root, RAM disk and compressed swap are independent.
 
 | SDK_ROOTFS_KB | Image size | Free in this build | Free inodes |
 | ---: | ---: | ---: | ---: |
-| 29696 (default) | 29 MiB | 53 KiB | 60 |
-| 29952 | 29.25 MiB | 308 KiB | 64 |
-| 32768 | 32 MiB | 3113 KiB | 108 |
-| 40960 | 40 MiB | 11273 KiB | 236 |
-| 49152 | 48 MiB | 19433 KiB | 364 |
-| 57344 | 56 MiB | 27593 KiB | 492 |
+| 30720 (default) | 30 MiB | 569 KiB | 53 |
+| 32768 | 32 MiB | 2609 KiB | 85 |
+| 40960 | 40 MiB | 10769 KiB | 213 |
+| 49152 | 48 MiB | 18929 KiB | 341 |
+| 57344 | 56 MiB | 27089 KiB | 469 |
 
-Use a decimal integer from 29696 to 130932 in multiples of 4 KiB.
+Use a decimal integer from 30720 to 130932 in multiples of 4 KiB.
 The upper bound comes from the empty 128 MiB ares cartridge with its
 firmware, ROMFS metadata and one fragmentation test sector. Check actual
 free space with `usb-romfs list` in USB ROMFS mode. A physical cartridge
 also needs room for the manager, kernel ROM, saves and your own files.
-Replacing a 29 MiB root with a 48 MiB root takes 19 MiB of additional
+Replacing a 30 MiB root with a 48 MiB root takes 18 MiB of additional
 ROMFS space. Keeping both requires a full 48 MiB free.
 
 EFS allocates complete cylinder groups of 511 sectors. Very small size
@@ -92,7 +91,7 @@ Keep `out/irix-dev.z64` with the EFS built by the same command. For
 example, install them in ROMFS as `irix-sdk.z64` and `irix-sdk.efs` and set
 `root=romfs://irix-sdk.efs` for that ROM in the [SRAM environment](../ip64/bootenv.md).
 Use SRAM 1 Mbit. The image includes the matching kernel ELF at `/unix`.
-Allow about 31 MiB for the default SDK pair or 50 MiB for a 48 MiB EFS,
+Allow about 32 MiB for the default SDK pair or 50 MiB for a 48 MiB EFS,
 plus space for saves and the ROMs you plan to build.
 
 The standard and development profiles share the same accounts. Keep the

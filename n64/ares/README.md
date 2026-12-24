@@ -104,7 +104,15 @@ border pixels and both origins during interlaced output.
 The two `initstate` targets each pack one EFS and boot it three times.
 The first run omits the key. The next two supply `initstate=s` and
 `initstate=2` in the SRAM record. Each test authenticates on UART, runs
-`ps -ef` and checks whether the expected processes started.
+`ps -ef` and checks whether the expected processes started. It checks
+the mount flags and `df -k` totals for the root, RAM disk and cartridge,
+measures `/sbin` with `du`, verifies the VR4300 and installed memory with
+`hinv` and reads a batch snapshot of memory and processes with `top`.
+The inventory check matches N64cart, the enabled UART and USB modes,
+the RCP revision, video, framebuffer and bus controllers. The default
+boot also swaps the Joybus devices between ports, then disconnects all
+three. The test checks the exact port list at each stage and the exit
+status of `hinv -t joybus` with no devices attached.
 `ares-sdk-multi` runs the console tests on the [SDK image](../dev/README.md).
 The CPU check also catches unmasked interrupts during cartridge SPI
 transactions, including TLB faults while writing the destination buffer.

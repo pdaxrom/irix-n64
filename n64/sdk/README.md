@@ -77,6 +77,17 @@ Launch `irix-sdk.z64`. Log in as `root` on the TV keyboard or UART
 (115200, 8N1, no flow control). The Mac stores the generated password in
 `out/macos-efs/accounts/passwords`. Keep this file private.
 
+Check space for sources, temporary files and new ROMs before building.
+
+```sh
+df -k / /var /romfs
+du -sk /sdk
+```
+
+Use `du -sk /projects` if you keep sources there on a writable EFS.
+To watch the compiler from a second UART or Telnet session, run
+[`top -I -s 2`](../ip64/console.md#system-monitoring).
+
 Run the following commands in the IRIX shell. Use a new directory so
 that the example makefile can clean its intermediate files safely.
 

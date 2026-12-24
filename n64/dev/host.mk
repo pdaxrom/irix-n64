@@ -89,22 +89,23 @@ ifneq ($(MULTI_PROTO),)
 # Keep the installer tree independent of irix-root. The shared prototype
 # takes absolute paths from that tree and relative paths from the staging area.
 ifeq ($(WITH_N64),1)
-# Keep the original 29 MiB layout by default. EFS uses 512-byte blocks.
+# The SDK and system utilities fit in 30 MiB. EFS uses 512-byte blocks.
 # The 128 MiB ares cartridge reserves 136 KiB for firmware and ROMFS
 # metadata plus one 4 KiB sector to exercise a fragmented root image.
-export SDK_ROOTFS_KB ?= 29696
+SDK_MIN_KB := 30720
+export SDK_ROOTFS_KB ?= $(SDK_MIN_KB)
 GEOMETRY := $$((SDK_ROOTFS_KB * 2)) 448 1 32 511 1 1
 .PHONY: check-sdk-size
 image: check-sdk-size
 check-sdk-size:
 	@case "$$SDK_ROOTFS_KB" in ''|0*|*[!0-9]*) \
 	    echo 'SDK_ROOTFS_KB must be a positive decimal integer in KiB' >&2; exit 1;; esac; \
-	if ! test "$$SDK_ROOTFS_KB" -ge 29696 || ! test "$$SDK_ROOTFS_KB" -le 130932 || \
+	if ! test "$$SDK_ROOTFS_KB" -ge $(SDK_MIN_KB) || ! test "$$SDK_ROOTFS_KB" -le 130932 || \
 	    test $$((SDK_ROOTFS_KB % 4)) -ne 0; then \
-	    echo 'SDK_ROOTFS_KB must be a multiple of 4 from 29696 to 130932 KiB' >&2; exit 1; \
+	    echo 'SDK_ROOTFS_KB must be a multiple of 4 from $(SDK_MIN_KB) to 130932 KiB' >&2; exit 1; \
 	fi
 else
-GEOMETRY := 49152 768 1 32 511 1 1
+GEOMETRY := 51200 768 1 32 511 1 1
 endif
 MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping
 define stage_multi
@@ -117,7 +118,15 @@ endef
 endif
 
 # Supply unmodified o32 tools when the saved Indy tree predates them.
-.PHONY: power-tools
+.PHONY: power-tools monitor-files
+monitor-files: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
+	@set -eu; umask 077; \
+	tmp=$$(mktemp -d $(D)/tools.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	(cd "$$tmp"; mkdir -p $(dir $(MONITOR_FILES)); \
+	    "$(abspath $(D))/inst" "$(abspath $(MEDIA))/base/eoe.idb" \
+	        "$(abspath $(MEDIA))/base/eoe.sw" $(MONITOR_FILES)); \
+	mkdir -p $(D)/tools; cp -R "$$tmp"/. $(D)/tools/
+
 power-tools: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
 	@set -eu; umask 077; mkdir -p $(POWER_DIR)/bin; \
 	tmp=$$(mktemp -d $(POWER_DIR)/tools.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
@@ -152,6 +161,8 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
 	    for dev in syscon systty; do ln -s console dev/$$dev; done; \
 	    for tool in cp mv; do ln -s ln sbin/$$tool; done; \
 	    for tool in $(TOOLS) cp mv; do ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
+	    $(if $(MULTI_PROTO),for tool in df du hinv top; do ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
+	        for tool in df top; do ln -s ../../sbin/$$tool usr/sbin/$$tool; done;) \
 	    for tool in cc ld as ar nm size strip; do ln -s ../lib/driverwrap usr/bin/$$tool; done; \
 	    for tool in cc as; do ln -s driver usr/lib/$$tool; done; \
 	    for lib in lib lib32; do ln -s ../../$$lib/libc.so.1 usr/$$lib/libc.so.1; ln -s libc.so.1 usr/$$lib/libc.so; done; \

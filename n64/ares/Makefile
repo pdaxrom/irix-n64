@@ -168,6 +168,33 @@ DEV = out/dev/$(if $(filter 1,$(WITH_N64)),sdk20l,ido71)
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
 LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
 
+# The first boot also moves the pad, mouse and keyboard to different
+# connectors and unplugs them. Compare the complete list to catch stale IDs.
+define check_inventory
+	grep -q '^Reality Co-Processor: RSP 2, RDP 2, RAMBUS 1, I/O 2' $$log.log; \
+	grep -q '^N64cart v3 on PI bus, firmware 42444 bytes' $$log.log; \
+	grep -q '^N64cart capabilities: SRAM' $$log.log; \
+	grep -q '^N64cart flash: 128 Mbytes' $$log.log; \
+	grep -q '^N64cart UART: ttyd1, $(if $(filter M,$(DEV_MODE)),polling,IRQ), TX buffer' $$log.log; \
+	test "$$(grep -c '^N64cart USB Ethernet: usbn0, CDC ECM' $$log.log)" = $(if $(filter U,$(DEV_MODE)),1,0); \
+	grep -q '^N64 framebuffer: 320x240, 16 bits per pixel, tport' $$log.log; \
+	grep -q '^N64 Video Interface (VI): NTSC' $$log.log; \
+	grep -q '^N64 Audio Interface (AI)' $$log.log; \
+	grep -q '^N64 Peripheral Interface (PI)' $$log.log; \
+	grep -q '^N64 Serial Interface (SI): 4 Joybus ports' $$log.log; \
+	grep -q '^RAM disk: /hw/disk/var,' $$log.log; \
+	printf '%s\n' 'Joybus port 1: Nintendo 64 controller (/hw/joypad0)' \
+	    'Joybus port 2: Nintendo 64 mouse (/hw/mouse1)' \
+	    'Joybus port 4: Randnet-compatible keyboard (/hw/kbd3)' >"$$tmp/expected"; \
+	if test -z "$$state"; then \
+	    printf '%s\n' 'Joybus port 1: Nintendo 64 mouse (/hw/mouse0)' \
+	        'Joybus port 2: Randnet-compatible keyboard (/hw/kbd1)' \
+	        'Joybus port 3: Nintendo 64 controller (/hw/joypad2)' >>"$$tmp/expected"; \
+	    grep -q '^JOYBUS-EMPTY-1' $$log.log; \
+	fi; \
+	grep '^Joybus port ' $$log.log | tr -d '\r' | diff -u "$$tmp/expected" -
+endef
+
 # Pack once. Only the manager's initstate setting changes across boots.
 .PHONY: initstate
 initstate: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
@@ -179,6 +206,19 @@ initstate: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	    $(LOGIN_ENV) IP64_INITSTATE="$$state" $(B)/ip64 "$(PIF)" $(ROM).z64 \
 	        "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) >$$log.log 2>$$log.trace; \
 	    grep -q '^ARES-DONE' $$log.log; \
+	    grep -q '^/hw/disk/root / efs ro ' $$log.log; \
+	    grep -q '^/hw/disk/var /var efs rw,' $$log.log; \
+	    grep -Eq '^/hw/disk/root +efs +[1-9][0-9]* .* /[[:space:]]*$$' $$log.log; \
+	    grep -Eq '^/hw/disk/var +efs +[1-9][0-9]* .* /var[[:space:]]*$$' $$log.log; \
+	    grep -Eq '^romfs +romfs +[1-9][0-9]* .* /romfs[[:space:]]*$$' $$log.log; \
+	    grep -Eq '^[1-9][0-9]*[[:space:]]+/sbin[[:space:]]*$$' $$log.log; \
+	    grep -q '^CPU: NEC VR4300 Processor Chip' $$log.log; \
+	    grep -q '^FPU: NEC VR4300 Floating Point Coprocessor' $$log.log; \
+	    grep -q '^Main memory size: 8 Mbytes' $$log.log; \
+	    $(check_inventory); \
+	    grep -Eq '^IRIX [^ ]+ 6\.5-IP64_O32 IP64 +load averages:' $$log.log; \
+	    grep -Eq '^Memory: [1-8][0-9]{3}K max, .*K avail, .*K free' $$log.log; \
+	    grep -Eq ' run/0 .* top[[:space:]]*$$' $$log.log; \
 	    if test -n "$$state"; then grep -q "^IP64 SRAM initstate=$$state" $$log.log; \
 	    elif grep -q '^IP64 SRAM initstate=' $$log.log; then exit 1; fi; \
 	    if test "$$state" = s; then \

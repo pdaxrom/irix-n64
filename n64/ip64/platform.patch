@@ -1030,7 +1030,20 @@
  	NOP_0_4
 --- a/irix/kern/os/syssgi.c
 +++ b/irix/kern/os/syssgi.c
-@@ -1277,93 +1277,9 @@
+@@ -950,9 +950,12 @@
+ 			invplace_t iplace = INVPLACE_NONE;
+ 			int count  = uap->arg3;
+ 			int isize = get_sizeof_inventory(abi);
++			extern int ipjb_inventory(inventory_t *);
+ 
+ 			while ((curr = get_next_inventory(&iplace)) != 0
+ 				&& count >= isize) {
++				if (curr->inv_class == INV_MISC && !ipjb_inventory(curr))
++					continue;
+ 				if (XLATE_COPYOUT(curr, buffer, isize,
+ 				    invent_to_irix5, abi, 1))
+ 					return EFAULT;
+@@ -1277,93 +1280,9 @@
  		break;
  	}
  

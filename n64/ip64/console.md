@@ -186,8 +186,10 @@ During `sysinit`, the SGI `/etc/mntproc` script mounts the kernel's
 prototype supplies the empty mount point and the `/debug -> proc` link.
 The script uses `suattr` to grant the mount capability. The IP64
 [mount command](../user/mount.c) supports `mount -t type special directory`
-for file systems that need no extra mount data. It leaves `/etc/mtab`
-untouched.
+for file systems that need no extra mount data. After mounting `/proc`,
+it checks the IP64 mount points with `statvfs` and writes the IRIX mount
+table to `/var/mtab` via the `/etc/mtab` symlink. This works with either
+value of `rootrw`.
 
 Run `ps` for the current terminal or `ps -ef` for a full listing. The
 SGI `ps` and `killall` sources build unchanged against the 6.5 procfs
@@ -201,6 +203,77 @@ optional device cache under `/tmp` is on read-only EFS.
 stop a single process. `killall -15 ping` targets **all** matching
 processes. Always give IRIX `killall` a name for this use. With no
 arguments it requests a system-wide kill outside the caller's process group.
+
+## System monitoring
+
+The multiuser, IDO and SDK images include these commands in both boot modes.
+
+```sh
+df -k / /var /romfs
+du -sk /sbin /var
+hinv
+top -b -I -d 1 8
+```
+
+`df -k` reports free space in KiB. The three paths select the EFS image,
+the RAM disk and the cartridge's ROMFS. Space inside EFS is independent
+of space for new ROMs on the cartridge. `du -sk` reports allocated KiB for
+each directory. Without `-k`, the IRIX tools count 512-byte blocks.
+
+`hinv` reports the physical [hardware inventory](#hardware-inventory),
+including all 8 MiB of RDRAM.
+`top` uses IRIX `sysget` and `/proc`. Its memory maximum excludes the
+framebuffer reservation and varies with the video mode. Swap appears
+when the development kernel has enabled compressed swap.
+
+On UART the multiuser login sets `TERM=vt100`. Run `top -I -s 2` to
+include idle processes and refresh every two seconds. Wait for the
+second sample to read CPU percentages. Press `q` to quit. On the TV or
+in a maintenance shell, use the batch command above for a single snapshot.
+An 80-column video mode fits the process table.
+
+## Hardware inventory
+
+Use the matching kernel and `hinv` from the same build. IP64 uses the
+IRIX hardware graph and the standard `SGI_INVENT` interface. The
+[IP64 inventory definitions](ip64invent.h) extend the existing classes
+and keep the IRIX o32 record layout. The IRIX command reads one snapshot
+per invocation through `scaninvent`.
+
+```sh
+hinv
+hinv -c disk
+hinv -c graphics
+hinv -d usbn
+hinv -t joybus
+hinv -t joybus -u 4
+```
+
+The inventory includes the VR4300 and FPU, caches, memory, RCP revisions,
+PI and SI, VI timing and framebuffer, and the onboard audio interface.
+The audio interface has no driver. The N64cart entry identifies the
+board and firmware size. The capabilities line lists features advertised
+by the firmware. The UART reports its selected mode and `usbn0` appears
+only when the USB Ethernet driver attaches. The disk class includes the
+detected flash capacity, the logical RAM disk size and compressed swap
+when active. Use `df -k` to check free space.
+
+Joybus units in `hinv` follow the **physical labels 1 through 4**.
+Device paths and `n64input` use indices 0 through 3. For example, a
+keyboard on the fourth connector appears as follows.
+
+```text
+Joybus port 4: Randnet-compatible keyboard (/hw/kbd3)
+```
+
+The [Joybus driver](joy.c) keeps a stable inventory record per port.
+Each inventory read uses the SI IDENTIFY command, which does not read
+keystrokes. Empty ports and failed probes are omitted. Run `hinv` again
+after connecting, unplugging or moving a device. A controller, mouse,
+Randnet-compatible keyboard or Voice Recognition Unit is identified by
+name. Other nonzero IDs are shown in hexadecimal. A recognized device
+can still lack a driver. Use `hinv -s -t joybus -u 4` in scripts to
+test the fourth port. Exit status 0 means present and 1 means no match.
 
 ## Video modes
 
@@ -237,6 +310,11 @@ n64input mouse 1
 n64input kbd 3
 n64input kbd-led 3 5
 ```
+
+`n64input list` and the hardware inventory each issue one IDENTIFY
+per port. The stock ReBSD utility prints the ID and status, `none` for
+an empty port, or an error for a failed ioctl. Check the output when
+testing a device. A per-port error can still leave the exit status at 0.
 
 The example uses the gamepad on the first port, the mouse on the second
 and the keyboard on the fourth. The device names are `/dev/joypad0`,

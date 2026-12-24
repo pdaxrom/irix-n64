@@ -5,9 +5,12 @@
 #include <sys/errno.h>
 #include <sys/file.h>
 #include <sys/hwgraph.h>
+#include <sys/invent.h>
 #include <sys/systm.h>
 #include <sys/uio.h>
 #include <machine/joybus.h>
+#include "ip64invent.h"
+#include "video.h"
 
 #define PORTS N64_JOYBUS_PORT_COUNT
 enum { PAD, MOUSE, KBD, TYPES };
@@ -29,6 +32,29 @@ ipjb_register(void)
         hwgraph_chmod(v, i / PORTS == KBD ? 0600 : 0444);
         devices[i] = vhdl_to_dev(v);
     }
+    if (!ip64_fb_width) return;
+    if (hwgraph_path_add(hwgraph_root, "joybus", &v) != GRAPH_SUCCESS)
+        panic("IP64 cannot register Joybus");
+    device_inventory_add(vhdl_to_dev(v), INV_BUS, INV_IP64_SI, 0, 0, PORTS);
+    for (i = 0; i < PORTS; ++i)
+        device_inventory_add(vhdl_to_dev(v), INV_MISC, INV_IP64_JOYBUS, 0, i + 1, 0);
+    hwgraph_vertex_unref(v);
+}
+
+/* SGI_INV_READ runs in process context. Keep one stable inventory slot per
+ * physical port since other graph iterators can hold inv_next across a
+ * copyout. IDENTIFY neither consumes keys nor resets controller state. */
+int
+ipjb_inventory(inventory_t *item)
+{
+    struct n64joybus_port info;
+    int error;
+
+    if (item->inv_type != INV_IP64_JOYBUS) return 1;
+    error = n64joybus_identify_port(item->inv_unit - 1, &info);
+    /* Never advertise the previous device after a failed probe. */
+    item->inv_state = !error && info.present ? info.identifier : 0;
+    return item->inv_state != 0;
 }
 
 static int

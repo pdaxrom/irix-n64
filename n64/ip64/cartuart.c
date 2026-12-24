@@ -13,6 +13,8 @@
 #include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/hwgraph.h>
+#include <sys/invent.h>
+#include "ip64invent.h"
 #include "cart.h"
 #include <machine/joybus.h>
 #include "video.h"
@@ -43,6 +45,12 @@ ip64_input_register(void)
             panic("IP64 cannot register tty");
         hwgraph_chmod(v, 0600);
         lines[i].dev = vhdl_to_dev(v);
+        if (!i && (n64_caps & CAP_UART))
+            device_inventory_add(lines[i].dev, INV_SERIAL, INV_IP64_UART,
+                                 0, 1, n64_caps);
+        if (i && ip64_fb_width)
+            device_inventory_add(lines[i].dev, INV_GRAPHICS, INV_IP64_FB, 0, 0,
+                IP64_FB_MODE(ip64_fb_width, ip64_fb_height, ip64_fb_depth));
         lines[i].generation = i;
     }
     ipjb_register();

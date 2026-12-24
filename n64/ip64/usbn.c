@@ -13,6 +13,8 @@
 #include <netinet/in.h>
 #include "bsd/misc/ether.h"
 #include "cart.h"
+#include <sys/invent.h>
+#include "ip64invent.h"
 
 #define MAXFRAME 1514
 #define HDR 14
@@ -90,6 +92,7 @@ usbnattach(int unit)
         IFQ_INITLOCK(&rxq);
         rxq.ifq_maxlen = 8;
         ether_attach(&net, "usbn", unit, (caddr_t)&net, &ops, &mac, 0, 0);
+        add_to_inventory(INV_NETWORK, INV_NET_ETHER, INV_ETHER_USBN, unit, 0);
     }
 }
 

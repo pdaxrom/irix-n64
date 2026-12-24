@@ -6,6 +6,8 @@
 #include <sys/cred.h>
 #include <sys/errno.h>
 #include <sys/hwgraph.h>
+#include <sys/invent.h>
+#include "ip64invent.h"
 #include <sys/kmem.h>
 #include <sys/mount.h>
 #include <sys/systm.h>
@@ -54,6 +56,7 @@ ip64_start_zram(void)
     ip64_zdev = vhdl_to_dev(disk);
     error = addkswap("/hw/disk/zram", 0, ip64_zblocks, &vp);
     if (error) panic("IP64 zram swap error %d", error);
+    device_inventory_add(ip64_zdev, INV_DISK, INV_IP64_ZRAM, 0, 0, IP64_ZRAM_KB);
     printf("IP64 zram swap=%d KiB limit=%d KiB allocated=%d pages\n",
            IP64_ZRAM_KB, IP64_ZRAM_LIMIT_KB, ip64_zstats.pages);
 }
@@ -141,6 +144,7 @@ ip64_mount_var(void)
     ip64_var_mount.fstype = (char *)(__psint_t)efs_fstype;
     error = cmount(&ip64_var_mount, &rv, NULL, UIO_SYSSPACE);
     if (error) panic("IP64 /var mount error %d", error);
+    device_inventory_add(ip64_vardev, INV_DISK, INV_IP64_VAR, 0, 0, IP64_VAR_KB);
 
     bzero(&attr, sizeof(attr));
     attr.va_mask = AT_TYPE | AT_MODE;

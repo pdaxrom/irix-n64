@@ -1,5 +1,6 @@
 /* Included by the private IP64 copy of os/main.c. */
 #include <sys/errno.h>
+#include <sys/IP64.h>
 extern unsigned ip64_root_bytes;
 extern int ip64_efs_rw;
 extern void ip64_prepare_root(void);

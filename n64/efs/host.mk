@@ -73,8 +73,20 @@ $(TELNET_CONFIG): $(OUT)/multi-root/%: orig/eoe/cmd/bsd/% n64/efs/host.mk
 MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf network) $(TELNET_CONFIG) \
     $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
     orig/eoe/cmd/login/login.dfl orig/eoe/cmd/initpkg/init.d/sysetup
+MONITOR_TERMS = $(addprefix usr/share/lib/terminfo/,v/vt100 x/xterm a/ansi d/dumb)
+MONITOR_FILES = sbin/df usr/bin/du $(MONITOR_TERMS)
+MONITOR_ROOT = $(IRIX_ROOT)
+ifneq ($(words $(wildcard $(addprefix $(IRIX_ROOT)/,$(MONITOR_FILES)))),$(words $(MONITOR_FILES)))
+MONITOR_ROOT = out/dev/tools
+.PHONY: efs-monitor-files
+efs-monitor-files:
+	$(MAKE) -f n64/dev/host.mk monitor-files MONITOR_FILES="$(MONITOR_FILES)"
+MULTI_INPUTS += efs-monitor-files
+endif
+TERMINFO_FILES = $(addprefix $(MONITOR_ROOT)/,$(MONITOR_TERMS))
 MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login su suattr n64input ps kill killall mount mntproc \
-    hostname syslogd logger mknod ntpdate inetd telnetd)
+    hostname syslogd logger mknod ntpdate inetd telnetd hinv top) \
+    $(MONITOR_ROOT)/sbin/df $(MONITOR_ROOT)/usr/bin/du
 MULTI_GEOMETRY = 20480 256 1 32 511 1 1
 MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))
 .PHONY: multi-rootfs
@@ -100,8 +112,8 @@ $(EFS_DIR)/multi.efs: $(EFS_DIR)/accounts/shadow
 $(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
 MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
 $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
-MULTI_INPUTS = $(OUT)/multi-root/root.proto $(NET_CONFIG) $(MULTI_CONFIG) \
-    route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd
+MULTI_INPUTS += $(OUT)/multi-root/root.proto $(NET_CONFIG) $(MULTI_CONFIG) \
+    route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd monitors
 $(MULTI_IMAGES): $(MULTI_INPUTS) $(EFS_DIR)/init ido-kernel
 
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
@@ -140,7 +152,7 @@ $(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): $(M
 	echo IP64 > "$$tmp/stamp"; echo 'is:s:initdefault:' > "$$tmp/inittab"; echo TZ=UTC0 > "$$tmp/TIMEZONE"; \
 	root=.; $(if $(filter %/init,$^),root=$$(cd "$(IRIX_ROOT)" && pwd -P); cp $(EFS_DIR)/init "$$tmp/init";) \
 	$(if $(filter route,$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
-	$(if $(filter terminals,$^),cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
+	$(if $(filter terminals,$^),cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
 	$(if $(filter %/init,$^),cp $(POWER_SCRIPTS) $(POWER_TOOLS) "$$tmp/"; cat n64/efs/inittab.power >> "$$tmp/inittab";) \
 	(cd "$$tmp" && SOURCE_DATE_EPOCH="$(EFS_EPOCH)" ../mkfs_efs -q -R "$$root" \
 	    image $(EFS_GEOMETRY) "$(CURDIR)/$(filter %.proto,$^)"); \
@@ -224,6 +236,9 @@ check-multi: multi-rootfs $(EFSCAT)
 	test "$$($(EFSCAT) "$$disk" /etc/rc2.d/S20sysetup)" = ../init.d/sysetup; \
 	test "$$($(EFSCAT) "$$disk" /dev/log)" = ../var/adm/conslog; \
 	test "$$($(EFSCAT) "$$disk" /dev/conslog)" = log; \
+	test "$$($(EFSCAT) "$$disk" /etc/mtab)" = ../var/mtab; \
+	test "$$($(EFSCAT) "$$disk" /usr/share/lib/terminfo/x/xterm-256color)" = xterm; \
+	for file in $(MONITOR_TERMS); do $(EFSCAT) "$$disk" "/$$file" | cmp - "$(MONITOR_ROOT)/$$file"; done; \
 	test "$$($(EFSCAT) "$$disk" /dev/ptc)" = ../var/ptc; \
 	for i in 0 1 2 3; do \
 	    test "$$($(EFSCAT) "$$disk" /dev/ttyq$$i)" = ../var/ttyq$$i; \
