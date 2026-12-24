@@ -144,10 +144,14 @@ $(D)/genassym.o: $(K)/ml/genassym.c $(INPUTS)
 	$(ICC) $(CF) -D_GENASSYM -c $< -o $@
 $(D)/assym: n64/ido/assym.c
 	$(CC) -O2 -Wall -Wextra -Werror $< -o $@
-$(D)/assym.h: $(D)/genassym.o n64/ido/assym.ld $(D)/assym
-	$(M)ld -EB -m elf32ebmip -T n64/ido/assym.ld -o $(D)/table.elf $<
-	$(M)objcopy -O binary -j .table $(D)/table.elf $(D)/table.bin
-	$(D)/assym <$(D)/table.bin >$@
+$(D)/rss-layout.o: n64/ares/rss-layout.c $(INPUTS)
+	$(ICC) $(CF) -c $< -o $@
+$(D)/assym.h: $(D)/genassym.o
+$(D)/rss-layout.h: $(D)/rss-layout.o
+$(D)/assym.h $(D)/rss-layout.h: n64/ido/assym.ld $(D)/assym
+	$(M)ld -EB -m elf32ebmip -T n64/ido/assym.ld -o $(@:.h=.elf) $(filter %.o,$^)
+	$(M)objcopy -O binary -j .table $(@:.h=.elf) $(@:.h=.bin)
+	$(D)/assym <$(@:.h=.bin) >$@
 
 define object_rules
 $(call obj,$1): $1 $(INPUTS) $(if $(filter %.s,$1),$(D)/assym.h)

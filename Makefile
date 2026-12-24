@@ -84,7 +84,7 @@ include n64/efs/host.mk
 # Use the same multiuser prototype with the installer-supplied base system.
 include n64/dev/profile.mk
 DEV_IMAGES = dev-rootfs sdk-rootfs
-DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs zram-test-rootfs
+DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs zram-test-rootfs cc-rss-test-rootfs
 DEV_DISK = $(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
 .PHONY: $(DEV_IMAGES) $(DEV_TEST_IMAGES) dev-rom ares-dev ares-sdk
 DEV_VAR_KB ?= 512
@@ -96,6 +96,7 @@ sdk-rootfs sdk-test-rootfs: $(EFSCAT)
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(MULTI_INPUTS) dev-rom
 	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-%,$@),1,0) MKFS_EFS=$(MKFS_EFS) \
 	    ZRAM_TEST=$(if $(filter zram-%,$@),1,0) \
+	    RSS_TEST=$(if $(filter cc-rss-test-rootfs,$@),$(CC_SAMPLE)) \
 	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/irix-dev.unix EOE_ROOT=$(EOE_ROOT) \
 	    MULTI_FILES="$(NET_CONFIG) $(NET_TOOLS) $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^)" \
 	    DISK=$(DEV_DISK)
@@ -131,6 +132,20 @@ $(CONSOLE_TESTS): ares-tools
 ares-zram: zram-test-rootfs ares-tools
 	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev DEV=out/dev/zram \
 	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords ZRAM_TEST=1 DEV_VAR_KB=$(DEV_VAR_KB)
+
+# Stage the shared kernel and installer inputs serially. The two ares
+# instances can then run concurrently with separate test cartridges.
+CC_SAMPLE ?= deroff
+.PHONY: ares-cc-rss
+ares-cc-rss: DEV_VAR_KB = $(if $(filter expand,$(CC_SAMPLE)),512,1024)
+ares-cc-rss: ares-tools $(EFSCAT)
+	$(MAKE) cc-rss-test-rootfs COMPILER=ido71 DEV_VAR_KB=$(DEV_VAR_KB)
+	$(MAKE) cc-rss-test-rootfs COMPILER=mipspro73 DEV_VAR_KB=$(DEV_VAR_KB)
+	$(MAKE) -f $(IDO_MK) IDO_DIR=out/ido-dev-$(IDO_HEADERS) out/ido-dev-$(IDO_HEADERS)/rss-layout.h
+	$(MAKE) -f n64/ares/Makefile rss-ido71 rss-mipspro73 ARES_IMAGE=irix-dev \
+	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords DEV_VAR_KB=$(DEV_VAR_KB) \
+	    RSS_LAYOUT=out/ido-dev-$(IDO_HEADERS)/rss-layout.h CC_SAMPLE=$(CC_SAMPLE) EFSCAT=$(EFSCAT)
+
 ares-dev ares-sdk: ares-tools
 	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev \
 	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \

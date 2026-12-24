@@ -289,7 +289,7 @@ executable printed `Hello from IRIX on N64` without recompilation.
 ## Test in ares
 
 The ares tests use `test.efs` with separate credentials. They leave the
-private `irix.efs` unchanged. Each compilation test leaves its UART
+private `irix.efs` unchanged. The `ares-dev` and `ares-sdk` tests leave the UART
 transcript in `build.log` and the emulator trace in `build.trace` beside
 its EFS image. The frontend samples the
 kernel's free page count and allocated RAM disk pages every 65,536
@@ -299,6 +299,83 @@ memory across the entire machine. A short-lived peak can fall between samples.
 The maximum backing size counts the pages held by the RAM disk. Its block
 map, codec and workspace are part of the kernel. The two extrema can occur
 at different times.
+
+### Compiler memory by stage
+
+Run these targets on the Mac with both sets of compiler media available.
+Each command builds two 27 MiB test images and boots them separately.
+The default is multiuser. The two ares instances can run in parallel.
+
+```sh
+make -j2 ares-cc-rss
+make -j2 ares-cc-rss ARES_INITSTATE=s
+make -j2 ares-cc-rss CC_SAMPLE=expand
+```
+
+The [guest script](../tests/cc-rss) compiles one unmodified IRIX command
+with `cc -32 -mips2 -old_ld -v -O2` under `/var`, then runs it on known
+input. The host compares each source file in EFS against the original
+before boot and checks the program output over UART. Look in
+`out/dev/rss/<command>/<compiler>/` for `multi.log`, `multi.trace`,
+`single.log` and `single.trace`. The trace includes one `CC` line per stage.
+
+The default `deroff.c` workload uses a 1 MiB logical limit for the
+compressed RAM disk. At 512 KiB both compilers ran out of temporary
+space during `uopt`. The normal optimizer threshold leaves `comline`
+unoptimized in both builds. The smaller `expand.c` test uses 512 KiB.
+Set `DEV_VAR_KB` explicitly to try another limit. Both profiles keep the
+same 8 MiB RDRAM, 320×240 RGBA16 display and USB configuration.
+
+The [ares observer](../ares/rss.hpp) reads the current process at each
+return to user mode, including returns from page faults. It uses the
+matching o32 kernel layout and the same resident region counts as
+`/proc` in IRIX, checked against the software-valid page table entries.
+The test enables deterministic entropy in ares to repeat the sequence
+of random TLB replacements. No profiler runs inside the guest.
+
+* `RSS` is the largest observed resident size of the named process.
+  `driverwrap` and `driver` occupy the same PID across `exec`.
+  Forked copies of the driver are excluded until the new program runs.
+* `with_driver` is the largest simultaneous set of physical frames
+  mapped by the stage and its waiting driver. A shared library page
+  counts once. The two peaks can occur at different times.
+* Both values exclude kernel allocations, unmapped file cache, swap
+  backing and RAM disk storage. A transient peak inside a syscall can
+  fall between observations. Use the separate system-wide counters
+  for free memory, RAM disk backing and compressed swap.
+
+The table shows peaks in KiB for the 673-line `deroff.c`. Each pair
+gives **stage RSS / unique frames in the stage and driver** at their
+respective peaks. The first two rows run without a child. In this
+configuration `cfe` handles preprocessing and `old_ld` points to `uld`.
+
+| Stage | Multiuser IDO 7.1 | Multiuser MIPSpro 7.30 | Single-user IDO 7.1 | Single-user MIPSpro 7.30 |
+| --- | ---: | ---: | ---: | ---: |
+| `driverwrap` | 440 | 424 | 440 | 424 |
+| `driver` | 736 | 820 | 760 | 836 |
+| `cfe` | 1964 / 2256 | 1924 / 2320 | 1960 / 2252 | 1920 / 2316 |
+| `uopt` | 2212 / 2588 | 2192 / 2680 | 2212 / 2588 | 2192 / 2676 |
+| `ugen` | 2564 / 2924 | 2528 / 3004 | 2564 / 2924 | 2528 / 3000 |
+| `as1` | 2644 / **3008** | 2668 / **3096** | 2752 / **3112** | 2732 / **3200** |
+| `uld` | 1820 / 2156 | 1796 / 2228 | 1820 / 2184 | 1796 / 2260 |
+
+The assembler and driver together peaked 88 KiB lower with IDO in both
+modes. In single-user mode both systems kept at least 748 KiB free at
+the sampling points and neither used swap. In multiuser mode the minima
+were 92 KiB for IDO and 132 KiB for MIPSpro. Compressed swap used up to
+96 and 92 KiB respectively. Both RAM disks used up to 472 KiB of backing
+in multiuser mode. Reclaim and swapping can lower a process's resident
+count under pressure, so the smaller multiuser peaks do not imply more
+headroom. Both tools produced a working 73,384-byte o32 executable.
+On a second cold boot of each multiuser `deroff` image, the UART log
+and ares trace matched the corresponding first run byte for byte.
+
+The smaller 175-line `expand.c` peaked in `ugen`. The generator alone
+used 2,008 KiB with IDO and 1,972 KiB with MIPSpro. Including the waiting
+driver brought the peaks to 2,368 and 2,448 KiB respectively. Neither
+multiuser build used swap. The two workloads favor IDO by 80–88 KiB
+for the compiler processes together. For larger builds the extra free
+memory from booting single-user is more significant.
 
 ### MIPSpro 7.30 on 8 MiB
 

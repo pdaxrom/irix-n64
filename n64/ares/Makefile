@@ -39,8 +39,12 @@ $(B)/core.cpp: $(B)/ares/ares.cpp.in
 $(B)/core.o: $(B)/core.cpp
 $(B)/n64.o: $(A)/n64/n64.cpp $(B)/n64/accuracy.hpp $(B)/n64/system/system.cpp \
             $(B)/n64/rdp/rdp.cpp $(B)/n64/rdp/render.cpp
-$(B)/main.o: CPPFLAGS += -idirafter $(N64_INST)/mips64-elf/include
-$(B)/main.o: n64/ares/main.cpp $(B)/n64/accuracy.hpp
+$(B)/main.o $(B)/cc-rss.o: CPPFLAGS += -idirafter $(N64_INST)/mips64-elf/include
+$(B)/main.o $(B)/cc-rss.o: n64/ares/main.cpp $(B)/n64/accuracy.hpp
+$(B)/cc-rss.o: CPPFLAGS += -DIP64_RSS_LAYOUT='"$(abspath $(RSS_LAYOUT))"'
+$(B)/cc-rss.o: $(RSS_LAYOUT) n64/ares/rss.hpp
+$(B)/cc-rss: $(OBJ) $(B)/cc-rss.o
+	$(CXX) $^ $(LDLIBS) -o $@
 $(B)/nall.o: $(N)/nall.cpp
 $(B)/dip.o: $(A)/component/arcade/dip-switches.cpp
 $(B)/sm5k.o: $(A)/component/processor/sm5k/sm5k.cpp
@@ -48,7 +52,7 @@ $(B)/co.o: $(ARES)/libco/libco.c
 $(B)/jit.o: $(T)/sljit/sljit_src/sljitLir.c
 $(B)/co.o $(B)/jit.o: | $(B)
 	$(CC) $(CPPFLAGS) -O2 -c $< -o $@
-$(filter-out $(B)/co.o $(B)/jit.o,$(OBJ)) $(B)/main.o: | $(B)
+$(filter-out $(B)/co.o $(B)/jit.o,$(OBJ)) $(B)/main.o $(B)/cc-rss.o: | $(B)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 -include $(wildcard $(B)/*.d)
@@ -290,21 +294,31 @@ initstate: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	    echo "PASS $(EFS) initstate=$${state:-default}"; \
 	done
 
-.PHONY: development
-development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
+RSS_RUNS := rss-ido71 rss-mipspro73
+.PHONY: development $(RSS_RUNS)
+$(RSS_RUNS): DEV = out/dev/rss/$(CC_SAMPLE)/$(@:rss-%=%)
+$(RSS_RUNS): rss-%: $(B)/cc-rss out/dev/rss/$(CC_SAMPLE)/%/test.efs
+development: $(B)/ip64 $(DEV)/test.efs
+development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(DEV)/run.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	if test -n "$(RSS_LAYOUT)"; then \
+	    unset IP64_CC_VERSION; \
+	    $(EFSCAT) $(DEV)/test.efs /sdk/$(CC_SAMPLE).c | cmp - orig/eoe/cmd/$(CC_SAMPLE)/$(CC_SAMPLE).c; \
+	    IP64_KPTBL=$$("$(N64_INST)/bin/mips64-elf-nm" $(ROM).elf | awk '$$3 == "kptbl" {print $$1}'); \
+	    export IP64_KPTBL; \
+	elif test "$(COMPILER)" = mipspro73; then export IP64_CC_VERSION=1; fi; \
 	$(B)/pack $(DEV)/test.efs "$$tmp/flash.bin"; \
 	mem=$$("$(N64_INST)/bin/mips64-elf-objdump" -t --disassemble=global_freemem_calculate $(ROM).elf | \
 	    awk '$$NF == "Nodepdaindr" { node=$$1 } $$NF == "ip64_var_pages" { pages=$$1 } \
 	        $$NF == "ip64_zstats" { zram=$$1 } \
 	        $$3=="lw" && $$4 ~ /,[0-9]+\([a-z][0-9]\)/ { split($$4,a,/[,()]/); offset=a[2]; loads++ } \
 	        END { if (!node || !pages || !offset || loads!=1) exit 1; print node,offset,pages,zram }'); \
-	log=$(DEV)/build; echo "Booting $(ROM).z64 with $(DEV)/test.efs, log=$$log.log"; \
+	log=$(DEV)/$(if $(RSS_LAYOUT),$(if $(filter s S,$(ARES_INITSTATE)),single,multi),build); \
+	echo "Booting $(ROM).z64 with $(DEV)/test.efs, log=$$log.log"; \
 	$(LOGIN_ENV) IP64_INITSTATE="$(ARES_INITSTATE)" \
-	$(if $(filter mipspro73,$(COMPILER)),IP64_CC_VERSION=1) \
 	IP64_BUILD_MEMORY="$$mem" IP64_SDK="$$tmp" \
-	    $(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) \
+	    $(B)/$(if $(RSS_LAYOUT),cc-rss,ip64) "$(PIF)" $(ROM).z64 "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -15 $$log.log; tail -5 $$log.trace; exit 1; }; \
 	grep '^RDRAM end=00800000 ' $$log.log; \
 	grep '^IP64 /var EFS limit=$(DEV_VAR_KB) KiB ' $$log.log; \
@@ -315,6 +329,13 @@ development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
 	    grep '^ZRAM .* failures=0 ' $$log.trace; \
 	fi; \
 	grep '^ARES-DONE' $$log.log; \
+	if test -n "$(RSS_LAYOUT)"; then \
+	    if test "$(CC_SAMPLE)" = deroff; then \
+	        for word in IRIX compiler test; do grep -Eq "^$$word[[:space:]]*$$" $$log.log; done; \
+	    else grep -Eq '^RSS     OK[[:space:]]*$$' $$log.log; fi; \
+	    grep '^CC ' $$log.trace; \
+	    echo "PASS $(DEV) compiler RSS"; exit 0; \
+	fi; \
 	if test "$(COMPILER)" = mipspro73; then \
 	    grep -E '^MIPSpro Compilers: Version 7\.30([[:space:]]|$$)' $$log.log; \
 	    grep -Eq '^SYSINFO-0[[:space:]]*$$' $$log.log; \

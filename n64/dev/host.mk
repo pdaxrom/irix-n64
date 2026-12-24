@@ -87,6 +87,14 @@ endef
 else ifeq ($(ZRAM_TEST),1)
 IMAGE := $(D)/zram
 install_sdk = cp "$(CURDIR)/n64/tests/zram" sdk/build; cp "$(CURDIR)/n64/tests/zram.c" sdk/;
+else ifneq ($(RSS_TEST),)
+ifneq ($(RSS_TEST),expand)
+ifneq ($(RSS_TEST),deroff)
+$(error Expected CC_SAMPLE=deroff or CC_SAMPLE=expand)
+endif
+endif
+IMAGE := $(D)/rss/$(RSS_TEST)/$(COMPILER)
+install_sdk = cp "$(CURDIR)/n64/tests/cc-rss" sdk/build; cp "$(CURDIR)/orig/eoe/cmd/$(RSS_TEST)/$(RSS_TEST).c" sdk/;
 else
 install_sdk = ln -s irix sdk/build;
 endif

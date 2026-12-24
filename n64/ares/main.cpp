@@ -70,6 +70,9 @@ struct Host : ares::Platform {
 #include "commands.hpp"
 #include "ftp.hpp"
 #include "sdk.hpp"
+#ifdef IP64_RSS_LAYOUT
+#include "rss.hpp"
+#endif
 
 // N64cart fw/n64_pi.c transfers 32-bit registers as high then low halves.
 // Writes are confined to the private in-memory copy of the test cartridge.
@@ -756,7 +759,13 @@ int main(int argc, char** argv) {
   host.files->setAttribute("cic", "CIC-NUS-6102");
   Cart cart;
   cart.sdk.dir = std::getenv("IP64_SDK");
+#ifdef IP64_RSS_LAYOUT
+  // Match the sequence of random TLB victims on repeated cold boots.
+  n::option("Deterministic Entropy", "true");
+  CompilerMemory memory;
+#else
   BuildMemory memory;
+#endif
   trace.inject = *argv[4] == 'F';
   cart.mode = trace.inject ? 'R' : *argv[4];
   auto rom = host.files->read("program.rom");
@@ -837,6 +846,9 @@ int main(int argc, char** argv) {
     if (trace.alloc && (u32(n::cpu.ipu.pc) == trace.alloc || u32(n::cpu.ipu.pc) == trace.execReturn))
       trace.execStack(n::cpu.ipu.pc);
     if (memory.node && cart.prompts && !(i & 65535)) memory.sample();
+#ifdef IP64_RSS_LAYOUT
+    if (cart.prompts) memory.step(n::cpu.ipu.pc);
+#endif
     if (trace.call && cart.prompts == 1) trace.vnode(n::cpu.ipu.pc);
     if (cart.prompts && (u32(n::cpu.ipu.pc) == 0xfb63ea8 || u32(n::cpu.ipu.pc) == 0xfb63eb8)
         && u32(n::cpu.ipu.r[3].u64) == 0x10006720) trace.got(cart.prompts);

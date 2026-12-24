@@ -1,0 +1,15 @@
+#!/sbin/sh
+set -e
+PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+TMPDIR=/var
+export PATH TMPDIR
+cd /var
+if test -f /sdk/deroff.c; then
+    cc -32 -mips2 -old_ld -v -O2 -o deroff /sdk/deroff.c
+    echo 'IRIX compiler test' | ./deroff -w
+    ls -l deroff
+else
+    cc -32 -mips2 -old_ld -v -O2 -o expand /sdk/expand.c
+    echo 'RSS\tOK' | ./expand
+    ls -l expand
+fi

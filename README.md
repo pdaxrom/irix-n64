@@ -69,6 +69,7 @@ To switch off the console, run `halt` as root, wait for `IP64 halted` on UART or
 * [Build a native IRIX program on the N64](n64/dev/README.md#build-a-native-irix-program-on-the-n64) with IDO 7.1, run the resulting o32 ELF and save it on writable EFS.
 * [Use the N64 SDK on a physical console](n64/sdk/README.md) to compile C, link libultra, build a ROM and save it to N64cart from IRIX.
 * [Test native compilation in ares](n64/dev/README.md#test-in-ares) with `make ares-dev`. Use `make ares-sdk` to compile Nintendo 64 SDK 2.0L demos in the guest and boot the resulting ROMs. Both default to IDO 7.1 and accept `COMPILER=mipspro73`.
+* [Compare compiler memory by stage](n64/dev/README.md#compiler-memory-by-stage) with `make -j2 ares-cc-rss`. This boots both toolchains on the same 8 MiB kernel and counts shared physical pages once.
 * [Prepare the N64cart and boot from ROM Manager](n64/README.md#first-boot-on-hardware) with an Expansion Pak and a serial terminal.
 * [Select the display resolution and depth](n64/ip64/bootenv.md) through N64cart save SRAM.
 * [Bring up USB Ethernet on the console](n64/efs/README.md#usb-networking) or [run the isolated DHCP, route, DNS and ping test in ares](n64/ares/README.md#usb-network-test).
