@@ -96,16 +96,18 @@ to `sdk-test-rootfs`, `ares-sdk`, `ares-sdk-initstate`, `ares-sdk-multi`,
 Repeat it on each invocation or export it in your shell. The 27 MiB non-SDK
 profile, standard root, RAM disk and compressed swap are independent.
 
-These measurements include the [console commands](../ip64/console.md#console-commands).
+These measurements include the [console commands](../ip64/console.md#console-commands)
+and the IRIX 6.5.7m `netstat`. Development images use the shared o32
+`hostname`, `logger` and `route` binaries from the IRIX 6.2 installer.
 The default SDK image is intended for compilation under `/var`. Choose
 48 MiB when saving projects on writable EFS. Free space varies with the
 kernel build and EFS rounds the inode count to whole blocks per group.
 
 | SDK_ROOTFS_KB | Image size | IDO 7.1 free | MIPSpro 7.30 free | Free inodes |
 | ---: | ---: | ---: | ---: | ---: |
-| Without SDK | 27 MiB | 686.5 KiB | 461 KiB | 436 |
-| 32768 (default) | 32 MiB | 335.5 KiB | 108.5 KiB | 490 |
-| 49152 | 48 MiB | 16719 KiB | 16492 KiB | 234 |
+| Without SDK | 27 MiB | 661.5 KiB | 436 KiB | 435 |
+| 32768 (default) | 32 MiB | 310 KiB | 83.5 KiB | 489 |
+| 49152 | 48 MiB | 16694.5 KiB | 16467 KiB | 233 |
 
 Use a decimal integer from 32768 to 130932 in multiples of 4 KiB.
 The upper bound comes from the empty 128 MiB ares cartridge with its

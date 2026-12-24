@@ -34,6 +34,10 @@ under `usr/share/lib/terminfo`. If this set is incomplete in `IRIX_ROOT`,
 Make extracts it from the same IRIX 6.2 installation media. The
 [monitor rules](../user/monitors.mk) build `hinv` and `top` from IRIX 6.5
 sources for the IP64 inventory and the running kernel's procfs ABI.
+`make netstat` builds the IRIX 6.5.7m utility as a static o32 binary.
+All multiuser profiles install it as `/usr/etc/netstat` with mode 0755.
+The development images use the shared IRIX 6.2 installer versions of
+`hostname`, `logger` and `route` to fit the 32 MiB SDK profile.
 
 Both builds apply [the initpkg patch](initpkg.patch) to private copies
 of SGI's `halt`, `reboot` and `shutdown` scripts. The patch uses shell

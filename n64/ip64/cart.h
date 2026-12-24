@@ -39,6 +39,7 @@ extern int n64pi_bus_enter(char *);
 extern void n64pi_bus_leave(char *);
 extern void n64_usb_start(void);
 extern void usbn_input(int, const unsigned char *, unsigned);
+extern int usbn_rx_full(void), usbn_hw_rx_resume(void);
 extern void usbn_input_error(int), usbn_link_reset(int), usbn_tx_done(int, int);
 extern int usbn_hw_init(int, unsigned char *);
 extern int usbn_hw_send(int, const unsigned char *, unsigned);

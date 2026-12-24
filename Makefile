@@ -155,7 +155,7 @@ $(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n6
 
 .PHONY: route proclaim ntpdate hostname syslogd inetd telnetd user-runtime user-caps user-mac server-runtime terminals process-tools monitors
 user-caps: user-runtime
-	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o out/ip64-user/compat/ctype.h
+	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o out/ip64-user/compat/ctype.h out/ip64-user/sysctl.o
 
 user-mac: user-caps
 	$(MAKE) -f n64/user/Makefile mac-runtime out/ip64-user/compat/sys/procfs.h
@@ -164,10 +164,11 @@ server-runtime: user-mac
 	$(MAKE) -f n64/user/Makefile server-runtime
 
 route hostname telnetd: user-caps
-process-tools terminals monitors: user-mac
+.PHONY: netstat
+process-tools terminals monitors netstat: user-mac
 monitors: $(INPUT_STAGE)
 inetd syslogd: server-runtime
-process-tools hostname syslogd inetd telnetd monitors:
+process-tools hostname syslogd inetd telnetd monitors netstat:
 	$(MAKE) -f n64/user/Makefile $@
 terminals: $(INPUT_STAGE)
 	$(MAKE) -f n64/user/Makefile terminals REBSD="$(REBSD)"
@@ -406,6 +407,7 @@ check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd/telnetd n64/user/telnetd.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd n64/user/w.patch
+	git apply --check --whitespace=error --directory=orig/irix/cmd/bsd/netstat n64/user/netstat.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/suattr n64/user/suattr.patch
 	git apply --check --whitespace=error --directory=orig/irix/lib/libc/src/mls n64/user/mac_util.patch n64/user/mac_cleared.patch
 	mkdir -p $(CHECK)

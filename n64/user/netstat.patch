@@ -1,0 +1,82 @@
+--- a/main.c
++++ b/main.c
+@@ -134,7 +134,6 @@
+ 	{ "_pteconst" },
+ 	"",
+ };
+-#define _KA_MAX		25
+ 
+ static int syspagesize(void);
+ static int cpuboard(void);
+@@ -159,7 +158,7 @@
+ unsigned long mem_offset;	/* for IP20 and 22, which have a hole in memory */
+ #define system system_name	/* work around 'system()' in stdio.h */
+ char	*system = "/unix";
+-char	*kmemf = "/dev/kmem";
++char	*kmemf = "/hw/kmem";
+ 
+ int	kmem;
+ int	kflag;
+@@ -359,6 +358,11 @@
+ 	}
+ #endif
+ 
++	/* Protocol counters come from MP_SAGET and need no kmem access. */
++	if (!argc && !Cflag && !mflag &&
++	    (pflag || (sflag && !iflag && !rflag && !Mflag)))
++		goto protocols;
++
+ 	if (argc > 0) {
+ 		system = *argv;
+ 		argv++, argc--;
+@@ -371,17 +375,8 @@
+ 
+ 	ba_addr = sysmp(MP_KERNADDR, MPKA_BSD_KERNADDRS);
+ 	if (ba_addr == -1) {
+-		if (errno != EINVAL) {
+-			perror("netstat: sysmp");
+-			exit(1);
+-		}
+-
+-		/* kernel doesn't recognize us; use old way (nlist) */
+-		NLIST(system, nl);
+-		if (nl[0].n_type == 0) {
+-			fprintf(stderr, "netstat: %s: no namelist\n", system);
+-			exit(1);
+-		}
++		perror("netstat: sysmp");
++		exit(1);
+ 	}
+ 	if (argc > 0) {
+ 		kmemf = *argv;
+@@ -393,14 +388,17 @@
+ 		perror(kmemf);
+ 		exit(1);
+ 	}
+-	if (ba_addr != -1) {
+-		/* cheese */
++	{
+ 		struct bsd_kernaddrs ba;
+ 		int i;
+ 
+-		(void)klseek(kmem, ba_addr, 0);
+-		read(kmem, (char *)&ba, sizeof(ba));
+-		for (i = 0; i < _KA_MAX; i++) {
++		if (klseek(kmem, ba_addr, 0) == -1 ||
++		    read(kmem, (char *)&ba, sizeof(ba)) != sizeof(ba)) {
++			fprintf(stderr, "netstat: cannot read BSD kernel addresses\n");
++			exit(1);
++		}
++		/* The kernel table also has IPv6 entries after _KA_PTECONST. */
++		for (i = 0; i <= _KA_PTECONST; i++) {
+ 			nl[i].n_value = (__psunsigned_t)ba.bk_addr[i];
+ 		}
+ 	}
+@@ -476,6 +474,7 @@
+ 		streampr((ns_off_t)nl[_KA_STRINFO].n_value);
+ 		exit(0);
+ 	}
++protocols:
+ 	if (pflag) {
+ 		if (tp->pr_stats)
+ 			(*tp->pr_stats)(tp->pr_name);

@@ -316,7 +316,25 @@ w
 du -sk /sbin /var
 hinv
 top -b -I -d 1 8
+/usr/etc/netstat -p tcp
+/usr/etc/netstat -p icmp
 ```
+
+The [IRIX netstat build](../user/Makefile) uses the kernel's TCP/IP
+statistics and interface layouts. Protocol counters come from
+`sysmp(MP_SAGET, MPSA_TCPIPSTATS)` and work for both accounts.
+Run the following as root to inspect kernel tables through `/hw/kmem`.
+The binary has no set-group-ID bit. The device keeps mode 0600.
+
+```sh
+netstat -inq
+netstat -an
+netstat -rn
+```
+
+The queue columns in `-inq` describe the transmit queue. The private
+eight-frame USB receive queue is separate. Its overflow increments
+`Ierrs` on `usbn0`.
 
 `df -k` reports free space in KiB. The three paths select the EFS image,
 the RAM disk and the cartridge's ROMFS. Space inside EFS is independent
@@ -534,3 +552,37 @@ During repeated 310,296-byte transfers the Mac sent 42 pings with a
 24-byte payload at 250 ms intervals per test. It received 42 replies
 during uploads to the N64, 36 during downloads from the N64 and 40 when
 alternating directions. Some probes still went unanswered under load.
+
+### USB receive queue
+
+On the same hardware the kernel at `e9fe399` received 38 out of 42
+echo requests during seven 310,296-byte downloads. IRIX generated 38
+replies and the Mac counted 38. The interface reported 246 more input
+errors and no output errors. No TCP data segments were retransmitted.
+
+For a repeatable load, the Mac downloaded the 356,956-byte IP64
+`netstat` binary six times from `/var` while sending 42 echo requests.
+The private RX queue's drop count rose from 536 to 709. The interface
+input error count rose from 855 to 1,086. The RX queue accounted for
+173 of those 231 errors. All 40 requests that reached ICMP elicited
+replies and all 40 arrived on the Mac.
+
+With EP1 OUT paused on a full queue, the same N64 and read-only SDK EFS
+passed both download runs. Each file matched the host binary. Elapsed
+times include FTP setup. The two runs used ping intervals of 250 ms
+and 100 ms respectively.
+
+| Downloads | Median KiB/s | Echo replies | RX queue drops | TCP data retransmissions | Increase in Ierrs |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 6 | 184 | 42/42 | 0 | 0 | 64 |
+| 17 | 183 | 300/300 | 0 | 0 | 226 |
+
+Without FTP, all 120 short and 120 full-MTU echo requests returned.
+The Mac sent 259 frames between the two interface samples, including
+background traffic. The N64 received 259 frames and reported seven
+additional input errors. The controller and interface share the
+`Ierrs` counter. These measurements do not identify the remaining
+error source. Nine more upload/download cycles with a 48 KiB file
+matched byte for byte. All 42 concurrent pings returned. At logout,
+IRIX counted 626 echo requests and 626 replies, with zero RX queue
+drops, TX queue drops or TCP data retransmissions.

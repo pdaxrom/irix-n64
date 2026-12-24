@@ -14,7 +14,7 @@ struct EchoPeer {
   Frame packet, reply;
   TelnetClient telnet;
   unsigned arp = 0, echo = 0, dns = 0, remote = 0;
-  static constexpr unsigned burst = 6;
+  static constexpr unsigned burst = 12;
   unsigned sent = 0, received = 0, lastSeq = 0;
   unsigned dhcp = 0, xid = 0, ntp = 0;
   enum class TimeMode { None, DNS, DHCP, Retry, Offline };
@@ -45,8 +45,8 @@ struct EchoPeer {
     return ~sum & 0xffff;
   }
 
-  // Six one-transaction requests fit in the guest's eight-frame RX queue.
-  // Finish this OUT burst before reading EP2 IN so replies must queue.
+  // Overrun an eight-frame receive queue within one IRIX clock tick.
+  // The guest must defer OUT and queue its replies on IN.
   void echoBurst() {
     if (echo != 1 || !reply.empty() || sent == burst) return;
     reply.assign(60, 0);

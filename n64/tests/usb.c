@@ -21,8 +21,10 @@ static unsigned *reg_at(unsigned addr)
 #include "usb-host.c"
 
 unsigned n64_irq_mask;
-int n64pi_bus_enter(char *owner) { return 0; }
+static int paused, pi_busy;
+int n64pi_bus_enter(char *owner) { return pi_busy; }
 void n64pi_bus_leave(char *owner) {}
+int usbn_rx_full(void) { return paused; }
 void usbn_input(int unit, const unsigned char *data, unsigned len)
 {
     assert(!unit && len == sizeof(frame) && !memcmp(data, frame, len));
@@ -53,7 +55,27 @@ int main(void)
     n64usb_ep1_out(frame, 64);
     n64usb_ep1_out(frame + 64, 64);
     assert(!deliveries);
+    struct n64usb_ep *ep = n64usb_find_ep(EP1_OUT_ADDR);
+    unsigned *ctrl_out = &dpram[ep->buf_ctrl_offset / 4];
+    unsigned toggle = ep->next_pid;
+    *ctrl_out = 0; /* completed OUT ZLP */
+    paused = 1;
     n64usb_ep1_out(NULL, 0);
-    assert(deliveries == 1);
-    puts("PASS USB CDC ECM configuration, TX, RX and zero-length packets");
+    assert(deliveries == 1 && n64usb_rx_paused && !*ctrl_out);
+    assert(ep->next_pid == toggle);
+    paused = 0;
+    pi_busy = 1;
+    assert(usbn_hw_rx_resume() == EBUSY && !*ctrl_out);
+    pi_busy = 0;
+    assert(!usbn_hw_rx_resume() && (*ctrl_out & USB_BUF_CTRL_AVAIL));
+    assert(!n64usb_rx_paused && ep->next_pid != toggle);
+    assert(!usbn_hw_rx_resume() && ep->next_pid != toggle);
+    paused = 1;
+    *ctrl_out = 0;
+    n64usb_arm_rx();
+    assert(n64usb_rx_paused);
+    n64usb_reset_state();
+    paused = 0;
+    assert(!n64usb_rx_paused && !usbn_hw_rx_resume() && !*ctrl_out);
+    puts("PASS USB CDC ECM configuration, TX, RX, ZLP, OUT pause, toggle and reset");
 }

@@ -80,7 +80,7 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -27,10 +89,59 @@
+@@ -27,10 +89,60 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -136,11 +136,12 @@
 +            inetd.conf l--777 0 0 ../../etc/inetd.conf
 +            telnetd ---755 0 0 telnetd
 +            ntpdate ---755 0 0 ntpdate
++            netstat ---755 0 0 netstat
 +            syslogd ---755 0 0 syslogd
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -40,6 +151,71 @@
+@@ -40,6 +152,71 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
@@ -212,7 +213,7 @@
          init ---755 0 0 init
          sh ---755 0 0 /sbin/sh
          sulogin ---755 0 0 /sbin/sulogin
-@@ -63,8 +239,7 @@
+@@ -63,8 +240,7 @@
      bin l--777 0 0 sbin
      romfs d--755 0 0
      $

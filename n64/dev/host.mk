@@ -123,14 +123,15 @@ check-sdk-size:
 else
 GEOMETRY := 55296 768 1 32 511 1 1
 endif
-# Use the installer logger linked against the shared libc. This saves
-# 190 KiB and keeps the 32 MiB MIPSpro SDK image usable.
-MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping usr/bsd/logger
+# Share libc with the installer tools to leave room for the kernel-matched
+# netstat in the 32 MiB MIPSpro SDK image.
+SHARED_TOOLS := usr/bsd/logger usr/bsd/hostname usr/etc/route
+MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping $(SHARED_TOOLS)
 define stage_multi
 $(stage_commands) \
-cp $(filter-out %/logger,$(MULTI_FILES)) "$$tmp/"; \
+cp $(filter-out $(addprefix %/,$(notdir $(SHARED_TOOLS))),$(MULTI_FILES)) "$$tmp/"; \
 cp $(KERNEL) "$$tmp/unix"; \
-(cd "$$tmp/root"; cp sbin/init sbin/sleep sbin/sync sbin/uadmin usr/bsd/logger etc/TIMEZONE ..); \
+(cd "$$tmp/root"; cp sbin/init sbin/sleep sbin/sync sbin/uadmin $(SHARED_TOOLS) etc/TIMEZONE ..); \
 cp $(POWER_SCRIPTS) "$$tmp/"; \
 cat $(INIT_FILES) >> "$$tmp/inittab";
 endef

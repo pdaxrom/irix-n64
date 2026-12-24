@@ -92,7 +92,7 @@ MULTI_INPUTS += efs-eoe-files
 endif
 TERMINFO_FILES = $(addprefix $(EOE_ROOT)/,$(MONITOR_TERMS))
 MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login su suattr n64input ps kill killall mount mntproc \
-    hostname syslogd logger mknod ntpdate inetd telnetd hinv top w) \
+    hostname syslogd logger mknod ntpdate inetd telnetd hinv top w netstat) \
     $(EOE_ROOT)/sbin/df $(EOE_ROOT)/usr/bin/du
 MULTI_GEOMETRY = 26624 256 1 32 511 1 1
 MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))
@@ -120,7 +120,7 @@ $(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
 MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
 $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
 MULTI_INPUTS += $(OUT)/multi-root/root.proto $(NET_CONFIG) $(MULTI_CONFIG) \
-    route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd monitors
+    route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd monitors netstat
 $(MULTI_IMAGES): $(MULTI_INPUTS) $(EFS_DIR)/init ido-kernel
 
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
@@ -266,7 +266,7 @@ check-multi: multi-rootfs $(EFSCAT)
 	done; \
 	for file in $(MULTI_TOOLS); do \
 	    case "$$file" in */login) path=lib/iaf/scheme;; */mntproc) path=etc/mntproc;; \
-	        */hostname|*/logger|*/w) path=usr/bsd/$${file##*/};; */syslogd|*/ntpdate|*/inetd|*/telnetd) path=usr/etc/$${file##*/};; \
+	        */hostname|*/logger|*/w) path=usr/bsd/$${file##*/};; */syslogd|*/ntpdate|*/inetd|*/telnetd|*/netstat) path=usr/etc/$${file##*/};; \
 	        *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
 	done; \

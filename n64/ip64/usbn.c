@@ -202,6 +202,21 @@ usbn_link_reset(int unit)
 
 void usbn_input_error(int unit) { eiftoifp(&net)->if_ierrors++; }
 
+/* The controller calls this with interrupts masked by the PI lock.
+ * Enumeration can precede usbnattach, when the limit is still zero. */
+int
+usbn_rx_full(void)
+{
+    return rxq.ifq_maxlen && IF_QFULL(&rxq);
+}
+
+static void
+usb_resume(void *arg)
+{
+    if (usbn_hw_rx_resume() == EBUSY)
+        timeout(usb_resume, 0, 1);
+}
+
 /* Detach one bounded batch. New arrivals schedule the next callout.
  * The USB interrupt must release PI before we take the interface mutex. */
 static void
@@ -209,13 +224,15 @@ usb_receive(void *arg)
 {
     struct ifnet *ifp = eiftoifp(&net);
     struct mbuf *m, *next;
-    int s;
+    int resume, s;
 
     IFQ_LOCK(&rxq, s);
+    resume = IF_QFULL(&rxq);
     m = rxq.ifq_head;
     rxq.ifq_head = rxq.ifq_tail = 0;
     rxq.ifq_len = 0;
     IFQ_UNLOCK(&rxq, s);
+    if (resume) usb_resume(0);
     IFNET_LOCK(ifp);
     for (; m; m = next) {
         next = m->m_act;

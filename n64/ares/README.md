@@ -120,7 +120,9 @@ as `user`, uploads a binary to `/var/tmp` on read-only boots and to
 with `cmp` and removes it. Data transfers use active FTP. The client
 also requests a passive listener and checks for a 227 reply. The UART
 session checks both home directories, `uptime`, `w`, `who` and the
-inode counts while creating and removing 48 files in `/var/tmp`. The test
+inode counts while creating and removing 48 files in `/var/tmp`.
+It reads TCP counters as a regular user and checks the interface,
+FTP listener and routing tables with `netstat` as root. The test
 requires zero flash writes on a read-only boot and a clean halt after
 the writable run. See `ftp-{ro,rw}.{log,trace}` beside each test EFS.
 
@@ -235,11 +237,13 @@ Mode U pairs a UART input byte with an unsolicited ARP broadcast in the DHCP tes
 | 86 bytes | 128 bytes | Two full packets followed by a zero-length packet in each direction |
 | 1472 bytes | 1514 bytes | A full 1500-byte IPv4 datagram split across 24 packets |
 
-After the first local ping, the peer sends six numbered 60-byte echo
-requests back-to-back over bulk OUT before servicing bulk IN. This
-forces the guest to queue replies. The peer checks their sequence,
-payload and checksums. With the same network EFS and 250 PI cycles,
-the kernel at `f5780e8` returned only replies 1 and 4. Check
+After the first local ping, the peer sends twelve numbered 60-byte echo
+requests over bulk OUT before servicing bulk IN. It schedules them
+100 microseconds apart to fill the eight-frame RX queue before the
+callout runs. If EP1 has no available buffer, the host retries the same
+transaction without advancing its offset. The test requires a retry and
+checks all twelve replies for order, payload and checksums. The SDK
+kernel at `e9fe399` returned only replies 1 through 7 at 250 PI cycles. Check
 `out/ip64-ares/irix-ido62-U-250-net.trace` for the complete exchange.
 
 The test also completes a bulk OUT transaction between the two
@@ -252,7 +256,7 @@ kernel with the extra read serviced it in 16,648 cycles at 250 PI cycles.
 
 ```text
 ECM shared=1 ARP=1 echo=3 ZLP in=1 out=1
-ECM burst replies=6/6
+ECM burst replies=12/12 OUT retries=18
 ```
 
 The test covers the guest protocol stack through the emulated endpoint buffers. Real host driver binding, USB electrical timing and sustained throughput require hardware tests.

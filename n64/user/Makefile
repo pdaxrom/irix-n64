@@ -30,6 +30,29 @@ PROGRAMS := $(D)/route $(D)/proclaim $(D)/hostname $(TERMINALS) $(PROCESS) $(MON
 include n64/user/ntpdate/Makefile
 include n64/user/monitors.mk
 
+# IP64 exports the live BSD kernel address table through sysmp. Build
+# against the same IRIX 6.5 ifnet and TCP/IP statistics layouts.
+.PHONY: netstat
+netstat: $(D)/netstat
+PROGRAMS += $(D)/netstat
+NS := $(D)/netstat-src
+NS_SRC := orig/irix/cmd/bsd/netstat
+NS_FILES := host if inet main mbuf mroute ns route stream unix
+NS_SYS := r4k r4kip19 tfp r10k
+NS_CC = $(ICC) -D_BSD_TIME -I$(NS) -I$(D)/compat $(CF)
+$(NS)/.stage: $(addprefix $(NS_SRC)/,$(addsuffix .c,$(NS_FILES)) system.c netstat.h cdisplay.h) \
+    $(K)/os/vm/vnode_pcache.h $(K)/os/vm/pcache.h n64/user/netstat.patch
+	mkdir -p $(NS)/ksys
+	install -m 644 $(filter $(NS_SRC)/%,$^) $(NS)/
+	cp $(filter $(K)/os/vm/%,$^) $(NS)/ksys/
+	git apply --directory=$(NS) --whitespace=error n64/user/netstat.patch
+	touch $@
+$(addprefix $(NS)/,$(addsuffix .o,$(NS_FILES) $(NS_SYS))): $(NS)/%.o: $(NS)/.stage \
+    $(K)/bsd/sys/tcpipstats.h $(K)/bsd/net/if.h $(D)/compat/ctype.h $(RULES) $(ICC)
+	$(NS_CC) $(if $(filter $*,$(NS_SYS)),-DSYSTEM_$* -c $(NS)/system.c,-c $(NS)/$*.c) -o $@
+$(D)/netstat.elf: $(addprefix $(NS)/,$(addsuffix .o,$(NS_FILES) $(NS_SYS))) $(filter-out $(D)/route.o,$(OBJS))
+$(D)/netstat.elf: EXTRA_LIB := $(LIB)/libcurses.a
+
 terminals: $(TERMINALS)
 process-tools: $(PROCESS) $(D)/kill $(D)/mntproc
 hostname: $(D)/hostname

@@ -190,6 +190,8 @@ ftp: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	        END { if (n!=3 || used[2]<used[1]+49 || used[3]>=used[2]-47) exit 1 }' $$log.log; \
 	    grep -q '^drwx------ .* user .* users .* \.' $$log.log; grep -q '^drwx------ .* root .* root .* /root' $$log.log; \
 	    grep '^USER-HOME' $$log.log; grep '^ROOT-HOME' $$log.log; \
+	    grep -q '^tcp:' $$log.log; grep -q '^lo0 ' $$log.log; grep -q '^Routing tables' $$log.log; \
+	    grep -Eq '^tcp .*\*\.21 .*LISTEN' $$log.log; grep '^NETSTAT-OK' $$log.log; \
 	    test "$$(grep -Ec ' up( [0-9]+ mins?,)? +1 user, +load average: [0-9]+\.[0-9]+,' $$log.log)" -eq 2; \
 	    grep -q '^user .* d1 ' $$log.log; grep -q '^user .* ttyd1 ' $$log.log; \
 	    if test $$phase = rw; then grep '^IP64 halted' $$log.log; \

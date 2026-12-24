@@ -121,10 +121,12 @@ Later packets already have this read at the end of the controller poll.
 The driver queues up to eight received frames in
 an IRIX `ifqueue`. It allocates an mbuf for each frame with
 `m_vget(M_DONTWAIT)`. The first frame schedules a callout for the next
-tick. The callout detaches the batch under the queue spinlock, releases
-that lock, then takes the interface mutex and calls `ether_input` in
-arrival order. Network processing can now use PI after the interrupt
-has released the cartridge bus.
+tick. When the eighth complete frame fills the queue, the controller
+leaves EP1 OUT unavailable. The host retries the next USB transaction
+after a NAK. The callout detaches the batch under the queue spinlock,
+releases the lock and rearms EP1 before taking the interface mutex.
+It then calls `ether_input` in arrival order. A busy PI bus defers
+the rearm to the next tick. Reset clears the pending rearm.
 
 The previous single buffer dropped a 98-byte ICMP reply when a 60-byte
 frame was still awaiting delivery in ares. The [multiuser test](ares/README.md#multiuser-console-test)

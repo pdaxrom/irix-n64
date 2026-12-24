@@ -19,12 +19,13 @@ struct FtpTest {
       return std::string(cmds[ftp++]) + "\r";
     }
     if (line == "# " && admin)
-      return std::string("test \"$HOME\" = /root && test \"`pwd`\" = /root && echo ROOT-HOME; df -i /var; ") +
+      return std::string("test \"$HOME\" = /root && test \"`pwd`\" = /root && echo ROOT-HOME; df -i /var; "
+                         "netstat -inq && netstat -an && netstat -rn && echo NETSTAT-OK; ") +
              (rw ? "sync; /sbin/halt\r" : "echo ARES-DONE\r");
     if (line != "$ ") return {};
     switch (shell++) {
     case 0: return "test \"$HOME\" = /usr/people/user && test \"`pwd`\" = \"$HOME\" && echo USER-HOME; "
-                   "ls -ld . /root; uptime; w; who; df -i /var\r";
+                   "ls -ld . /root; uptime; w; who; df -i /var; /usr/etc/netstat -p tcp\r";
     case 1: return "ftp -n -v localhost\r";
     case 2: return "cmp /usr/bin/tty /tmp/download && rm /tmp/download && echo FTP-OK\r";
     case 3: return "mkdir /tmp/inodes && cd /tmp/inodes && for x in a b c d e f; do "

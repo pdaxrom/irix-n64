@@ -11,7 +11,7 @@ struct CartUSB {
   unsigned ctl = 0, stage = 0, serviced = 0, deferred = 0;
   static constexpr unsigned configured = 20, enumeration = 24;
   EchoPeer peer;
-  unsigned replyOffset = 0, inZlp = 0, outZlp = 0;
+  unsigned replyOffset = 0, inZlp = 0, outZlp = 0, outRetries = 0;
   u64 next = ~u64(0);
 
   bool window(unsigned pa) const {
@@ -28,9 +28,13 @@ struct CartUSB {
   bool pending() const { return (ctl & USB_ACTIVE) == USB_ACTIVE; }
   unsigned convert(unsigned v) const { return ctl & swap ? __builtin_bswap32(v) : v; }
 
+  bool outReady() const { return ram[0x8c / 4] & 0x400; }
+
   void schedule() {
-    if (serviced == stage && (stage < enumeration || !peer.reply.empty() || (ram[0x90 / 4] & 0x400)))
-      next = n::cpu.profile.cpuCycles + 93750;
+    if (serviced == stage && (stage < enumeration || !peer.reply.empty() || (ram[0x90 / 4] & 0x400))) {
+      bool burst = peer.sent && peer.received < EchoPeer::burst && !peer.reply.empty();
+      next = n::cpu.profile.cpuCycles + (burst ? 9375 : 93750);
+    }
   }
 
   unsigned read(unsigned pa) {
@@ -129,6 +133,13 @@ struct CartUSB {
     }
   }
   void event() {
+    // No available EP1 buffer means a USB NAK. Retry the same packet
+    // without completing it, advancing the toggle or interrupting IRIX.
+    if (stage >= enumeration && !peer.reply.empty() && !outReady()) {
+      ++outRetries;
+      schedule();
+      return;
+    }
     next = ~u64(0);
     switch (++stage) {
     case 1: regs[status / 4] |= busReset; break;

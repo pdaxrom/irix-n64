@@ -178,7 +178,7 @@ END {
     if (normal && (!cow || !frame || !shell || !binlink || !consolelink || !binlist || !division)) exit 1
     if (net) {
         if (!running || !configured || !pong[64] || !pong[94] || !pong[1480] || replies != 3 + routed) exit 1
-        print "PASS usbn0 ARP, ICMP (98, 128 and 1514 byte frames), six ordered replies and OUT during TX"
+        print "PASS usbn0 ARP, ICMP (98, 128 and 1514 byte frames), twelve ordered replies, OUT retries and OUT during TX"
         if (routed) {
             if (dhcp && (adm != 1 || utmp != 1 || resolver != 1)) {
                 print "Missing or duplicate entries in /var and /var/adm"

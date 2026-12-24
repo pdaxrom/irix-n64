@@ -517,7 +517,7 @@ struct Cart : n::PIDevice {
       // An OUT completion between the two byte-swap writes raises the
       // firmware latch just before the second write overwrites it.
       if (network && !txOverlap && reg == USB_CTRL && (usb.ctl & CartUSB::swap) &&
-          data == CartUSB::irqEnable && usb.peer.echo == 1 && usb.peer.reply.empty() &&
+          data == CartUSB::irqEnable && usb.peer.echo == 1 && usb.peer.reply.empty() && usb.outReady() &&
           usb.serviced == usb.stage && usb.next == ~u64(0)) {
         usb.peer.probe();
         usb.event();
@@ -930,8 +930,9 @@ int main(int argc, char** argv) {
       auto& u = cart.usb;
       std::fprintf(stderr, "ECM shared=%d ARP=%u echo=%u ZLP in=%u out=%u\n",
                    cart.sharedIRQ, u.peer.arp, u.peer.echo, u.inZlp, u.outZlp);
-      std::fprintf(stderr, "ECM burst replies=%u/%u\n", u.peer.received, u.peer.sent);
+      std::fprintf(stderr, "ECM burst replies=%u/%u OUT retries=%u\n", u.peer.received, u.peer.sent, u.outRetries);
       if (u.peer.received != EchoPeer::burst) fail("Missing ECM burst replies");
+      if (!u.outRetries) fail("Receive queue pressure was not exercised");
       if (!cart.txRearmed) fail("Missing USB OUT during TX test");
       if (!cart.sharedIRQ || !u.peer.arp || u.peer.echo != 3 || u.inZlp != 1 || u.outZlp != 1 ||
           u.peer.dns != unsigned(cart.routed) || u.peer.remote != unsigned(cart.routed) ||
