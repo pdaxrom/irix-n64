@@ -266,8 +266,11 @@ struct Cart : n::PIDevice {
         if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
           receive((consoles.root + "\r").c_str());
         if (line == "# " && !prompts++) {
-          if (sdk.dir) receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
-          else receive((std::string("/sbin/ps -ef && cat /etc/mtab && df -k && du -sk /sbin && "
+          if (sdk.dir) {
+            // MIPSpro prints its version and returns nonzero. IDO lacks this option.
+            if (std::getenv("IP64_CC_VERSION")) receive("/usr/bin/cc -32 -version; ");
+            receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
+          } else receive((std::string("/sbin/ps -ef && cat /etc/mtab && df -k && du -sk /sbin && "
                                     "hinv && top -b -I -d 1 12 && echo ") +
                         (*consoles.initstate ? "ARES-DONE\r" : "JOYBUS-MOVED\r")).c_str());
         }

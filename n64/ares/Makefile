@@ -164,7 +164,8 @@ romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/irix.e
 
 # Nodepdaindr points to the single IP64 node. Extract the node_freemem
 # displacement from the load in this kernel, independent of the GP offset.
-DEV = out/dev/$(if $(filter 1,$(WITH_N64)),sdk20l,ido71)
+include n64/dev/profile.mk
+DEV = $(if $(filter 1,$(WITH_N64)),$(SDK_DIR),$(DEV_DIR))
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
 LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
 
@@ -244,6 +245,7 @@ development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
 	        END { if (!node || !pages || !offset || loads!=1) exit 1; print node,offset,pages,zram }'); \
 	log=$(DEV)/build; echo "Booting $(ROM).z64 with $(DEV)/test.efs, log=$$log.log"; \
 	$(LOGIN_ENV) IP64_INITSTATE="$(ARES_INITSTATE)" \
+	$(if $(filter mipspro73,$(COMPILER)),IP64_CC_VERSION=1) \
 	IP64_BUILD_MEMORY="$$mem" IP64_SDK="$$tmp" \
 	    $(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -15 $$log.log; tail -5 $$log.trace; exit 1; }; \
@@ -256,12 +258,15 @@ development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
 	    grep '^ZRAM .* failures=0 ' $$log.trace; \
 	fi; \
 	grep '^ARES-DONE' $$log.log; \
+	if test "$(COMPILER)" = mipspro73; then \
+	    grep -E '^MIPSpro Compilers: Version 7\.30([[:space:]]|$$)' $$log.log; \
+	fi; \
 	if test "$(ZRAM_TEST)" = 1; then \
 	    grep '^ZRAM-OK' $$log.log; \
 	    grep -Eq '^ZRAM .* writes=[1-9][0-9]* reads=[1-9][0-9]* frees=[1-9][0-9]* failures=0 ' $$log.trace; \
 	    echo 'PASS compressed swap page-out, readback and release'; \
 	elif test "$(WITH_N64)" = 1; then \
-	    grep -E '^I +dev +[^ ]+ +Development System, 7\.1 ' $$log.log; \
+	    grep -E '^I +dev +[^ ]+ +Development System, $(DEV_PRODUCT)([[:space:]]|$$)' $$log.log; \
 	    if grep 'showprods:' $$log.log; then exit 1; fi; \
 	    for demo in bars tiles; do \
 	        $(B)/ip64 "$(PIF)" "$$tmp/$$demo.z64" --demo $$demo "$$tmp/$$demo.png"; \

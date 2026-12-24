@@ -255,7 +255,7 @@ The VR4300 interrupt mask only protects the CPU. While the flash driver owns PI,
 
 ### First boot on hardware
 
-For IDO 7.1 and N64 SDK 2.0L, follow the [SDK cartridge and compiler
+For N64 SDK 2.0L with IDO 7.1 or MIPSpro 7.30, follow the [SDK cartridge and compiler
 guide](sdk/README.md). The instructions below use the standard cartridge kit.
 
 Install the Expansion Pak for 8 MiB total RDRAM. Allow 12 MiB free in ROMFS for the default pair. Keep the USB Ethernet link private and have the [login credentials](ip64/console.md#build-and-boot) ready. The minimal `make ido-cart-kit` and native kits need 6 MiB and give direct shell access on UART.

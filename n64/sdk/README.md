@@ -1,7 +1,7 @@
 # Using the N64 SDK on IRIX
 
 Build a Nintendo 64 ROM on the console itself. The SDK image includes
-SGI IDO 7.1, the Nintendo 64 SDK 2.0L tools, libultra and three examples.
+SGI IDO 7.1 or MIPSpro 7.30, the Nintendo 64 SDK 2.0L tools, libultra and three examples.
 The compiler and linker run on the VR4300. Use an Expansion Pak for
 8 MiB of RAM.
 
@@ -17,6 +17,14 @@ repository root for a 48 MiB EFS.
 
 ```sh
 make sdk-rootfs SDK_ROOTFS_KB=49152
+image=out/dev/sdk20l/irix.efs
+```
+
+For [MIPSpro 7.30](../dev/README.md#choose-the-guest-compiler), use this pair of commands instead.
+
+```sh
+make sdk-rootfs COMPILER=mipspro73 SDK_ROOTFS_KB=49152
+image=out/dev/sdk20l-mipspro73/irix.efs
 ```
 
 Choose a [smaller image](../dev/README.md#choose-the-sdk-root-size) if
@@ -27,7 +35,7 @@ if you have been writing to the root volume.
 | File on the Mac | Name in the ROMFS root |
 | --- | --- |
 | `out/irix-dev.z64` | `irix-sdk.z64` |
-| `out/dev/sdk20l/irix.efs` | `irix-sdk.efs` |
+| `$image` from the selected build | `irix-sdk.efs` |
 
 For a first installation, check the directory and available space.
 
@@ -44,9 +52,9 @@ the same Mac shell. Leave the N64 off until both comparisons succeed.
     set -e
     umask 077
     check=$(mktemp -d out/sdk-check.XXXXXX)
-    "$cart" push out/dev/sdk20l/irix.efs irix-sdk.efs
+    "$cart" push "$image" irix-sdk.efs
     "$cart" pull irix-sdk.efs "$check/irix-sdk.efs"
-    cmp out/dev/sdk20l/irix.efs "$check/irix-sdk.efs"
+    cmp "$image" "$check/irix-sdk.efs"
     "$cart" push out/irix-dev.z64 irix-sdk.z64
     "$cart" pull irix-sdk.z64 "$check/irix-sdk.z64"
     cmp out/irix-dev.z64 "$check/irix-sdk.z64"
@@ -103,7 +111,8 @@ showprods -D 1 dev
 swap -l
 ```
 
-Expect `Development System, 7.1` and `/hw/disk/zram`. The default development
+Expect `Development System, 7.1` with IDO or `Development System, 6.2`
+with MIPSpro. Both use `/hw/disk/zram`. The default development
 kernel supplies 2048 logical swap blocks of 512 bytes each. On a kernel
 built with `ZRAM_KB=0`, see the [linker reservation notes](../dev/README.md#nintendo-64-sdk-20l).
 The 512 KiB `/var` volume is in RAM. Both `/var` and `/tmp` lose their

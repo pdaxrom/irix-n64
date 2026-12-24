@@ -82,6 +82,7 @@ include n64/efs/power.mk
 include n64/efs/host.mk
 
 # Use the same multiuser prototype with the installer-supplied base system.
+include n64/dev/profile.mk
 DEV_IMAGES = dev-rootfs sdk-rootfs
 DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs zram-test-rootfs
 DEV_DISK = $(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
@@ -98,7 +99,7 @@ $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(MULTI_INPUTS) dev
 	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/irix-dev.unix \
 	    MULTI_FILES="$(NET_CONFIG) $(NET_TOOLS) $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^)" \
 	    DISK=$(DEV_DISK)
-	$(if $(filter sdk-%,$@),$(EFSCAT) --space $(OUT)/dev/sdk20l/$(DEV_DISK).efs)
+	$(if $(filter sdk-%,$@),$(EFSCAT) --space $(SDK_DIR)/$(DEV_DISK).efs)
 	@echo 'Login passwords in $(dir $(filter %/shadow,$^))passwords'
 
 # The two kernels have different /var limits and may be built in parallel.
@@ -133,7 +134,7 @@ ares-initstate: ido-rom $(EFS_DIR)/multi-test.efs
 ares-sdk-initstate: sdk-test-rootfs
 ares-initstate ares-sdk-initstate: ares-tools
 	$(MAKE) -f n64/ares/Makefile initstate ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
-	    $(if $(filter ares-sdk-initstate,$@),ARES_IMAGE=irix-dev EFS=out/dev/sdk20l/test.efs,ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
+	    $(if $(filter ares-sdk-initstate,$@),ARES_IMAGE=irix-dev EFS=$(SDK_DIR)/test.efs,ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
 
 PROCLAIM_FILES = dhclient.c funcs.c dhc0.c ui0.c bitswap.c dhcp.h dhcp_common.h
 PROCLAIM_SRC = out/proclaim-src
@@ -536,7 +537,7 @@ ares-multi: MULTI_ROM = $(IDO_IMAGE)
 ares-multi: MULTI_EFS = $(EFS_DIR)/multi-test.efs
 ares-sdk-multi: sdk-test-rootfs ares-tools
 ares-sdk-multi: MULTI_ROM = irix-dev
-ares-sdk-multi: MULTI_EFS = out/dev/sdk20l/test.efs
+ares-sdk-multi: MULTI_EFS = $(SDK_DIR)/test.efs
 ares-multi ares-sdk-multi:
 	@test "$(CART_USB)" = 1 || { echo 'ares-multi requires CART_USB=1'; exit 1; }
 	@set -e; for video in $(or $(ARES_VIDEO),320x240 640x480); do for depth in $(or $(ARES_DEPTH),16 32); do \

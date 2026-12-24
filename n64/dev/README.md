@@ -1,7 +1,7 @@
 # Native C development on IP64
 
 This profile boots the IP64 IRIX 6.5.7m kernel with an IRIX 6.2 userland and
-the SGI 7.1 development tools. The Mac builds the kernel and packages the
+SGI IDO 7.1 or MIPSpro 7.30. The Mac builds the kernel and packages the
 filesystem. Run the compiler inside IRIX on a physical 8 MiB N64 or in ares.
 For shell commands and a sample project, see [Using the N64 SDK on IRIX](../sdk/README.md).
 
@@ -22,7 +22,10 @@ media. The default is `/Volumes/Distr/IRIX/inst`.
 | Relative directory | Files used |
 | --- | --- |
 | `IRIX/irix62/1/dist` | `eoe.idb`, `eoe.sw`, `eoe.hdr`. SDK builds also use `c++_eoe.idb` and `c++_eoe.sw`. |
-| `IRIX/irix62/devopts-7.1/dist` | IDBs and selected images from `c_dev`, `compiler_dev`, `dev`, `compiler_eoe` and `c_eoe`. SDK builds also read the `dev` product descriptor. |
+| `IRIX/irix62/devopts-7.1/dist` | IDO only. IDBs and selected images from `c_dev`, `compiler_dev`, `dev`, `compiler_eoe` and `c_eoe`. SDK builds also read the `dev` product descriptor. |
+| `IRIX/irix62/devf` | MIPSpro only. IDBs and software images for `c_dev`, `compiler_dev` and `compiler_eoe`, plus `compiler_dev.hdr` and `compiler_eoe.sw32`. |
+| `IRIX/irix62/devlibs` | MIPSpro only. `dev.idb` and `dev.sw` supply the IRIX startup objects. SDK builds also read `dev`. |
+| `IRIX/irix65x/mipspro-7.3/dist` | MIPSpro only. Use `c_fe.idb` and `c_fe.sw` from the IRIX 6.2 distribution. Set `MIPSPRO73` to override this directory. Avoid `dist6.5`. |
 | `n64/OS2.0L/dist` | SDK targets also read `ultra.idb` and `ultra.dev` |
 
 The [host makefile](host.mk) caches installer files in `out/dev/media`.
@@ -45,6 +48,38 @@ libraries is present. Keep the media, generated images and binaries local.
 | `make ares-sdk-initstate` | Check default, single-user and level 2 startup using one SDK filesystem |
 | `make ares-sdk-multi` | Check concurrent logins and services with the SDK installed |
 
+## Choose the guest compiler
+
+The default is `COMPILER=ido71`. For the same compiler release as the
+[Indy build host](../native/README.md), run the following on the Mac.
+
+```sh
+make dev-rootfs COMPILER=mipspro73
+make ares-dev COMPILER=mipspro73
+make sdk-rootfs COMPILER=mipspro73 SDK_ROOTFS_KB=49152
+make ares-sdk COMPILER=mipspro73
+```
+
+| Guest compiler | IRIX development directory | With N64 SDK 2.0L |
+| --- | --- | --- |
+| IDO 7.1 | `out/dev/ido71` | `out/dev/sdk20l` |
+| MIPSpro 7.30 | `out/dev/mipspro73` | `out/dev/sdk20l-mipspro73` |
+
+Each directory has its own private `irix.efs` and emulator `test.efs`.
+Both compilers use the same `out/irix-dev.z64` kernel. The choice affects
+the guest tools only. The macOS kernel build and the native Indy targets
+keep their existing compilers.
+
+The MIPSpro profile installs the n32 launcher and the o32 C toolchain.
+Use `cc -32` for C programs. The image omits the n32 code generator,
+C++ compiler and Fortran compiler. In IRIX, `cc -32 -version` prints
+`MIPSpro Compilers: Version 7.30` and returns a nonzero status. The ares
+test checks this banner separately from the build exit status.
+
+The image includes no license file. On the tested media, the unmodified
+C compiler printed `Cannot find license file` on each invocation and
+continued compiling. This diagnostic remains visible in `build.log`.
+
 ## Choose the SDK root size
 
 Set `SDK_ROOTFS_KB` in KiB on the Mac. For example, build a 48 MiB
@@ -57,8 +92,12 @@ out/macos-efs/efscat --space out/dev/sdk20l/irix.efs
 
 The build prints the same report automatically. The setting also applies
 to `sdk-test-rootfs`, `ares-sdk`, `ares-sdk-initstate` and `ares-sdk-multi`.
-Repeat it on each invocation or export it in your shell. The 25 MiB IDO-only
+Repeat it on each invocation or export it in your shell. The 25 MiB non-SDK
 profile, standard root, RAM disk and compressed swap are independent.
+
+The table uses IDO 7.1. In the same build, MIPSpro left 342 KiB free on
+the 30 MiB SDK image and 18,702 KiB on the 48 MiB image. The 25 MiB
+MIPSpro image without the SDK had 634 KiB free.
 
 | SDK_ROOTFS_KB | Image size | Free in this build | Free inodes |
 | ---: | ---: | ---: | ---: |
@@ -122,7 +161,7 @@ when the development image is mounted with `rootrw=1`.
 
 ## Build a native IRIX program on the N64
 
-Both `make dev-rootfs` and `make sdk-rootfs` install SGI IDO 7.1.
+These commands work with either compiler and with or without the SDK.
 Boot either image and log in as root. Run the following commands at
 the IRIX prompt on UART or TV. The result is an o32 ELF executable
 that runs under IRIX. For a standalone cartridge ROM, use the
@@ -221,6 +260,52 @@ The maximum backing size counts the pages held by the RAM disk. Its block
 map, codec and workspace are part of the kernel. The two extrema can occur
 at different times.
 
+### MIPSpro 7.30 on 8 MiB
+
+The following runs used the same IP64 kernel, 320×240 RGBA16 video, USB,
+a compressed 512 KiB `/var` and 1 MiB of logical swap capped at 384 KiB
+of RAM. The native tests used a 25 MiB EFS and the SDK tests used 30 MiB.
+To repeat a test in single-user mode, add `ARES_INITSTATE=s` to
+`make ares-dev COMPILER=mipspro73` or `make ares-sdk COMPILER=mipspro73`.
+
+| Compiler | Test | Mode | Min free KiB | Peak /var KiB | Peak swap RAM KiB | Swap writes / reads |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| IDO 7.1 | IRIX | Multiuser | 96 | 16 | 80 | 102 / 28 |
+| MIPSpro 7.30 | IRIX | Multiuser | 0 | 16 | 60 | 71 / 32 |
+| MIPSpro 7.30 | IRIX | Single-user | 700 | 12 | 0 | 0 / 0 |
+| IDO 7.1 | SDK | Multiuser | 100 | 200 | 108 | 54 / 14 |
+| MIPSpro 7.30 | SDK | Multiuser | 132 | 200 | 100 | 51 / 16 |
+| MIPSpro 7.30 | SDK | Single-user | 660 | 196 | 0 | 0 / 0 |
+
+All native runs built and executed `hello` at `-O0`, `-O1` and `-O2` and
+compiled and ran the IRIX `echo` source. The multiuser MIPSpro run sampled
+zero free pages and recorded two deferred swap reservations. It completed
+with no swap I/O errors. Keep compressed swap enabled for multiuser builds.
+For larger sources, single-user mode left more headroom in both tests.
+
+The three SDK ROMs matched byte for byte across these runs. Each passed
+the [ares boot checks](#nintendo-64-sdk-20l). A separate 48 MiB MIPSpro
+SDK image passed the default, `initstate=s` and `initstate=2` boot tests.
+The memory samples in the table come from ares.
+
+### MIPSpro 7.30 on a physical N64
+
+An 8 MiB N64 booted the 48 MiB SDK image in multiuser mode with USB
+connected and the root mounted read-write. All builds ran in a fresh
+directory under `/var`. The stock compiler reported version 7.30 and
+printed the missing license file warning. It built and ran `hello` at
+`-O0`, `-O1` and `-O2` and the original IRIX `echo` at `-O1`.
+
+The console built `bars.z64` (4,864 bytes), `tiles.z64` (4,768 bytes) and
+`onetri.z64` (45,296 bytes) with SDK 2.0L. All three UART transfers matched
+the MIPSpro and IDO builds from ares byte for byte. The transferred files
+passed the [ares boot checks](#nintendo-64-sdk-20l).
+
+The 1 MiB compressed swap device had 2,048 free 512-byte blocks before
+compilation, 1,984 after the IRIX tests and 1,920 after the SDK builds.
+The last reading represents 64 KiB of logical swap in use. These snapshots
+do not measure peak usage or physical RAM consumed by compressed pages.
+
 ## Nintendo 64 SDK 2.0L
 
 The SDK profile needs the 4 KiB libdragon boot image at
@@ -247,8 +332,10 @@ of the development system. It does not track individual files or other products.
 
 At boot, [init](../sdk/inittab) links `/var/inst` to `/usr/lib/inst` on
 the root volume in both modes. Run `showprods -n dev` to see the numeric
-version. The ares test requires the same query as `makerom` to report
-Development System 7.1.
+version. The ares test checks the same query as `makerom`. The expected
+`dev` product is Development System 7.1 with IDO and Development System
+6.2 with MIPSpro. This version identifies the startup object package.
+Use the MIPSpro compiler banner to identify the compiler itself.
 
 SDK 2.0L's `makerom` also compares the complete output of `/sbin/uname -r`
 against `5.3`, `6.2`, `6.3` and `6.4`. Both `6.5` and `6.5-IP64_O32`
@@ -275,7 +362,7 @@ in a fresh ares process.
   The headless test checks RSP/RDP progress and four alternating VI buffer
   addresses. It does not verify triangle pixels without a rasterizer.
 
-Successful runs publish these files under `out/dev/sdk20l/`.
+Successful runs publish these files beside the selected SDK `test.efs`.
 
 On a physical 8 MiB N64 with the 29 MiB SDK image, the kernel mounted EFS
 read-write with `rootrw=1`. After a 4.5 MiB memory test filled the 1 MiB

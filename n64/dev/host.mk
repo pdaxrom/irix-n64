@@ -2,32 +2,41 @@
 .DEFAULT_GOAL := image
 .DELETE_ON_ERROR:
 D := out/dev
-COMPILER ?= ido71
-ifneq ($(COMPILER),ido71)
-$(error Only COMPILER=ido71 is supported by the IRIX 6.2 installer profile)
-endif
+include n64/dev/profile.mk
 MEDIA := $(D)/media
+DEV_MEDIA := $(MEDIA)/$(COMPILER)
 INST_ROOT ?= /Volumes/Distr/IRIX/inst
 IRIX62 := $(INST_ROOT)/IRIX/irix62
 BASE := $(IRIX62)/1/dist
-IDO := $(IRIX62)/devopts-7.1/dist
-IMAGE := $(D)/$(COMPILER)
+IMAGE := $(DEV_DIR)
 DISK ?= irix
 MKFS_EFS ?= out/macos-efs/mkfs_efs
 EPOCH := $(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),946684800)
 GEOMETRY := 40960 512 1 32 511 1 1
 INIT_FILES := n64/efs/inittab.power
 BASE_FILES := $(addprefix $(MEDIA)/base/eoe.,idb sw hdr)
-DEV_FILES := $(addprefix $(MEDIA)/ido71/,c_dev.idb c_dev.sw compiler_dev.idb compiler_dev.sw \
-    dev.idb dev.sw compiler_eoe.idb compiler_eoe.hdr compiler_eoe.sw compiler_eoe.sw32 c_eoe.idb c_eoe.sw)
+DEV_FILES := $(addprefix $(DEV_MEDIA)/,c_dev.idb c_dev.sw compiler_dev.idb compiler_dev.sw \
+    dev.idb dev.sw compiler_eoe.idb compiler_eoe.sw compiler_eoe.sw32)
 TOOLS := cat chmod date dd echo expr grep init ln ls make mkdir pwd rm sed sh sleep stty sulogin sync test uadmin uname wc
 INC := asm assert ctype dirent errno fcntl getopt grp limits locale memory paths pwd re_comp regdef \
     siginfo signal stddef stdio stdlib strings time ucontext unistd utime wait
 SYS := asm bsd_types dirent errno fcntl fpregdef mman param procset regdef resource select siginfo signal \
     stat syscall sysinfo systeminfo sysmacros sysmp time times types ucontext uio unistd utime wait
 PASS := ar as0 as1 driver driverwrap ld nm size strip ugen ujoin uld umerge uopt usplit
-FRONT := acpp cfe copt err.english.cc
 CC_HDR := alloca float inttypes math stdarg svr4_math values varargs
+ifeq ($(COMPILER),mipspro73)
+# The 7.3 disc carries a separate C front end for IRIX 6.2 in dist/.
+MIPSPRO73 ?= $(INST_ROOT)/IRIX/irix65x/mipspro-7.3/dist
+DEV_FILES += $(addprefix $(DEV_MEDIA)/,compiler_dev.hdr c_fe.idb c_fe.sw)
+HDR_PKG := compiler_dev
+EXC_PKG := compiler_eoe
+FE_PKG := c_fe
+else
+DEV_FILES += $(addprefix $(DEV_MEDIA)/,compiler_eoe.hdr c_eoe.idb c_eoe.sw)
+HDR_PKG := compiler_eoe
+EXC_PKG := c_eoe
+FE_PKG := c_dev
+endif
 ifeq ($(CART_TEST),1)
 IMAGE := $(D)/romfs-test
 install_test = load base/eoe sw usr/bin/cmp usr/bin/rmdir usr/lib/libw.so; cp "$(CURDIR)"/n64/tests/cart-test sdk/;
@@ -37,10 +46,10 @@ endif
 
 ifeq ($(WITH_N64),1)
 BASE_FILES += $(addprefix $(MEDIA)/base/c++_eoe.,idb sw)
-DEV_FILES += $(MEDIA)/ido71/dev
+DEV_FILES += $(DEV_MEDIA)/dev
 SDK_BASE := usr/sbin/showprods usr/lib/libinst.so
 INIT_FILES := n64/sdk/inittab $(INIT_FILES)
-IMAGE := $(D)/sdk20l
+IMAGE := $(SDK_DIR)
 GEOMETRY := 49152 512 1 32 511 1 1
 OS := $(INST_ROOT)/n64/OS2.0L/dist
 OS_FILES := $(MEDIA)/os/ultra.idb $(MEDIA)/os/ultra.dev
@@ -54,7 +63,7 @@ define install_sdk
 mkdir -p usr/include/PR usr/lib/PR usr/lib/inst usr/src/PR/demos/onetri; \
 load base/c++_eoe sw usr/lib/libC.so.1; \
 ln -s libC.so.1 usr/lib/libC.so; \
-"$(abspath $(D))/product" dev sw lib "$(EPOCH)" < "$(abspath $(MEDIA))/ido71/dev" > usr/lib/inst/dev; \
+"$(abspath $(D))/product" dev sw lib "$(EPOCH)" < "$(abspath $(DEV_MEDIA))/dev" > usr/lib/inst/dev; \
 echo '# EFS with a RAM-backed /var' > etc/fstab; \
 headers=$$(grep '^f ' "$(abspath $(MEDIA))/os/ultra.idb" | cut -d' ' -f5 | grep '^usr/include/PR/[A-Za-z0-9_.-]*\.h$$'); \
 load os/ultra dev usr/include/ultra64.h $$headers usr/sbin/makerom usr/sbin/r4300_check \
@@ -72,7 +81,13 @@ install_sdk = ln -s irix sdk/build;
 endif
 
 $(BASE_FILES): $(MEDIA)/base/%: $(BASE)/%
-$(DEV_FILES): $(MEDIA)/ido71/%: $(IDO)/%
+ifeq ($(COMPILER),mipspro73)
+$(filter $(DEV_MEDIA)/compiler_% $(DEV_MEDIA)/c_dev.%,$(DEV_FILES)): $(DEV_MEDIA)/%: $(IRIX62)/devf/%
+$(filter $(DEV_MEDIA)/dev%,$(DEV_FILES)): $(DEV_MEDIA)/%: $(IRIX62)/devlibs/%
+$(filter $(DEV_MEDIA)/c_fe.%,$(DEV_FILES)): $(DEV_MEDIA)/%: $(MIPSPRO73)/%
+else
+$(DEV_FILES): $(DEV_MEDIA)/%: $(IRIX62)/devopts-7.1/dist/%
+endif
 $(BASE_FILES) $(DEV_FILES) $(OS_FILES):
 	@mkdir -p $(@D)
 	@set -eu; umask 077; tmp="$@.$$$$"; trap 'rm -f "$$tmp"' EXIT; \
@@ -149,13 +164,14 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
 	        usr/lib32/libmalloc.so usr/include/standards.h usr/include/string.h \
 	        $(addprefix usr/include/sys/,$(addsuffix .h,$(SYS))); \
 	    load base/eoe hdr $(addprefix usr/include/,$(addsuffix .h,$(INC))); \
-	    load ido71/compiler_eoe sw lib/rld lib/cpp usr/lib/libm.so usr/sbin/mipscheck usr/include/sgidefs.h; \
-	    load ido71/compiler_eoe sw32 lib32/rld; \
-	    load ido71/compiler_eoe hdr $(addprefix usr/include/,$(addsuffix .h,$(CC_HDR))); \
-	    load ido71/c_eoe sw usr/lib/libexc.so; \
-	    load ido71/dev sw usr/lib/crt1.o usr/lib/crtn.o; \
-	    load ido71/c_dev sw $(addprefix usr/lib/,$(FRONT)); \
-	    load ido71/compiler_dev sw $(addprefix usr/lib/,$(PASS)); \
+	    load $(COMPILER)/compiler_eoe sw lib/rld lib/cpp usr/lib/libm.so usr/sbin/mipscheck usr/include/sgidefs.h; \
+	    load $(COMPILER)/compiler_eoe sw32 lib32/rld; \
+	    load $(COMPILER)/$(HDR_PKG) hdr $(addprefix usr/include/,$(addsuffix .h,$(CC_HDR))); \
+	    load $(COMPILER)/$(EXC_PKG) sw usr/lib/libexc.so; \
+	    load $(COMPILER)/dev sw usr/lib/crt1.o usr/lib/crtn.o; \
+	    load $(COMPILER)/c_dev sw usr/lib/acpp usr/lib/err.english.cc; \
+	    load $(COMPILER)/$(FE_PKG) sw usr/lib/cfe usr/lib/copt; \
+	    load $(COMPILER)/compiler_dev sw $(addprefix usr/lib/,$(PASS)); \
 	    ln -s sbin bin; ln -s var tmp; ln -s ../sbin/init etc/init; \
 	    for dev in console null zero tty; do ln -s ../hw/$$dev dev/$$dev; done; \
 	    for dev in syscon systty; do ln -s console dev/$$dev; done; \
