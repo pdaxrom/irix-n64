@@ -67,6 +67,7 @@ struct Host : ares::Platform {
 
 #include "usb.hpp"
 #include "multi.hpp"
+#include "commands.hpp"
 #include "sdk.hpp"
 
 // N64cart fw/n64_pi.c transfers 32-bit registers as high then low halves.
@@ -107,6 +108,7 @@ struct Cart : n::PIDevice {
   unsigned replayed = 0;
   CartUSB usb;
   Consoles consoles;
+  CommandTest commands;
   bool multi = false, telnetRoot = false, pingStarted = false;
   unsigned usbWrites = 0;
 
@@ -261,6 +263,11 @@ struct Cart : n::PIDevice {
     } else {
       line += c;
       if (consoles.initstate) {
+        if (romfsTest) {
+          auto reply = commands.next(line, consoles, !std::strcmp(romfsTest, "rw"));
+          if (!reply.empty()) receive(reply.c_str());
+          return;
+        }
         if (line.find(consoles.root) != std::string::npos) fail("Password echoed on UART");
         if (line == "IRIS console login: ") receive("root\r");
         if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
@@ -758,7 +765,7 @@ int main(int argc, char** argv) {
       else if (!std::strcmp(mode, "offline")) cart.timeMode = EchoPeer::TimeMode::Offline;
       else if (std::strcmp(mode, "dns")) fail("Unknown NTP test mode");
     }
-    cart.consoles.attach(path);
+    cart.consoles.attach(path, cart.romfsTest && !std::strcmp(cart.romfsTest, "rw"));
   }
   node->power();
   // With no Vulkan backend the frontend owns the extra bits of RDRAM.
@@ -770,6 +777,7 @@ int main(int argc, char** argv) {
   if (cart.power != Cart::Power::None) budget = 1800000000ull;
   if (cart.sdk.dir) budget = 15000000000ull;
   if (cart.romfsTest) budget = 900000000ull;
+  if (cart.romfsTest && cart.consoles.initstate) budget = 8000000000ull;
   if (cart.timeMode == EchoPeer::TimeMode::Offline || cart.timeMode == EchoPeer::TimeMode::Retry)
     budget += 700000000ull;
   for (unsigned long long i = 0; i < budget; ++i) {

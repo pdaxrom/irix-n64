@@ -14,12 +14,6 @@ directory() (
                     # The SDK needs real directories here instead of links.
                     test "$mode" = l--777
                     continue ;;
-                ./tmp)
-                    # Compiler scratch files belong on the RAM-backed /var.
-                    test "$mode" = d--777
-                    read -r end
-                    test "$end" = '$'
-                    continue ;;
             esac
             echo "$name $mode $rest"
             seen="$seen$name "

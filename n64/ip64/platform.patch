@@ -1298,6 +1298,18 @@
  				error = EROFS;
  				goto out;
  			}
+@@ -2003,7 +2003,10 @@
+ 	/*
+ 	 * Make sure filesystem is writeable.
+ 	 */
+-	if (dvp->v_vfsp->vfs_flag & VFS_RDONLY) {
++	/* Shell redirection opens the existing console with O_CREAT.
++	 * Keep VOP_CREATE's normal access checks. Only VREG can truncate. */
++	if ((dvp->v_vfsp->vfs_flag & VFS_RDONLY) &&
++	    !(why == CRCREAT && *vpp && IP64_CONSOLE(*vpp))) {
+ 		if (*vpp)
+ 			VN_RELE(*vpp);
+ 		error = EROFS;
 --- a/irix/kern/fs/efs/efs_inode.c
 +++ b/irix/kern/fs/efs/efs_inode.c
 @@ -1175,5 +1175,5 @@

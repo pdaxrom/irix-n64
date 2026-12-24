@@ -169,6 +169,34 @@ DEV = $(if $(filter 1,$(WITH_N64)),$(SDK_DIR),$(DEV_DIR))
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
 LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
 
+# Never exercise passwd on the private cartridge. Persist only the disposable
+# NOR copy, and check a new login after booting that copy read-only.
+.PHONY: commands
+commands: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
+	@set -eu; umask 077; test -s "$(ARES_MULTI)"; \
+	tmp=$$(mktemp -d $(B)/commands.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	$(B)/pack $(EFS) "$$tmp/rw.bin"; \
+	for phase in rw ro; do \
+	    log=$(dir $(EFS))commands-$$phase; \
+	    $(LOGIN_ENV) IP64_INITSTATE= IP64_ROMFS=$$phase IP64_FLASH_OUT="$$tmp/ro.bin" \
+	        $(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/$$phase.bin" $(DEV_MODE) $(PI_CYCLES) \
+	        >$$log.log 2>$$log.trace || { tail -12 $$log.log; tail -3 $$log.trace; exit 1; }; \
+	    if grep -E '^COMMAND-FAILED|^PANIC:|^UX:.*ERROR:' $$log.log; then exit 1; fi; \
+	    grep -q '^user[[:space:]]*$$' $$log.log; \
+	    if test $$phase = rw; then \
+	        grep -q '^drwxrwxrwt .* /var/tmp' $$log.log; grep -q '^/usr/bsd/which' $$log.log; \
+	        grep -q '^1 A' $$log.log; grep -q '^2 B' $$log.log; grep -q '^1 C' $$log.log; \
+	        grep -q '^\./sorted' $$log.log; grep '^VI-OK' $$log.log; \
+	        grep '^PASSWORD-CHANGED' $$log.log; grep '^COMMANDS-OK' $$log.log; \
+	        grep '^IP64 halted' $$log.log; \
+	    else \
+	        grep -q '^READONLY-OK' $$log.log; \
+	        grep -q 'syslogd' $$log.log; \
+	        if test "$(CART_USB)" = 1; then grep -q '^DHCPACK ' $$log.log; fi; \
+	        grep '^ARES-DONE' $$log.log; grep -qx 'NOR erase=0 program=0' $$log.trace; \
+	    fi; \
+	done; echo 'PASS $(EFS) console commands, passwd and login after restart'
+
 # The first boot also moves the pad, mouse and keyboard to different
 # connectors and unplugs them. Compare the complete list to catch stale IDs.
 define check_inventory

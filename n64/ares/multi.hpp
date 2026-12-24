@@ -58,7 +58,7 @@ struct Consoles {
   unsigned width = 320, height = 240, pitch = 340, bytes = 2, base = 0x7d8000, fields = 0;
   u8 sram[IP64_ENV_BYTES]{};
 
-  void environment() {
+  void environment(bool writable) {
     const char *video = std::getenv("IP64_VIDEO");
     const char *depth = std::getenv("IP64_DEPTH");
     if (!video || !depth) fail("Expected IP64_VIDEO and IP64_DEPTH");
@@ -82,13 +82,15 @@ struct Consoles {
         fail("Expected initstate s or 2");
       n += std::sprintf((char*)sram + 16 + n - 1, "initstate=%s", initstate) + 1;
     }
+    if (writable)
+      n += std::sprintf((char*)sram + 16 + n - 1, "rootrw=1") + 1;
     sram[11] = n;
     unsigned crc = ip64_env_crc32(sram + 16, n);
     for (int i = 0; i < 4; ++i) sram[12+i] = crc >> (24 - 8*i);
   }
 
-  void attach(const char *path) {
-    environment();
+  void attach(const char *path, bool writable) {
+    environment(writable);
     std::ifstream file(path);
     std::string name;
     if (!(file >> name >> root) || name != "root" || !(file >> name >> user) ||

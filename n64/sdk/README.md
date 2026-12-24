@@ -100,7 +100,7 @@ Run the following commands in the IRIX shell. Use a new directory so
 that the example makefile can clean its intermediate files safely.
 
 ```sh
-PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+PATH=/usr/bin:/usr/sbin:/usr/bsd:/sbin:/usr/lib
 ROOT=
 TOOLROOT=
 TMPDIR=/var

@@ -96,7 +96,7 @@ sdk-rootfs sdk-test-rootfs: $(EFSCAT)
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(MULTI_INPUTS) dev-rom
 	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-%,$@),1,0) MKFS_EFS=$(MKFS_EFS) \
 	    ZRAM_TEST=$(if $(filter zram-%,$@),1,0) \
-	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/irix-dev.unix \
+	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/irix-dev.unix EOE_ROOT=$(EOE_ROOT) \
 	    MULTI_FILES="$(NET_CONFIG) $(NET_TOOLS) $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^)" \
 	    DISK=$(DEV_DISK)
 	$(if $(filter sdk-%,$@),$(EFSCAT) --space $(SDK_DIR)/$(DEV_DISK).efs)
@@ -120,6 +120,12 @@ ares-romfs: ido-rom ido-rootfs ares-tools $(MKFS_EFS) $(EFSCAT)
 
 ares-dev: dev-test-rootfs
 ares-sdk: sdk-test-rootfs
+.PHONY: ares-commands ares-sdk-commands
+ares-commands: ido-rom $(EFS_DIR)/multi-test.efs
+ares-sdk-commands: sdk-test-rootfs
+ares-commands ares-sdk-commands: ares-tools
+	$(MAKE) -f n64/ares/Makefile commands ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
+	    $(if $(filter ares-sdk-commands,$@),ARES_IMAGE=irix-dev EFS=$(SDK_DIR)/test.efs,ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
 .PHONY: ares-zram
 ares-zram: zram-test-rootfs ares-tools
 	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev DEV=out/dev/zram \

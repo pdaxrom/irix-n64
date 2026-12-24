@@ -258,7 +258,7 @@ The VR4300 interrupt mask only protects the CPU. While the flash driver owns PI,
 For N64 SDK 2.0L with IDO 7.1 or MIPSpro 7.30, follow the [SDK cartridge and compiler
 guide](sdk/README.md). The instructions below use the standard cartridge kit.
 
-Install the Expansion Pak for 8 MiB total RDRAM. Allow 12 MiB free in ROMFS for the default pair. Keep the USB Ethernet link private and have the [login credentials](ip64/console.md#build-and-boot) ready. The minimal `make ido-cart-kit` and native kits need 6 MiB and give direct shell access on UART.
+Install the Expansion Pak for 8 MiB total RDRAM. Allow 15 MiB free in ROMFS for the default pair. Keep the USB Ethernet link private and have the [login credentials](ip64/console.md#build-and-boot) ready. The minimal `make ido-cart-kit` and native kits need 6 MiB and give direct shell access on UART.
 
 Run `make` for the local build. For the native build, run `make native INDY=user@indy` and use `out/n64cart` in the first `cd` below. With the native kernel and rootfs already cached, `make native-cart-kit` works offline. The following commands assume an initialized cartridge in USB ROMFS mode. Stop if either name already exists. Keep the existing manager, firmware and configuration. Do not format the cartridge or write a raw flash image.
 
@@ -400,7 +400,7 @@ The three static IRIX 6.2 executables come directly from the Indy. The table rec
 
 The root also includes four static utilities (`cat`, `grep`, `sed`, `expr`) and six dynamically linked utilities (`ls`, `uname`, `stty`, `wc`, `echo`, `date`). All ten come from the Indy's `/sbin`. The image includes its o32 MIPS II `/lib/libc.so.1` and `/lib/rld`. The `/usr/bin` and `/usr/lib` links avoid duplicating these files. The test uses absolute paths so shell builtins cannot stand in for installed executables.
 
-The image supplies `/etc/init -> ../sbin/init`, `/bin -> sbin`, a single-user inittab, UTC and the Indy's `/etc/ioctl.syscon`. Supplying the console settings avoids an attempt to recreate them on read-only EFS. The three console names in `/dev` resolve to one `/hw/console` vertex. With writable EFS the stock IRIX 6.2 init can replace those links with the `cn` character device. On subsequent read-only boots IP64 allows writing to that console (58, 0) while keeping the underlying filesystem read-only.
+The image supplies `/etc/init -> ../sbin/init`, `/bin -> sbin`, a single-user inittab, UTC and the Indy's `/etc/ioctl.syscon`. Supplying the console settings avoids an attempt to recreate them on read-only EFS. The three console names in `/dev` resolve to one `/hw/console` vertex. With writable EFS the stock IRIX 6.2 init can replace those links with the `cn` character device. On subsequent read-only boots IP64 allows opening the existing console (58, 0) for output, including shell redirection with `O_CREAT`. The filesystem still checks access permissions. This lets `init` start the services that redirect output to `/dev/console` while the root stays read-only.
 
 **Use the single-user images on a trusted test console only.** There is no password database or authenticated login. The installed init creates utmp and utmpx under `/var/adm`, warns about the missing account database, enters single-user mode and falls back from the absent csh to the installed sh. This path skips sulogin. The network image starts Proclaim during sysinit.
 

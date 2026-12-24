@@ -3,7 +3,7 @@
 @@ -1,9 +1,41 @@
  none
 -8192 256
-+20480 256
++26624 256
  d--755 0 0
 +    unix ---400 0 0 unix
 +    proc d--755 0 0
@@ -76,16 +76,22 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -23,10 +81,42 @@
+@@ -27,10 +85,51 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
++        libmalloc.so ---644 0 0 cmd/libmalloc.so
++        libcrypt.so ---644 0 0 cmd/libcrypt.so
++        libcurses.so ---644 0 0 cmd/libcurses.so
++        libgen.so ---644 0 0 cmd/libgen.so
++        libw.so ---644 0 0 cmd/libw.so
 +        iaf d--755 0 0
 +            scheme ---755 0 3 login
 +        $
          rld ---755 0 0 /lib/rld
      $
      usr d--755 0 0
++        tmp l--777 0 0 ../var/tmp
 +        sbin l--777 0 0 ../sbin
 +        share d--755 0 0
 +            lib d--755 0 0
@@ -107,6 +113,9 @@
 +            $
 +        $
 +        bsd d--755 0 0
++            clear ---755 0 0 cmd/clear
++            head ---755 0 0 cmd/head
++            which ---755 0 0 cmd/which
 +            logger ---755 0 0 logger
 +            hostname ---755 0 0 hostname
 +        $
@@ -119,10 +128,61 @@
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -36,6 +126,20 @@
+@@ -40,6 +139,71 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
++        basename ---755 0 0 cmd/basename
++        chmod ---755 0 0 cmd/chmod
++        chown ---755 0 0 cmd/chown
++        csh ---755 0 0 cmd/csh
++        dd ---755 0 0 cmd/dd
++        env ---755 0 0 cmd/env
++        find ---755 0 0 cmd/find
++        ln ---755 0 0 cmd/ln
++        mkdir ---755 0 0 cmd/mkdir
++        pwd ---755 0 0 cmd/pwd
++        rm ---755 0 0 cmd/rm
++        tar ---755 0 0 cmd/tar
++        test ---755 0 0 cmd/test
++        touch ---755 0 0 cmd/touch
++        who ---755 0 0 cmd/who
++        xargs ---755 0 0 cmd/xargs
++        cksum ---755 0 0 cmd/cksum
++        cmp ---755 0 0 cmd/cmp
++        cut ---755 0 0 cmd/cut
++        diff ---755 0 0 cmd/diff
++        dirname ---755 0 0 cmd/dirname
++        egrep ---755 0 0 cmd/egrep
++        ex ---755 0 0 cmd/ex
++        false ---755 0 0 cmd/false
++        fgrep ---755 0 0 cmd/fgrep
++        id ---755 0 0 cmd/id
++        logname ---755 0 0 cmd/logname
++        more ---755 0 0 cmd/more
++        nawk ---755 0 0 cmd/nawk
++        od ---755 0 0 cmd/od
++        passwd -ug755 0 3 cmd/passwd
++        pfmt ---755 0 0 cmd/pfmt
++        printf ---755 0 0 cmd/printf
++        rmdir ---755 0 0 cmd/rmdir
++        sort ---755 0 0 cmd/sort
++        tail ---755 0 0 cmd/tail
++        tee ---755 0 0 cmd/tee
++        tput ---755 0 0 cmd/tput
++        tr ---755 0 0 cmd/tr
++        true ---755 0 0 cmd/true
++        tty ---755 0 0 cmd/tty
++        uniq ---755 0 0 cmd/uniq
++        whoami ---755 0 0 cmd/whoami
++        gzip ---755 0 0 cmd/gzip
++        awk l--777 0 0 nawk
++        chgrp l--777 0 0 chown
++        cp l--777 0 0 ln
++        mv l--777 0 0 ln
++        gunzip l--777 0 0 gzip
++        vi l--777 0 0 ex
++        view l--777 0 0 ex
 +        getty ---755 0 0 getty
 +        su ---755 0 0 su
 +        login l--777 0 0 ../lib/iaf/scheme
@@ -140,3 +200,13 @@
          init ---755 0 0 init
          sh ---755 0 0 /sbin/sh
          sulogin ---755 0 0 /sbin/sulogin
+@@ -63,8 +227,7 @@
+     bin l--777 0 0 sbin
+     romfs d--755 0 0
+     $
+-    tmp d--777 0 0
+-    $
++    tmp l--777 0 0 var/tmp
+     var d--755 0 0
+         adm d--755 0 0
+         $

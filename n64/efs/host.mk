@@ -73,21 +73,22 @@ $(TELNET_CONFIG): $(OUT)/multi-root/%: orig/eoe/cmd/bsd/% n64/efs/host.mk
 MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf network) $(TELNET_CONFIG) \
     $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
     orig/eoe/cmd/login/login.dfl orig/eoe/cmd/initpkg/init.d/sysetup
+include n64/efs/commands.mk
 MONITOR_TERMS = $(addprefix usr/share/lib/terminfo/,v/vt100 x/xterm a/ansi d/dumb)
-MONITOR_FILES = sbin/df usr/bin/du $(MONITOR_TERMS)
-MONITOR_ROOT = $(IRIX_ROOT)
-ifneq ($(words $(wildcard $(addprefix $(IRIX_ROOT)/,$(MONITOR_FILES)))),$(words $(MONITOR_FILES)))
-MONITOR_ROOT = out/dev/tools
-.PHONY: efs-monitor-files
-efs-monitor-files:
-	$(MAKE) -f n64/dev/host.mk monitor-files MONITOR_FILES="$(MONITOR_FILES)"
-MULTI_INPUTS += efs-monitor-files
+EOE_FILES = sbin/df usr/bin/du $(MONITOR_TERMS) $(CMD_FILES)
+EOE_ROOT = $(IRIX_ROOT)
+ifneq ($(words $(wildcard $(addprefix $(IRIX_ROOT)/,$(EOE_FILES)))),$(words $(EOE_FILES)))
+EOE_ROOT = out/dev/tools
+.PHONY: efs-eoe-files
+efs-eoe-files:
+	$(MAKE) -f n64/dev/host.mk eoe-files EOE_FILES="$(EOE_FILES)"
+MULTI_INPUTS += efs-eoe-files
 endif
-TERMINFO_FILES = $(addprefix $(MONITOR_ROOT)/,$(MONITOR_TERMS))
+TERMINFO_FILES = $(addprefix $(EOE_ROOT)/,$(MONITOR_TERMS))
 MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login su suattr n64input ps kill killall mount mntproc \
     hostname syslogd logger mknod ntpdate inetd telnetd hinv top) \
-    $(MONITOR_ROOT)/sbin/df $(MONITOR_ROOT)/usr/bin/du
-MULTI_GEOMETRY = 20480 256 1 32 511 1 1
+    $(EOE_ROOT)/sbin/df $(EOE_ROOT)/usr/bin/du
+MULTI_GEOMETRY = 26624 256 1 32 511 1 1
 MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))
 .PHONY: multi-rootfs
 multi-rootfs: $(EFS_DIR)/multi.efs
@@ -152,7 +153,7 @@ $(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): $(M
 	echo IP64 > "$$tmp/stamp"; echo 'is:s:initdefault:' > "$$tmp/inittab"; echo TZ=UTC0 > "$$tmp/TIMEZONE"; \
 	root=.; $(if $(filter %/init,$^),root=$$(cd "$(IRIX_ROOT)" && pwd -P); cp $(EFS_DIR)/init "$$tmp/init";) \
 	$(if $(filter route,$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
-	$(if $(filter terminals,$^),cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
+	$(if $(filter terminals,$^),$(stage_commands) cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
 	$(if $(filter %/init,$^),cp $(POWER_SCRIPTS) $(POWER_TOOLS) "$$tmp/"; cat n64/efs/inittab.power >> "$$tmp/inittab";) \
 	(cd "$$tmp" && SOURCE_DATE_EPOCH="$(EFS_EPOCH)" ../mkfs_efs -q -R "$$root" \
 	    image $(EFS_GEOMETRY) "$(CURDIR)/$(filter %.proto,$^)"); \
@@ -238,7 +239,12 @@ check-multi: multi-rootfs $(EFSCAT)
 	test "$$($(EFSCAT) "$$disk" /dev/conslog)" = log; \
 	test "$$($(EFSCAT) "$$disk" /etc/mtab)" = ../var/mtab; \
 	test "$$($(EFSCAT) "$$disk" /usr/share/lib/terminfo/x/xterm-256color)" = xterm; \
-	for file in $(MONITOR_TERMS); do $(EFSCAT) "$$disk" "/$$file" | cmp - "$(MONITOR_ROOT)/$$file"; done; \
+	for file in $(MONITOR_TERMS); do $(EFSCAT) "$$disk" "/$$file" | cmp - "$(EOE_ROOT)/$$file"; done; \
+	for file in $(CMD_FILES); do \
+	    case "$$file" in usr/bsd/*) path=$$file;; */lib*so) path=lib/$${file##*/};; *) path=sbin/$${file##*/};; esac; \
+	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$(EOE_ROOT)/$$file"; \
+	done; \
+	test "$$($(EFSCAT) "$$disk" /tmp)" = var/tmp; \
 	test "$$($(EFSCAT) "$$disk" /dev/ptc)" = ../var/ptc; \
 	for i in 0 1 2 3; do \
 	    test "$$($(EFSCAT) "$$disk" /dev/ttyq$$i)" = ../var/ttyq$$i; \
@@ -256,4 +262,4 @@ check-multi: multi-rootfs $(EFSCAT)
 	        *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
 	done; \
-	echo 'PASS multi.efs kernel, accounts, consoles, input, procfs, process utilities, sysetup, hostname, logging, ntpdate and Telnet'
+	echo 'PASS multi.efs kernel, accounts, consoles, commands, input, procfs, process utilities, sysetup, hostname, logging, ntpdate and Telnet'

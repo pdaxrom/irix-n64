@@ -14,7 +14,7 @@ shasum -a 256 -c SHA256SUMS
 ```
 
 Install the two files `irix.z64` and `irix.efs` in the cartridge ROMFS
-root. The 10 MiB read-only EFS contains the matching unstripped `/unix`,
+root. The 13 MiB EFS (read-only by default) contains the matching unstripped `/unix`,
 so keep the pair together. EFS stays on flash. The kernel allocates
 pages for [writable /var](../README.md#writable-var) as needed.
 
@@ -36,6 +36,13 @@ and enter the root password on UART. SGI's `sulogin` invokes `/bin/su -`
 to start the shell. The image installs `su` without a setuid bit.
 The minimal `make ido-rootfs` and `make net-rootfs` test images keep
 the direct UART shell and TV mirror.
+
+Keep startup redirections on `/dev/console`. After a writable boot, SGI
+`init` can replace the link to `/hw/console` with a device node. Opening
+both names concurrently through distinct device nodes can leave the SGI
+console driver (`irix/kern/io/cn.c`) without its underlying stream when
+one closes. The kernel supports redirecting output to the
+existing `/dev/console` node even after switching back to read-only EFS.
 
 The login shell reads [`/etc/profile`](../efs/multi/profile) on both
 consoles. It runs `/sbin/stty intr '^C'` on the current terminal,
@@ -62,6 +69,43 @@ failed audit write. The shell is `/sbin/sh`. The IP64 build calls SGI's
 `LOGNAME`, `SHELL` and `PATH`. The default root path includes `/usr/etc`
 for commands such as `ping` and `ifconfig`. The regular user path omits
 that directory.
+
+## Console commands
+
+The standard, compiler and SDK images share the [IRIX tools](../efs/commands.mk).
+Use `which -a ls` to list all matches in the current path. The SGI `which`
+script runs under `/bin/csh` and lives in `/usr/bsd`. Keep that directory
+in `PATH` when setting up the compiler.
+
+| Task | Commands |
+| --- | --- |
+| Accounts and sessions | `passwd`, `id`, `whoami`, `who`, `logname`, `tty` |
+| Shell and terminal | `csh`, `env`, `which`, `test`, `true`, `false`, `clear`, `tput` |
+| Files and permissions | `pwd`, `mkdir`, `rmdir`, `cp`, `mv`, `rm`, `ln`, `touch`, `chmod`, `chown`, `chgrp`, `find`, `xargs`, `basename`, `dirname` |
+| Editing and paging | `vi`, `view`, `ex`, `more` |
+| Text and comparisons | `awk` (`nawk`), `egrep`, `fgrep`, `head`, `tail`, `sort`, `uniq`, `tr`, `cut`, `tee`, `printf`, `pfmt`, `diff`, `cmp` |
+| Archives and binary data | `tar`, `gzip`, `gunzip`, `dd`, `od`, `cksum` |
+
+Both `/tmp` and `/usr/tmp` point to `/var/tmp`. At boot, `init` creates
+that directory with mode 1777 on the RAM disk. It is writable even with
+a read-only root. Temporary files share the space used by logs and DHCP.
+Check `df -k /var` before editing large files. Save persistent work on
+a writable EFS and use `halt` before turning off power.
+
+### Change a password
+
+Boot with [`rootrw=1`](bootenv.md) and use the TV or UART console.
+Run `passwd` as the account owner and enter the old password, then the
+new one twice. As root, run `passwd user` to change the other account.
+The IRIX 6.2 password format uses the first eight characters. Use
+`passwd -s` to check the current account's status. Run `sync` and
+log in again to verify the change.
+
+The change updates `/etc/shadow` on this EFS. The Mac file
+`out/macos-efs/accounts/passwords` still lists the initial passwords.
+Installing a newly built root replaces the on-cartridge password database.
+After a clean shutdown you can boot this same EFS with `rootrw=0` and
+use the new password.
 
 ## Telnet login
 
@@ -195,8 +239,8 @@ Run `ps` for the current terminal or `ps -ef` for a full listing. The
 SGI `ps` and `killall` sources build unchanged against the 6.5 procfs
 headers. Both commands read `/proc/pinfo`. The [libc overlay](../user/mac_util.patch)
 uses SGI's local label lookup because the o32 runtime lacks the name
-service client. The image installs `ps` without setgid because the
-optional device cache under `/tmp` is on read-only EFS.
+service client. The image installs `ps` without setgid. Its
+optional device cache under `/tmp` is volatile.
 
 `kill` is a shell builtin. The external `/usr/bin/kill` is SGI's
 `kill.sh` script and invokes the same builtin. Use `kill -15 PID` to

@@ -99,17 +99,18 @@ $(D)/inst $(D)/product: $(D)/%: n64/dev/%.c
 	    $(CC) -Wall -Wextra -std=gnu11 -O2 $< -o "$$tmp"; mv "$$tmp" "$@"
 
 include n64/efs/power.mk
+include n64/efs/commands.mk
 
 ifneq ($(MULTI_PROTO),)
 # Keep the installer tree independent of irix-root. The shared prototype
 # takes absolute paths from that tree and relative paths from the staging area.
 ifeq ($(WITH_N64),1)
-# The SDK and system utilities fit in 30 MiB. EFS uses 512-byte blocks.
+# EFS uses 512-byte blocks.
 # The 128 MiB ares cartridge reserves 136 KiB for firmware and ROMFS
 # metadata plus one 4 KiB sector to exercise a fragmented root image.
-SDK_MIN_KB := 30720
+SDK_MIN_KB := 32768
 export SDK_ROOTFS_KB ?= $(SDK_MIN_KB)
-GEOMETRY := $$((SDK_ROOTFS_KB * 2)) 448 1 32 511 1 1
+GEOMETRY := $$((SDK_ROOTFS_KB * 2)) 640 1 32 511 1 1
 .PHONY: check-sdk-size
 image: check-sdk-size
 check-sdk-size:
@@ -120,10 +121,11 @@ check-sdk-size:
 	    echo 'SDK_ROOTFS_KB must be a multiple of 4 from $(SDK_MIN_KB) to 130932 KiB' >&2; exit 1; \
 	fi
 else
-GEOMETRY := 51200 768 1 32 511 1 1
+GEOMETRY := 55296 768 1 32 511 1 1
 endif
 MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping
 define stage_multi
+$(stage_commands) \
 cp $(MULTI_FILES) "$$tmp/"; \
 cp $(KERNEL) "$$tmp/unix"; \
 (cd "$$tmp/root"; cp sbin/init sbin/sleep sbin/sync sbin/uadmin etc/TIMEZONE ..); \
@@ -133,13 +135,13 @@ endef
 endif
 
 # Supply unmodified o32 tools when the saved Indy tree predates them.
-.PHONY: power-tools monitor-files
-monitor-files: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
+.PHONY: power-tools eoe-files
+eoe-files: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(D)/tools.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
-	(cd "$$tmp"; mkdir -p $(dir $(MONITOR_FILES)); \
+	(cd "$$tmp"; mkdir -p $(sort $(dir $(EOE_FILES))); \
 	    "$(abspath $(D))/inst" "$(abspath $(MEDIA))/base/eoe.idb" \
-	        "$(abspath $(MEDIA))/base/eoe.sw" $(MONITOR_FILES)); \
+	        "$(abspath $(MEDIA))/base/eoe.sw" $(EOE_FILES)); \
 	mkdir -p $(D)/tools; cp -R "$$tmp"/. $(D)/tools/
 
 power-tools: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
@@ -160,7 +162,7 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
 	    mkdir -p dev hw romfs etc lib lib32 sbin sdk var usr/bin usr/etc usr/sbin usr/lib usr/lib32 usr/include/sys; \
 	    load() { pkg="$(abspath $(MEDIA))/$$1"; part=$$2; shift 2; "$(abspath $(D))/inst" "$$pkg.idb" "$$pkg.$$part" "$$@"; }; \
 	    load base/eoe sw etc/ioctl.syscon $(MULTI_BASE) $(SDK_BASE) $(addprefix sbin/,$(TOOLS)) \
-	        lib/libc.so.1 lib/libmalloc.so lib32/libc.so.1 usr/lib/libgen.so usr/lib32/libgen.so \
+	        lib/libc.so.1 lib/libmalloc.so lib32/libc.so.1 $(if $(MULTI_PROTO),,usr/lib/libgen.so) usr/lib32/libgen.so \
 	        usr/lib32/libmalloc.so usr/include/standards.h usr/include/string.h \
 	        $(addprefix usr/include/sys/,$(addsuffix .h,$(SYS))); \
 	    load base/eoe hdr $(addprefix usr/include/,$(addsuffix .h,$(INC))); \
@@ -177,8 +179,10 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
 	    for dev in syscon systty; do ln -s console dev/$$dev; done; \
 	    for tool in cp mv; do ln -s ln sbin/$$tool; done; \
 	    for tool in $(TOOLS) cp mv; do ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
-	    $(if $(MULTI_PROTO),for tool in df du hinv top; do ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
-	        for tool in df top; do ln -s ../../sbin/$$tool usr/sbin/$$tool; done;) \
+	    $(if $(MULTI_PROTO),for tool in df du hinv top ps kill killall awk chgrp vi view $(CMD_BIN) $(filter-out $(TOOLS),$(CMD_SBIN)); do \
+	            ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
+	        for tool in df top gzip gunzip; do ln -s ../../sbin/$$tool usr/sbin/$$tool; done; \
+	        for lib in $(CMD_LIB); do ln -s ../../lib/$$lib usr/lib/$$lib; done;) \
 	    for tool in cc ld as ar nm size strip; do ln -s ../lib/driverwrap usr/bin/$$tool; done; \
 	    for tool in cc as; do ln -s driver usr/lib/$$tool; done; \
 	    for lib in lib lib32; do ln -s ../../$$lib/libc.so.1 usr/$$lib/libc.so.1; ln -s libc.so.1 usr/$$lib/libc.so; done; \

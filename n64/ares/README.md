@@ -87,6 +87,8 @@ Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latc
 
 ```sh
 make -j6 ares-initstate ares-sdk-initstate
+make -j6 ares-commands ares-sdk-commands
+make ares-sdk-commands COMPILER=mipspro73
 make -j6 ares-sdk-multi ARES_VIDEO=320x240 ARES_DEPTH=16
 make -j6 ares-multi
 make ares-multi ARES_VIDEO=640x480 ARES_DEPTH=32
@@ -100,6 +102,15 @@ The full test boots the same ROM in four combinations of `320x240` or
 `kernname=/unix`, `videotiming` and `videodepth` in the
 [SRAM record](../ip64/bootenv.md). It checks VI pitch, depth, scaling,
 border pixels and both origins during interlaced output.
+
+The `commands` targets run the same checks against the standard and SDK
+test images. The guest logs in on UART as `user`, changes its own password
+and exercises the [console utilities](../ip64/console.md#console-commands).
+After a clean halt the emulator saves its temporary NOR contents, boots
+that copy read-only and verifies the new login, services and EFS write
+protection. The tests use separate accounts and discard the NOR copy.
+UART logs and traces are next to each `test.efs` or `multi-test.efs` as
+`commands-{rw,ro}.{log,trace}`.
 
 The two `initstate` targets each pack one EFS and boot it three times.
 The first run omits the key. The next two supply `initstate=s` and

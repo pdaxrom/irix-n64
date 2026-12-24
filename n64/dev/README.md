@@ -40,9 +40,9 @@ libraries is present. Keep the media, generated images and binaries local.
 | Command | Output or test |
 | --- | --- |
 | `make dev-rom` | `out/irix-dev.z64` and matching `out/irix-dev.elf` |
-| `make dev-rootfs` | Development ROM and `out/dev/ido71/irix.efs`, 25 MiB |
+| `make dev-rootfs` | Development ROM and `out/dev/ido71/irix.efs`, 27 MiB |
 | `make ares-dev` | Build both images and run the native IRIX tests |
-| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs` including SDK 2.0L, 30 MiB by default |
+| `make sdk-rootfs` | Development ROM and `out/dev/sdk20l/irix.efs` including SDK 2.0L, 32 MiB by default |
 | `make ares-sdk` | Build the development kernel and SDK image, compile and test three ROMs |
 | `make ares-sdk ARES_INITSTATE=s` | Compile and boot the same three ROMs from single-user mode |
 | `make ares-sdk-initstate` | Check default, single-user and level 2 startup using one SDK filesystem |
@@ -91,28 +91,28 @@ out/macos-efs/efscat --space out/dev/sdk20l/irix.efs
 ```
 
 The build prints the same report automatically. The setting also applies
-to `sdk-test-rootfs`, `ares-sdk`, `ares-sdk-initstate` and `ares-sdk-multi`.
-Repeat it on each invocation or export it in your shell. The 25 MiB non-SDK
+to `sdk-test-rootfs`, `ares-sdk`, `ares-sdk-initstate`, `ares-sdk-multi`
+and `ares-sdk-commands`.
+Repeat it on each invocation or export it in your shell. The 27 MiB non-SDK
 profile, standard root, RAM disk and compressed swap are independent.
 
-The table uses IDO 7.1. In the same build, MIPSpro left 342 KiB free on
-the 30 MiB SDK image and 18,702 KiB on the 48 MiB image. The 25 MiB
-MIPSpro image without the SDK had 634 KiB free.
+These measurements include the [console commands](../ip64/console.md#console-commands).
+The default SDK image is intended for compilation under `/var`. Choose
+48 MiB when saving projects on writable EFS. Free space varies with the
+kernel build and EFS rounds the inode count to whole blocks per group.
 
-| SDK_ROOTFS_KB | Image size | Free in this build | Free inodes |
-| ---: | ---: | ---: | ---: |
-| 30720 (default) | 30 MiB | 569 KiB | 53 |
-| 32768 | 32 MiB | 2609 KiB | 85 |
-| 40960 | 40 MiB | 10769 KiB | 213 |
-| 49152 | 48 MiB | 18929 KiB | 341 |
-| 57344 | 56 MiB | 27089 KiB | 469 |
+| SDK_ROOTFS_KB | Image size | IDO 7.1 free | MIPSpro 7.30 free | Free inodes |
+| ---: | ---: | ---: | ---: | ---: |
+| Without SDK | 27 MiB | 815 KiB | 589.5 KiB | 445 |
+| 32768 (default) | 32 MiB | 464 KiB | 237 KiB | 499 |
+| 49152 | 48 MiB | 16847.5 KiB | 16620.5 KiB | 243 |
 
-Use a decimal integer from 30720 to 130932 in multiples of 4 KiB.
+Use a decimal integer from 32768 to 130932 in multiples of 4 KiB.
 The upper bound comes from the empty 128 MiB ares cartridge with its
 firmware, ROMFS metadata and one fragmentation test sector. Check actual
 free space with `usb-romfs list` in USB ROMFS mode. A physical cartridge
 also needs room for the manager, kernel ROM, saves and your own files.
-Replacing a 30 MiB root with a 48 MiB root takes 18 MiB of additional
+Replacing a 32 MiB root with a 48 MiB root takes 16 MiB of additional
 ROMFS space. Keeping both requires a full 48 MiB free.
 
 EFS allocates complete cylinder groups of 511 sectors. Very small size
@@ -130,10 +130,12 @@ Keep `out/irix-dev.z64` with the EFS built by the same command. For
 example, install them in ROMFS as `irix-sdk.z64` and `irix-sdk.efs` and set
 `root=romfs://irix-sdk.efs` for that ROM in the [SRAM environment](../ip64/bootenv.md).
 Use SRAM 1 Mbit. The image includes the matching kernel ELF at `/unix`.
-Allow about 32 MiB for the default SDK pair or 50 MiB for a 48 MiB EFS,
+Allow about 34 MiB for the default SDK pair or 50 MiB for a 48 MiB EFS,
 plus space for saves and the ROMs you plan to build.
 
-The standard and development profiles share the same accounts. Keep the
+The standard and development profiles share the same initial accounts.
+Changes made with [`passwd`](../ip64/console.md#change-a-password) on a
+writable cartridge apply only to that EFS. Keep the
 host file `out/macos-efs/accounts/passwords` private. Boot with
 `initstate=2` or omit the setting to start normal services and log in on
 UART or TV. Keep the network private because Telnet sends passwords in
@@ -141,7 +143,7 @@ clear text. For a maintenance shell with more free memory, set
 `initstate=s` and enter the root password on UART.
 
 The root volume defaults to read-only. The EFS file on flash is
-uncompressed. `/tmp` points to `/var`, a separate sparse EFS in RAM with
+uncompressed. `/tmp` points to `/var/tmp` on a separate sparse EFS in RAM with
 a `DEV_VAR_KB=512` ceiling. The [RAM disk](../README.md#writable-var)
 compresses its data blocks by default in the development kernel. Use
 `make sdk-rootfs VAR_COMPRESS=0` to disable this. Files in RAM disappear
@@ -173,7 +175,7 @@ Work in a new directory on the RAM disk. This works even with
 `rootrw=0`. Enter the final `EOF` on a line of its own.
 
 ```sh
-PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+PATH=/usr/bin:/usr/sbin:/usr/bsd:/sbin:/usr/lib
 TMPDIR=/var
 export PATH TMPDIR
 mkdir /var/irixdev
@@ -264,7 +266,7 @@ at different times.
 
 The following runs used the same IP64 kernel, 320×240 RGBA16 video, USB,
 a compressed 512 KiB `/var` and 1 MiB of logical swap capped at 384 KiB
-of RAM. The native tests used a 25 MiB EFS and the SDK tests used 30 MiB.
+of RAM. These measurements predate the additional console utilities. The native tests used a 25 MiB EFS and the SDK tests used 30 MiB.
 To repeat a test in single-user mode, add `ARES_INITSTATE=s` to
 `make ares-dev COMPILER=mipspro73` or `make ares-sdk COMPILER=mipspro73`.
 
@@ -287,6 +289,12 @@ The three SDK ROMs matched byte for byte across these runs. Each passed
 the [ares boot checks](#nintendo-64-sdk-20l). A separate 48 MiB MIPSpro
 SDK image passed the default, `initstate=s` and `initstate=2` boot tests.
 The memory samples in the table come from ares.
+
+With the [console tools](../ip64/console.md#console-commands) installed,
+the 48 MiB MIPSpro image built all three SDK ROMs in multiuser mode in
+ares. The sampled minimum free memory was 120 KiB. The RAM disk used up
+to 200 KiB of backing and compressed swap used up to 128 KiB. All three
+ROMs matched the 32 MiB IDO build byte for byte and passed the boot tests.
 
 ### MIPSpro 7.30 on a physical N64
 
