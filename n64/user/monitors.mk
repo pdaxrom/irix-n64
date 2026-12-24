@@ -44,5 +44,11 @@ $(D)/sysget.o: $(LIBC)/src/sys/sysget.s orig/eoe/include/sys.s $(K)/sys/syscall.
 $(D)/top.elf: $(TOP_OBJ) $(D)/sysget.o
 $(D)/top.elf: EXTRA_LIB := $(LIB)/libcurses.a
 
-$(D)/hinv.o $(D)/devname.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
+$(D)/w.c: orig/eoe/cmd/bsd/w.c n64/user/w.patch | $(D)
+	install -m 644 $< $@
+	git apply --directory=$(D) --whitespace=error n64/user/w.patch
+$(D)/w.o: $(D)/w.c $(D)/compat/sys/procfs.h
+$(D)/w.elf: $(D)/w.o $(D)/sysget.o
+
+$(D)/hinv.o $(D)/devname.o $(D)/w.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
 	$(ICC) $(EXTRA) -I$(D)/compat $(CF) -c $(filter %.c,$^) -o $@

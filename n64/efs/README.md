@@ -64,7 +64,7 @@ the repository root. This reads the checked EFS superblock. Use
 | `ido-probe` | 1 MiB `probe.efs` with `/probe`, independent of installed binaries |
 | `ido-rootfs` | 4 MiB `irix.efs` and a separate copy of `init` for the debugger |
 | `net-rootfs` | 4 MiB `net.efs` for the USB Ethernet tests |
-| `rootfs` or `multi-rootfs` | 13 MiB `multi.efs` with DHCP, [boot time synchronization](../ip64/console.md#time-synchronization), TV, UART and [Telnet logins](../ip64/console.md#telnet-login), [procfs and process tools](../ip64/console.md#processes) and the kernel ELF |
+| `rootfs` or `multi-rootfs` | 13 MiB `multi.efs` with DHCP, [boot time synchronization](../ip64/console.md#time-synchronization), TV, UART and [Telnet logins](../ip64/console.md#telnet-login), [FTP](../ip64/console.md#ftp-file-transfers), [procfs and process tools](../ip64/console.md#processes) and the kernel ELF |
 | `multi-cart-kit` | Matching ROM and EFS in `multi-cart/` with `SHA256SUMS` |
 | `check-multi` | Compare the installed login files, tools and kernel against the build inputs |
 | `all` (default) or `cart-kit` | `n64cart/irix.z64`, `n64cart/irix.efs` and `n64cart/SHA256SUMS` |

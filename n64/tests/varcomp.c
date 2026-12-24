@@ -32,7 +32,7 @@ kmem_free(char *p, unsigned bytes)
 
 #include "varcomp.h"
 
-#define SIZE (VAR_BYTES - 2 * NBPC)
+#define SIZE (VAR_BYTES - NBPC)
 VC_STORE(varstore, SIZE, SIZE / NBPC, pages, &allocated);
 
 #define IP64_ZRAM_KB 64

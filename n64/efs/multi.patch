@@ -1,10 +1,12 @@
 --- a/root.proto
 +++ b/root.proto
-@@ -1,9 +1,41 @@
+@@ -1,9 +1,43 @@
  none
 -8192 256
 +26624 256
  d--755 0 0
++    root d--700 0 0
++    $
 +    unix ---400 0 0 unix
 +    proc d--755 0 0
 +    $
@@ -43,7 +45,7 @@
          console l--777 0 0 ../hw/console
          syscon l--777 0 0 console
          systty l--777 0 0 console
-@@ -12,6 +44,32 @@
+@@ -12,6 +46,34 @@
          zero l--777 0 0 ../hw/zero
      $
      etc d--755 0 0
@@ -51,6 +53,8 @@
 +        syslog.conf ---644 0 0 syslog.conf
 +        inetd.conf ---644 0 3 inetd.conf
 +        inetd.conf.sec ---644 0 3 inetd.conf.sec
++        ftpusers ---644 0 0 ftpusers
++        hosts ---644 0 0 hosts
 +        services ---644 0 3 services
 +        sys_id ---644 0 0 sys_id
 +        init.d d--755 0 0
@@ -76,7 +80,7 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -27,10 +85,51 @@
+@@ -27,10 +89,59 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -91,6 +95,10 @@
          rld ---755 0 0 /lib/rld
      $
      usr d--755 0 0
++        people d--755 0 0
++            user d--700 100 100
++            $
++        $
 +        tmp l--777 0 0 ../var/tmp
 +        sbin l--777 0 0 ../sbin
 +        share d--755 0 0
@@ -113,6 +121,9 @@
 +            $
 +        $
 +        bsd d--755 0 0
++            ftp ---755 0 0 cmd/ftp
++            uptime l--777 0 0 w
++            w ---755 0 0 w
 +            clear ---755 0 0 cmd/clear
 +            head ---755 0 0 cmd/head
 +            which ---755 0 0 cmd/which
@@ -121,6 +132,7 @@
 +        $
          etc d--755 0 0
 +            inetd ---755 0 0 inetd
++            ftpd ---755 0 0 cmd/ftpd
 +            inetd.conf l--777 0 0 ../../etc/inetd.conf
 +            telnetd ---755 0 0 telnetd
 +            ntpdate ---755 0 0 ntpdate
@@ -128,7 +140,7 @@
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -40,6 +139,71 @@
+@@ -40,6 +151,71 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
@@ -200,7 +212,7 @@
          init ---755 0 0 init
          sh ---755 0 0 /sbin/sh
          sulogin ---755 0 0 /sbin/sulogin
-@@ -63,8 +227,7 @@
+@@ -63,8 +239,7 @@
      bin l--777 0 0 sbin
      romfs d--755 0 0
      $

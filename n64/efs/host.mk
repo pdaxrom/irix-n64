@@ -63,14 +63,20 @@ ido-rootfs: $(EFS_DIR)/irix.efs
 ido-net-rootfs: $(EFS_DIR)/net.efs
 ido-probe: $(EFS_DIR)/probe.efs
 
-# Install just the SGI telnet service, with its matching capability set.
-TELNET_CONFIG = $(addprefix $(OUT)/multi-root/,inetd.conf inetd.conf.sec services)
-$(TELNET_CONFIG): $(OUT)/multi-root/%: orig/eoe/cmd/bsd/% n64/efs/host.mk
+# Use the SGI services and their matching capability sets.
+INET_CONFIG = $(addprefix $(OUT)/multi-root/,inetd.conf inetd.conf.sec services)
+$(INET_CONFIG): $(OUT)/multi-root/%: orig/eoe/cmd/bsd/% n64/efs/host.mk
 	mkdir -p $(@D)
-	grep '^telnet[[:space:]]' $< > $@
-	test "$$(wc -l < $@)" -eq 1
+	grep -E '^(ftp|ftp-data|telnet)[[:space:]]' $< > $@
+	test "$$(wc -l < $@)" -eq $(if $(filter services,$*),3,2)
 
-MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf network) $(TELNET_CONFIG) \
+$(OUT)/multi-root/hosts: orig/eoe/cmd/bsd/hosts n64/efs/host.mk
+	mkdir -p $(@D)
+	grep '^127\.0\.0\.1[[:space:]]' $< > $@
+
+MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf network) $(INET_CONFIG) \
+    $(OUT)/multi-root/hosts \
+    orig/eoe/cmd/bsd/ftpd/ftpusers \
     $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
     orig/eoe/cmd/login/login.dfl orig/eoe/cmd/initpkg/init.d/sysetup
 include n64/efs/commands.mk
@@ -86,7 +92,7 @@ MULTI_INPUTS += efs-eoe-files
 endif
 TERMINFO_FILES = $(addprefix $(EOE_ROOT)/,$(MONITOR_TERMS))
 MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login su suattr n64input ps kill killall mount mntproc \
-    hostname syslogd logger mknod ntpdate inetd telnetd hinv top) \
+    hostname syslogd logger mknod ntpdate inetd telnetd hinv top w) \
     $(EOE_ROOT)/sbin/df $(EOE_ROOT)/usr/bin/du
 MULTI_GEOMETRY = 26624 256 1 32 511 1 1
 MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))
@@ -241,9 +247,11 @@ check-multi: multi-rootfs $(EFSCAT)
 	test "$$($(EFSCAT) "$$disk" /usr/share/lib/terminfo/x/xterm-256color)" = xterm; \
 	for file in $(MONITOR_TERMS); do $(EFSCAT) "$$disk" "/$$file" | cmp - "$(EOE_ROOT)/$$file"; done; \
 	for file in $(CMD_FILES); do \
-	    case "$$file" in usr/bsd/*) path=$$file;; */lib*so) path=lib/$${file##*/};; *) path=sbin/$${file##*/};; esac; \
+	    case "$$file" in usr/bsd/*|usr/etc/*) path=$$file;; */lib*so) path=lib/$${file##*/};; *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$(EOE_ROOT)/$$file"; \
 	done; \
+	test "$$($(EFSCAT) "$$disk" /usr/bsd/uptime)" = w; \
+	$(EFSCAT) "$$disk" /etc/ftpusers | grep -qx root; \
 	test "$$($(EFSCAT) "$$disk" /tmp)" = var/tmp; \
 	test "$$($(EFSCAT) "$$disk" /dev/ptc)" = ../var/ptc; \
 	for i in 0 1 2 3; do \
@@ -258,8 +266,8 @@ check-multi: multi-rootfs $(EFSCAT)
 	done; \
 	for file in $(MULTI_TOOLS); do \
 	    case "$$file" in */login) path=lib/iaf/scheme;; */mntproc) path=etc/mntproc;; \
-	        */hostname|*/logger) path=usr/bsd/$${file##*/};; */syslogd|*/ntpdate|*/inetd|*/telnetd) path=usr/etc/$${file##*/};; \
+	        */hostname|*/logger|*/w) path=usr/bsd/$${file##*/};; */syslogd|*/ntpdate|*/inetd|*/telnetd) path=usr/etc/$${file##*/};; \
 	        *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
 	done; \
-	echo 'PASS multi.efs kernel, accounts, consoles, commands, input, procfs, process utilities, sysetup, hostname, logging, ntpdate and Telnet'
+	echo 'PASS multi.efs kernel, accounts, consoles, commands, input, procfs, process utilities, sysetup, hostname, logging, ntpdate, Telnet, FTP and uptime'

@@ -89,6 +89,7 @@ Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latc
 make -j6 ares-initstate ares-sdk-initstate
 make -j6 ares-commands ares-sdk-commands
 make ares-sdk-commands COMPILER=mipspro73
+make -j6 ares-ftp ares-sdk-ftp COMPILER=mipspro73 SDK_ROOTFS_KB=49152
 make -j6 ares-sdk-multi ARES_VIDEO=320x240 ARES_DEPTH=16
 make -j6 ares-multi
 make ares-multi ARES_VIDEO=640x480 ARES_DEPTH=32
@@ -111,6 +112,17 @@ that copy read-only and verifies the new login, services and EFS write
 protection. The tests use separate accounts and discard the NOR copy.
 UART logs and traces are next to each `test.efs` or `multi-test.efs` as
 `commands-{rw,ro}.{log,trace}`.
+
+The `ftp` targets use the IRIX client and the server launched by `inetd`
+on guest loopback. No FTP traffic leaves the emulator. The test logs in
+as `user`, uploads a binary to `/var/tmp` on read-only boots and to
+`/usr/people/user` on writable boots, lists it, retrieves it, checks it
+with `cmp` and removes it. Data transfers use active FTP. The client
+also requests a passive listener and checks for a 227 reply. The UART
+session checks both home directories, `uptime`, `w`, `who` and the
+inode counts while creating and removing 48 files in `/var/tmp`. The test
+requires zero flash writes on a read-only boot and a clean halt after
+the writable run. See `ftp-{ro,rw}.{log,trace}` beside each test EFS.
 
 The two `initstate` targets each pack one EFS and boot it three times.
 The first run omits the key. The next two supply `initstate=s` and

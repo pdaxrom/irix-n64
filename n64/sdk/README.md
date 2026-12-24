@@ -194,9 +194,11 @@ Save both your source and the ROM before powering off.
 
 ## Common problems
 
-* **No space left** — check where the output goes. Clean saved build
-  products from `/var`, increase `SDK_ROOTFS_KB` for more space inside
-  EFS, or free ROMFS space for standalone ROMs. These are separate limits.
+* **No space left** — check `df -k /var` and `df -i /var`. The compiler
+  needs both data blocks and free inodes in `/tmp` (`/var/tmp`). Clean
+  old build directories or increase `DEV_VAR_KB` when building the ROM.
+  `SDK_ROOTFS_KB` controls space inside the root EFS. ROMFS free space
+  limits the size of standalone ROMs on the cartridge.
 * **Read-only file system** — build under `/var`. To write inside EFS,
   check for `EFS root mounted read-write` on UART after boot.
 * **Linker out of memory** — check `swap -l`, close unused sessions

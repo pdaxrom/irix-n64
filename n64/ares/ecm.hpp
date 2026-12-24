@@ -97,9 +97,16 @@ struct EchoPeer {
     static constexpr unsigned char reverse[] = {
       1,'1', 1,'2', 1,'0', 3,'1','9','2', 7,'i','n','-','a','d','d','r', 4,'a','r','p','a',0, 0,12, 0,1
     };
+    // ftpd tries to canonicalize the local hostname before its greeting.
+    static constexpr unsigned char iris[] = {4,'I','R','I','S',0, 0,1, 0,1};
+    bool local = std::getenv("IP64_FTP") && packet.size() == 54 + sizeof(iris) &&
+                 !std::memcmp(q + 12, iris, sizeof(iris));
     bool ptr = telnet.phase == TelnetClient::Login && packet.size() == 54 + sizeof(reverse) &&
                !std::memcmp(q + 12, reverse, sizeof(reverse));
-    if (ptr) {
+    if (local) {
+      expected = iris;
+      length = sizeof(iris);
+    } else if (ptr) {
       expected = reverse;
       length = sizeof(reverse);
     } else if (dns == 1 && (timeMode == TimeMode::Retry || timeMode == TimeMode::Offline)) {
@@ -110,7 +117,7 @@ struct EchoPeer {
         std::memcmp(ip + 16, dhcp >= 3 ? renewedDNS : dnsIP, 4) || word(udp + 2) != 53 ||
         word(udp + 4) != packet.size() - 34 || word(q + 4) != 1 ||
         std::memcmp(q + 12, expected, length)) fail("Unexpected DNS query");
-    bool missing = ptr && !telnet.root;
+    bool missing = local || (ptr && !telnet.root);
     put(q + 2, missing ? 0x8183 : 0x8180);
     put(q + 6, missing ? 0 : 1);
     put(udp + 2, word(udp));

@@ -120,12 +120,13 @@ ares-romfs: ido-rom ido-rootfs ares-tools $(MKFS_EFS) $(EFSCAT)
 
 ares-dev: dev-test-rootfs
 ares-sdk: sdk-test-rootfs
-.PHONY: ares-commands ares-sdk-commands
-ares-commands: ido-rom $(EFS_DIR)/multi-test.efs
-ares-sdk-commands: sdk-test-rootfs
-ares-commands ares-sdk-commands: ares-tools
-	$(MAKE) -f n64/ares/Makefile commands ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
-	    $(if $(filter ares-sdk-commands,$@),ARES_IMAGE=irix-dev EFS=$(SDK_DIR)/test.efs,ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
+CONSOLE_TESTS = ares-commands ares-sdk-commands ares-ftp ares-sdk-ftp
+.PHONY: $(CONSOLE_TESTS)
+ares-commands ares-ftp: ido-rom $(EFS_DIR)/multi-test.efs
+ares-sdk-commands ares-sdk-ftp: sdk-test-rootfs
+$(CONSOLE_TESTS): ares-tools
+	$(MAKE) -f n64/ares/Makefile $(lastword $(subst -, ,$@)) ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
+	    $(if $(filter ares-sdk-%,$@),ARES_IMAGE=irix-dev EFS=$(SDK_DIR)/test.efs,ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
 .PHONY: ares-zram
 ares-zram: zram-test-rootfs ares-tools
 	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev DEV=out/dev/zram \
@@ -404,6 +405,7 @@ CHECK = $(OUT)/patch-check
 check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd/telnetd n64/user/telnetd.patch
+	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd n64/user/w.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/suattr n64/user/suattr.patch
 	git apply --check --whitespace=error --directory=orig/irix/lib/libc/src/mls n64/user/mac_util.patch n64/user/mac_cleared.patch
 	mkdir -p $(CHECK)

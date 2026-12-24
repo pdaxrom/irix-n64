@@ -70,6 +70,11 @@ failed audit write. The shell is `/sbin/sh`. The IP64 build calls SGI's
 for commands such as `ping` and `ifconfig`. The regular user path omits
 that directory.
 
+Each account starts in its own directory on the EFS root. `root` owns
+`/root` and `user` owns `/usr/people/user`. Both directories have mode
+0700. Run `cd` to return home. With the default read-only root, work in
+`/var/tmp`. Boot with `rootrw=1` to save files in your home directory.
+
 ## Console commands
 
 The standard, compiler and SDK images share the [IRIX tools](../efs/commands.mk).
@@ -79,7 +84,8 @@ in `PATH` when setting up the compiler.
 
 | Task | Commands |
 | --- | --- |
-| Accounts and sessions | `passwd`, `id`, `whoami`, `who`, `logname`, `tty` |
+| Accounts and sessions | `passwd`, `id`, `whoami`, `who`, `w`, `uptime`, `logname`, `tty` |
+| File transfer | [`ftp`](#ftp-file-transfers) |
 | Shell and terminal | `csh`, `env`, `which`, `test`, `true`, `false`, `clear`, `tput` |
 | Files and permissions | `pwd`, `mkdir`, `rmdir`, `cp`, `mv`, `rm`, `ln`, `touch`, `chmod`, `chown`, `chgrp`, `find`, `xargs`, `basename`, `dirname` |
 | Editing and paging | `vi`, `view`, `ex`, `more` |
@@ -89,7 +95,7 @@ in `PATH` when setting up the compiler.
 Both `/tmp` and `/usr/tmp` point to `/var/tmp`. At boot, `init` creates
 that directory with mode 1777 on the RAM disk. It is writable even with
 a read-only root. Temporary files share the space used by logs and DHCP.
-Check `df -k /var` before editing large files. Save persistent work on
+Check `df -k /var` for space and `df -i /var` for free inodes. Save persistent work on
 a writable EFS and use `halt` before turning off power.
 
 ### Change a password
@@ -109,11 +115,11 @@ use the new password.
 
 ## Telnet login
 
-The multiuser image starts `/usr/etc/inetd` after Proclaim. The only
-configured service is Telnet on TCP port 23. The single-user images
-do not start a listener. **Telnet sends credentials and session data in
-clear text.** Use a trusted, isolated USB Ethernet link. Do not forward
-port 23 or reuse these passwords elsewhere.
+In multiuser mode the network script configures `lo0` and starts
+`/usr/etc/inetd` after Proclaim. It listens for Telnet on TCP port 23
+and FTP on TCP port 21. Single-user mode starts neither listener.
+**Both services send credentials and data in clear text.** Use a trusted,
+isolated USB Ethernet link. Keep the ports private and use unique passwords.
 
 On the TV or UART console, run `/usr/etc/ifconfig usbn0` and read the
 `inet` address. From the attached computer, substitute that address
@@ -151,6 +157,54 @@ The minimal kernel has SAT stubs. A connection can log
 Check `/var/adm/SYSLOG` for the separate login record with the client
 address and account.
 
+## FTP file transfers
+
+The standard, compiler and SDK images include the IRIX 6.2 o32 client
+`/usr/bsd/ftp` and server `/usr/etc/ftpd`. SGI's `inetd.conf` runs
+`ftpd -l` on demand. The original `/etc/ftpusers` denies FTP login to
+`root` and system accounts. There is no anonymous account.
+
+Find the N64 address with `/usr/etc/ifconfig usbn0`. From an FTP client on
+the attached computer, connect to that address as `user` and enter the
+password at the prompt. The session starts in `/usr/people/user`.
+Use binary mode for ROMs, executables and archives. For example, with a
+writable root, run the following commands at the FTP prompt.
+
+```text
+binary
+pwd
+put hello.c
+dir
+get hello.c copy.c
+bye
+```
+
+With `rootrw=0`, run `cd /var/tmp` before uploading. That space is
+limited and volatile. On a Mac with curl, an upload to the writable
+home directory and a download from it look like this.
+
+```sh
+curl --user user --upload-file hello.c ftp://192.168.2.2/hello.c
+curl --user user --output copy.c ftp://192.168.2.2/hello.c
+cmp hello.c copy.c
+```
+
+Replace the example address with the address from `ifconfig`. Use
+`ftp://192.168.2.2//var/tmp/hello.c` for an absolute path. IRIX 6.2
+supports PASV. Curl falls back to it when the server rejects EPSV.
+On physical hardware a download can stall. If the remote file is
+unchanged, resume the partial local copy with the same URL and `-C -`.
+
+```sh
+curl --user user -C - --output copy.c ftp://192.168.2.2/hello.c
+cmp hello.c copy.c
+```
+
+The guest can also initiate transfers. Run `ftp HOST` from a writable directory on
+the N64, log in to the remote FTP server, then use `binary`, `get` or
+`put` and `bye`. Finish with `sync` and `halt` on the console before
+turning off a writable system.
+
 ## Host name
 
 The multiuser image installs SGI's `/etc/sys_id` containing `IRIS` and
@@ -175,6 +229,8 @@ After setting the host name, `sysetup` uses `suattr` to stop any existing
 `make syslogd` builds the original SGI daemon, `/usr/bsd/logger` and
 `/sbin/mknod`. The static build takes the TSIX routines required by
 `syslogd` from the IRIX 6.5 C library sources.
+The compiler and SDK images install the dynamically linked IRIX 6.2
+`logger` from the installation media to save about 190 KiB on EFS.
 
 IP64 allows the system console (58, 0) to open for writing on a read-only
 root. Other character devices still require a writable filesystem for write opens. During `sysinit`, `mknod` creates the STREAMS clone device
@@ -254,6 +310,9 @@ The multiuser, IDO and SDK images include these commands in both boot modes.
 
 ```sh
 df -k / /var /romfs
+df -i /var
+uptime
+w
 du -sk /sbin /var
 hinv
 top -b -I -d 1 8
@@ -263,6 +322,12 @@ top -b -I -d 1 8
 the RAM disk and the cartridge's ROMFS. Space inside EFS is independent
 of space for new ROMs on the cartridge. `du -sk` reports allocated KiB for
 each directory. Without `-k`, the IRIX tools count 512-byte blocks.
+
+`uptime` is the IRIX link to `/usr/bsd/w`. Both report the logged-in
+user count and one-, five- and fifteen-minute load averages from
+`sysget`. The IP64 build uses the SGI `times()` path for elapsed time.
+The first NTP clock adjustment can move the calendar years ahead of
+the boot record in `utmp`.
 
 `hinv` reports the physical [hardware inventory](#hardware-inventory),
 including all 8 MiB of RDRAM.
@@ -401,3 +466,29 @@ recorded the client address. As root, `ping -n -c 3 192.168.2.1` and
 `ping -c 3 ya.ru` received all three replies each, at 8 ms and
 47–48 ms respectively. After logout the listener remained and the
 per-connection processes exited.
+
+### FTP, home directories and RAM disk inodes
+
+On the 48 MiB MIPSpro 7.30 and SDK 2.0L image with `rootrw=1`, UART
+logins started in `/root` and `/usr/people/user`, both mode 0700. Both
+owners could write to their directories. `uptime` and `w` agreed on
+elapsed time and the three load averages. While a transfer was active,
+`who` showed one console user and an FTP session.
+
+The 512 KiB RAM disk had 186 usable inodes. With the regular user
+logged in, `df -i /var` showed 162 free. A new directory with 48 empty
+files reduced that to 113. Removing them restored all 162.
+
+Mac curl over N64cart CDC ECM and the guest FTP client on loopback
+both transferred a 9,076-byte binary. The Mac used PASV and the guest
+used PORT. File comparisons passed in both directions. The server also
+accepted directory listings and file deletion.
+
+Larger transfers over USB were slow. Uploading the same 103,432-byte
+binary to the home directory took 46.8 seconds and uploading it to
+`/var/tmp` took 55.1 seconds. Both copies matched `/usr/bsd/ftp` on
+the console. The first downloads stopped at 46,336 bytes in 90 seconds
+and 52,128 bytes in 240 seconds respectively, when curl reached the
+test time limits. Two REST requests per file completed both downloads.
+Both SHA-256 hashes matched the original. The slowdown occurred on both
+storage paths. Its cause remains unconfirmed.

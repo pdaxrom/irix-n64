@@ -127,6 +127,19 @@ through its ROMFS path. After cleanup, all 50 pre-existing entries and
 27,483 sector links were unchanged. The multiuser image also passed a
 software reboot through IPL3. The RESET test has only run in ares.
 
+## Flash read diagnostics
+
+SSI stands for Synchronous Serial Interface. N64cart exposes the RP2040
+SSI controller's status and data registers on the PI bus for SPI access
+to the flash chip. `IP64 I/O SSI data invalid` means the [flash driver](flash.c)
+read a value outside the byte range from the data register. It restores
+the bus state and retries the entire read command once, up to 256 bytes.
+
+In the hardware log, `status=deadbeef` at `addr=05925100` was followed by
+`IP64 I/O recovered` at the same address with `count=00000100`.
+The retry completed all 256 bytes. These messages alone cannot identify
+the cause of the first invalid register read.
+
 ## Build and tests
 
 Both kernel builds link the same freestanding big-endian o32

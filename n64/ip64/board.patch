@@ -820,8 +820,8 @@
  #ifdef	EFSMKFS
  /* Make a 1 cg EFS -- code liberally lifted from mkfs.c */
 +#ifdef IP64
-+void
-+ip64_efs_mkfs(char *rp, int ramblocks)
++int
++ip64_efs_mkfs(char *rp, int ramblocks, char *root)
 +#else
  static void
  efs_mini_mkfs(char *rp, int ramblocks)
@@ -829,24 +829,22 @@
  {
  	struct efs *fs;
  	int bitmap_bytes, bitmap_blocks;
-@@ -193,10 +206,16 @@
-         fs->fs_bmsize = (fs->fs_size + BITSPERBYTE - 1) / BITSPERBYTE;
- 	fs->fs_firstcg = 2 + BTOBB(fs->fs_bmsize);
- 	fs->fs_cgfsize = fs->fs_size - fs->fs_firstcg;
-+#ifdef IP64
-+	/* Keep /var and /var/adm in the two initial pages. */
-+	fs->fs_cgisize = 2 * NBPC / BBSIZE - fs->fs_firstcg - 2;
-+	fs->fs_sectors = NBPC / BBSIZE;
-+#else
+@@ -196,7 +209,14 @@
  #define GOOD_INODE_TOTAL(b) (b / 10 + (b > 20000 ? 1000 : b / 20))
  	fs->fs_cgisize = (GOOD_INODE_TOTAL(ramblocks) + EFS_INOPBB - 1)
  				/ EFS_INOPBB;
++#ifdef IP64
++	/* Allow a page of inodes for boot files in addition to mkfs's
++	 * size-based allowance. Preserve 44 slots on the smallest disks. */
++	fs->fs_cgisize = MAX(11, fs->fs_cgisize + NBPC / BBSIZE);
++	fs->fs_sectors = NBPC / BBSIZE;
++#else
  	fs->fs_sectors = ramblocks;
 +#endif
  	fs->fs_ncg = 1;
  	fs->fs_time = time;
  	fs->fs_magic = EFS_MAGIC;
-@@ -205,13 +224,18 @@
+@@ -205,13 +225,18 @@
          fs->fs_tfree = fs->fs_cgfsize - fs->fs_cgisize;
          fs->fs_tinode = fs->fs_cgisize * EFS_INOPBB - 2; /* inum 0,1 unused */
  	fs->fs_dirty = 0; /* XXX zmalloc? */
@@ -867,7 +865,7 @@
  
  	/* root director inode */
  	di = (struct efs_dinode *)(rp + fs->fs_firstcg * BBSIZE +
-@@ -227,7 +251,7 @@
+@@ -227,10 +252,15 @@
  	di->di_u.di_extents[0].ex_offset = 0;
  	di->di_size = BBSIZE;
  
@@ -875,8 +873,26 @@
 +	bbclr(bitmap, rootdirbn);	/* allocate root dirblk */
  
  	/* root directory block -- . and .. */
++#ifdef IP64
++	/* The intervening unused inode blocks have no physical backing. */
++	dp = (struct efs_dirblk *)root;
++#else
  	dp = (struct efs_dirblk *)(rp + BBTOB(rootdirbn));
-@@ -263,4 +287,6 @@
++#endif
+ 	dp->magic = EFS_DIRBLK_MAGIC;
+ #define	DOTOFF		506
+ #define	DOTDOTOFF	498
+@@ -247,6 +277,9 @@
+ 	dentp->d_namelen = 2;
+ 	dentp->d_name[0] = '.';
+ 	dentp->d_name[1] = '.';
++#ifdef IP64
++	return rootdirbn;
++#endif
+ }
+ 
+ static int
+@@ -263,4 +296,6 @@
  }
  #endif	/* EFSMKFS */
  

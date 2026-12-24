@@ -68,6 +68,7 @@ struct Host : ares::Platform {
 #include "usb.hpp"
 #include "multi.hpp"
 #include "commands.hpp"
+#include "ftp.hpp"
 #include "sdk.hpp"
 
 // N64cart fw/n64_pi.c transfers 32-bit registers as high then low halves.
@@ -109,6 +110,7 @@ struct Cart : n::PIDevice {
   CartUSB usb;
   Consoles consoles;
   CommandTest commands;
+  FtpTest ftp;
   bool multi = false, telnetRoot = false, pingStarted = false;
   unsigned usbWrites = 0;
 
@@ -264,7 +266,8 @@ struct Cart : n::PIDevice {
       line += c;
       if (consoles.initstate) {
         if (romfsTest) {
-          auto reply = commands.next(line, consoles, !std::strcmp(romfsTest, "rw"));
+          bool rw = !std::strcmp(romfsTest, "rw");
+          auto reply = ftp.enabled ? ftp.next(line, consoles, rw) : commands.next(line, consoles, rw);
           if (!reply.empty()) receive(reply.c_str());
           return;
         }

@@ -169,6 +169,33 @@ DEV = $(if $(filter 1,$(WITH_N64)),$(SDK_DIR),$(DEV_DIR))
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
 LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
 
+# Transfer a binary over loopback on both read-only and writable EFS.
+.PHONY: ftp
+ftp: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
+	@set -eu; umask 077; test -s "$(ARES_MULTI)"; \
+	tmp=$$(mktemp -d $(B)/ftp.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	$(B)/pack $(EFS) "$$tmp/cart.bin"; \
+	for phase in ro rw; do \
+	    log=$(dir $(EFS))ftp-$$phase; \
+	    $(LOGIN_ENV) IP64_INITSTATE= IP64_ROMFS=$$phase IP64_FTP=1 IP64_FLASH_OUT="$$tmp/result.bin" \
+	        $(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/cart.bin" $(DEV_MODE) $(PI_CYCLES) \
+	        >$$log.log 2>$$log.trace || { tail -12 $$log.log; tail -3 $$log.trace; exit 1; }; \
+	    grep -q '^230 User user logged in' $$log.log; grep -q '^257 "/usr/people/user"' $$log.log; \
+	    test "$$(grep -c '^226 Transfer complete' $$log.log)" -eq 3; grep -q '^250 DELE' $$log.log; \
+	    grep -q '^227 Entering Passive Mode' $$log.log; \
+	    grep -q '^-rw.* user .* test.bin' $$log.log; grep '^FTP-OK' $$log.log; \
+	    grep '^FILES-48' $$log.log; grep '^INODES-OK' $$log.log; \
+	    awk '/^IP64 \/var EFS limit=128 / { expected=70 } /^IP64 \/var EFS limit=512 / { expected=186 } \
+	        $$1=="/hw/disk/var" { if (expected && $$7+$$8 != expected) exit 1; used[++n]=$$7 } \
+	        END { if (n!=3 || used[2]<used[1]+49 || used[3]>=used[2]-47) exit 1 }' $$log.log; \
+	    grep -q '^drwx------ .* user .* users .* \.' $$log.log; grep -q '^drwx------ .* root .* root .* /root' $$log.log; \
+	    grep '^USER-HOME' $$log.log; grep '^ROOT-HOME' $$log.log; \
+	    test "$$(grep -Ec ' up( [0-9]+ mins?,)? +1 user, +load average: [0-9]+\.[0-9]+,' $$log.log)" -eq 2; \
+	    grep -q '^user .* d1 ' $$log.log; grep -q '^user .* ttyd1 ' $$log.log; \
+	    if test $$phase = rw; then grep '^IP64 halted' $$log.log; \
+	    else grep '^ARES-DONE' $$log.log; grep -qx 'NOR erase=0 program=0' $$log.trace; fi; \
+	done; echo 'PASS $(EFS) FTP, home directories, uptime and /var'
+
 # Never exercise passwd on the private cartridge. Persist only the disposable
 # NOR copy, and check a new login after booting that copy read-only.
 .PHONY: commands

@@ -1,5 +1,5 @@
-/* A sparse, volatile EFS block device for IP64. The first two pages
- * contain the superblock, bitmap, 44 inodes and both initial directories. */
+/* A sparse, volatile EFS block device for IP64. The first page contains
+ * the superblock, bitmap and root inode. Other blocks are backed on write. */
 #include <sys/types.h>
 #include <sys/param.h>
 #include <sys/buf.h>
@@ -26,16 +26,16 @@ int ip64_var_blocks = VAR_BYTES / BBSIZE;
 unsigned ip64_var_pages;
 struct mounta ip64_var_mount;
 extern int efs_fstype;
-extern void ip64_efs_mkfs(char *, int);
+extern int ip64_efs_mkfs(char *, int, char *);
 extern void flush_cache(void);
 #if IP64_VAR_COMPRESS || IP64_ZRAM_KB
 #include "varcomp.h"
 #endif
 #if IP64_VAR_COMPRESS
-#define VC_START (2 * NBPC)
+#define VC_START NBPC
 static unsigned var_data_pages;
-VC_STORE(varstore, VAR_BYTES - VC_START, VAR_BYTES / NBPC - 2,
-         pages + 2, &var_data_pages);
+VC_STORE(varstore, VAR_BYTES - VC_START, VAR_BYTES / NBPC - 1,
+         pages + 1, &var_data_pages);
 #endif
 
 dev_t ip64_zdev = NODEV;
@@ -62,22 +62,17 @@ ip64_start_zram(void)
 }
 #endif
 
-int
-ip64_var_io(buf_t *bp)
+static int
+ip64_var_transfer(unsigned offset, char *data, unsigned remain, int reading)
 {
-    int error = 0, mapped = BP_ISMAPPED(bp);
-    unsigned offset, remain = bp->b_bcount;
-    char *data;
-    if (bp->b_blkno < 0 || bp->b_blkno >= ip64_var_blocks)
-        return ENXIO;
-    offset = (unsigned)bp->b_blkno * BBSIZE;
-    if (remain > VAR_BYTES - offset) return ENXIO;
+    int error = 0;
+    if (offset >= VAR_BYTES || remain > VAR_BYTES - offset) return ENXIO;
 
 #if !IP64_VAR_COMPRESS
     /* Never sleep for memory on the buffer writeback path. Allocate
      * before copying so an allocation failure cannot split a write.
      * The IP64 kernel is uniprocessor. Pages live until reset. */
-    if (!(bp->b_flags & B_READ) && remain) {
+    if (!reading && remain) {
         unsigned i;
         for (i = offset / NBPC; i <= (offset + remain - 1) / NBPC; ++i) {
             char *p;
@@ -90,18 +85,13 @@ ip64_var_io(buf_t *bp)
             } else kmem_free(p, NBPC);
         }
     }
-#endif
-    data = (char *)bp_mapin(bp);
-    if (!data) return EIO;
-    /* As for the cartridge, bp_mapin can alias the other D-cache index. */
-    flush_cache();
-#if IP64_VAR_COMPRESS
+#else
     if (remain && offset + remain > VC_START) {
         unsigned skip = offset < VC_START ? VC_START - offset : 0;
         int s = splhi();
         error = vc_io(&varstore, offset + skip - VC_START, data + skip, remain - skip,
-                      bp->b_flags & B_READ);
-        ip64_var_pages = 2 + var_data_pages;
+                      reading);
+        ip64_var_pages = 1 + var_data_pages;
         splx(s);
         remain = error ? 0 : skip;
     }
@@ -110,12 +100,28 @@ ip64_var_io(buf_t *bp)
         char *p = pages[offset / NBPC];
         unsigned at = offset % NBPC, n = MIN(remain, NBPC - at);
         if (!p) bzero(data, n);
-        else if (bp->b_flags & B_READ) bcopy(p + at, data, n);
+        else if (reading) bcopy(p + at, data, n);
         else bcopy(data, p + at, n);
         offset += n;
         data += n;
         remain -= n;
     }
+    return error;
+}
+
+int
+ip64_var_io(buf_t *bp)
+{
+    int error, mapped = BP_ISMAPPED(bp);
+    char *data;
+    if (bp->b_blkno < 0 || bp->b_blkno >= ip64_var_blocks)
+        return ENXIO;
+    data = (char *)bp_mapin(bp);
+    if (!data) return EIO;
+    /* As for the cartridge, bp_mapin can alias the other D-cache index. */
+    flush_cache();
+    error = ip64_var_transfer((unsigned)bp->b_blkno * BBSIZE, data,
+                              bp->b_bcount, bp->b_flags & B_READ);
     flush_cache();
     if (!mapped) bp_mapout(bp);
     return error;
@@ -128,12 +134,16 @@ ip64_mount_var(void)
     vnode_t *vp;
     struct vattr attr;
     rval_t rv;
-    int error;
+    int error, rootbn;
+    char *root;
 
-    pages[0] = kmem_zalloc(2 * NBPC, KM_SLEEP);
-    pages[1] = pages[0] + NBPC;
-    ip64_var_pages = 2;
-    ip64_efs_mkfs(pages[0], ip64_var_blocks);
+    pages[0] = kmem_zalloc(NBPC, KM_SLEEP);
+    ip64_var_pages = 1;
+    root = kmem_zalloc(BBSIZE, KM_SLEEP);
+    rootbn = ip64_efs_mkfs(pages[0], ip64_var_blocks, root);
+    error = ip64_var_transfer(rootbn * BBSIZE, root, BBSIZE, 0);
+    kmem_free(root, BBSIZE);
+    if (error) panic("IP64 /var root directory error %d", error);
     if (hwgraph_block_device_add(hwgraph_root, "disk/var", "iprd", &disk)
         != GRAPH_SUCCESS) panic("IP64 cannot register /hw/disk/var");
     hwgraph_chmod(disk, 0600);

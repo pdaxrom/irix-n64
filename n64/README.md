@@ -115,8 +115,23 @@ After mounting `/hw`, process 0 mounts a second EFS filesystem from
 `io/ram.c`. The formatter uses IRIX `bbset` and `bbclr`, matching the
 byte-oriented map in `efs_bitmap.c`. The word-oriented helpers on big-endian
 MIPS leave the root directory block available for a second allocation.
-The [sparse block device](ip64/vardisk.c) starts with two
-4 KiB pages for the superblock, bitmap, 44 inodes and the directory blocks for `/var` and `/var/adm`.
+The [sparse block device](ip64/vardisk.c) starts with two 4 KiB pages.
+The first contains the superblock, allocation bitmap and root inode.
+The formatter writes the root directory through the block device after
+the inode table. Unused inode blocks between the two need no RAM.
+
+The SGI `GOOD_INODE_TOTAL` estimate scales with the disk size. IP64
+rounds up to an inode block and adds 32 slots for system files, with
+a minimum of 44 slots. EFS reserves inode numbers 0 and 1. Use
+`df -i /var` to check the remaining file count as well as free blocks.
+
+| RAM disk limit | Inode slots | Usable inodes | Data blocks (512 bytes) |
+| ---: | ---: | ---: | ---: |
+| 32 KiB | 44 | 42 | 50 |
+| 128 KiB | 72 | 70 | 235 |
+| 512 KiB | 188 | 186 | 974 |
+| 2048 KiB | 648 | 646 | 3931 |
+
 Unallocated pages read as zero. Each new page is allocated when IRIX
 writes the corresponding blocks back to the device. The EFS cache uses
 additional memory. Deleting a file frees EFS blocks for reuse. Backing
@@ -125,7 +140,7 @@ under `/var` disappear.
 
 The [development kernel](dev/README.md) enables `VAR_COMPRESS=1`.
 [IP64](ip64/varcomp.h) uses the ReBSD `sys/disk/ramcomp.c` codec for
-1 KiB blocks after the two initial pages. Each block occupies zero to
+1 KiB blocks after the first page. Each block occupies zero to
 four 256-byte units. Uncompressible blocks use the original bytes. The
 driver packs occupied units into 4 KiB pages and frees empty trailing
 pages when blocks shrink or are overwritten with zeros. Removing a file

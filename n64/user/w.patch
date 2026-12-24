@@ -1,0 +1,21 @@
+--- a/w.c
++++ b/w.c
+@@ -200,15 +200,11 @@
+ 		while ( ( utmp = getutent()) != NULL ) {
+ 			if (utmp->ut_type == USER_PROCESS )
+ 				nusers++;
+-			else if (utmp->ut_type == BOOT_TIME) {
+-				uptime = now -utmp->ut_time;
+-			}
+ 		}
+ 
+-		/* get uptime via times() only if it is not 
+-		 * available via the utmp entry. 
+-		 */
+-		if (!uptime) uptime = times(&tms) / HZ;
++		/* IP64 has no RTC. ntpdate can step the clock years past
++		 * the BOOT_TIME entry recorded by init. */
++		uptime = times(&tms) / HZ;
+ 
+ 		uptime += 30;
+ 		days = uptime / (60*60*24);

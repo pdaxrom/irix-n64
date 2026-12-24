@@ -123,12 +123,14 @@ check-sdk-size:
 else
 GEOMETRY := 55296 768 1 32 511 1 1
 endif
-MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping
+# Use the installer logger linked against the shared libc. This saves
+# 190 KiB and keeps the 32 MiB MIPSpro SDK image usable.
+MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping usr/bsd/logger
 define stage_multi
 $(stage_commands) \
-cp $(MULTI_FILES) "$$tmp/"; \
+cp $(filter-out %/logger,$(MULTI_FILES)) "$$tmp/"; \
 cp $(KERNEL) "$$tmp/unix"; \
-(cd "$$tmp/root"; cp sbin/init sbin/sleep sbin/sync sbin/uadmin etc/TIMEZONE ..); \
+(cd "$$tmp/root"; cp sbin/init sbin/sleep sbin/sync sbin/uadmin usr/bsd/logger etc/TIMEZONE ..); \
 cp $(POWER_SCRIPTS) "$$tmp/"; \
 cat $(INIT_FILES) >> "$$tmp/inittab";
 endef
@@ -159,7 +161,7 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
 	tmp=$$(mktemp -d $(IMAGE)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	mkdir "$$tmp/root"; \
 	(cd "$$tmp/root"; \
-	    mkdir -p dev hw romfs etc lib lib32 sbin sdk var usr/bin usr/etc usr/sbin usr/lib usr/lib32 usr/include/sys; \
+	    mkdir -p dev hw romfs etc lib lib32 sbin sdk var usr/bin usr/bsd usr/etc usr/sbin usr/lib usr/lib32 usr/include/sys; \
 	    load() { pkg="$(abspath $(MEDIA))/$$1"; part=$$2; shift 2; "$(abspath $(D))/inst" "$$pkg.idb" "$$pkg.$$part" "$$@"; }; \
 	    load base/eoe sw etc/ioctl.syscon $(MULTI_BASE) $(SDK_BASE) $(addprefix sbin/,$(TOOLS)) \
 	        lib/libc.so.1 lib/libmalloc.so lib32/libc.so.1 $(if $(MULTI_PROTO),,usr/lib/libgen.so) usr/lib32/libgen.so \

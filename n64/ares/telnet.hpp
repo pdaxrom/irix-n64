@@ -49,7 +49,8 @@ struct TelnetClient {
     } else if (phase == Commands && output.ends_with(prompt) && output.find("IRIX IRIS 6.5-IP64_O32") != std::string::npos) {
       if (output.find("ttyq0") == std::string::npos || output.find("-sh") == std::string::npos)
         fail("Missing Telnet PTY or shell");
-      if (output.find("\n" + name + ":/:/sbin/sh:") == std::string::npos || output.find("\nIRIS\n") == std::string::npos)
+      auto home = root ? "/root" : "/usr/people/user";
+      if (output.find("\n" + name + ":" + home + ":/sbin/sh:") == std::string::npos || output.find("\nIRIS\n") == std::string::npos)
         fail("Missing Telnet login environment or hostname on PATH");
       if (output.find(":/sbin/sh:192.0.2.1\n") == std::string::npos) fail("Missing Telnet REMOTEHOST");
       if (root && output.find("1 packets received, 0% packet loss") == std::string::npos)

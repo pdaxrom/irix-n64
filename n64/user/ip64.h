@@ -143,7 +143,7 @@ ip64_apply(u_long addr, u_long mask, u_int lease)
     if (!file) return -1;
     for (i = 0; i < ip64_servers; i++)
         fprintf(file, "nameserver %s\n", inet_ntoa(ip64_dns[i]));
-    fprintf(file, "hostresorder bind\n");
+    fprintf(file, "hostresorder local bind\n");
     i = ferror(file);
     if (fclose(file) || i || rename("/var/resolv.tmp", "/var/resolv.conf")) {
         unlink("/var/resolv.tmp");

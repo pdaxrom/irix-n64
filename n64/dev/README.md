@@ -91,8 +91,8 @@ out/macos-efs/efscat --space out/dev/sdk20l/irix.efs
 ```
 
 The build prints the same report automatically. The setting also applies
-to `sdk-test-rootfs`, `ares-sdk`, `ares-sdk-initstate`, `ares-sdk-multi`
-and `ares-sdk-commands`.
+to `sdk-test-rootfs`, `ares-sdk`, `ares-sdk-initstate`, `ares-sdk-multi`,
+`ares-sdk-ftp` and `ares-sdk-commands`.
 Repeat it on each invocation or export it in your shell. The 27 MiB non-SDK
 profile, standard root, RAM disk and compressed swap are independent.
 
@@ -103,9 +103,9 @@ kernel build and EFS rounds the inode count to whole blocks per group.
 
 | SDK_ROOTFS_KB | Image size | IDO 7.1 free | MIPSpro 7.30 free | Free inodes |
 | ---: | ---: | ---: | ---: | ---: |
-| Without SDK | 27 MiB | 815 KiB | 589.5 KiB | 445 |
-| 32768 (default) | 32 MiB | 464 KiB | 237 KiB | 499 |
-| 49152 | 48 MiB | 16847.5 KiB | 16620.5 KiB | 243 |
+| Without SDK | 27 MiB | 686.5 KiB | 461 KiB | 436 |
+| 32768 (default) | 32 MiB | 335.5 KiB | 108.5 KiB | 490 |
+| 49152 | 48 MiB | 16719 KiB | 16492 KiB | 234 |
 
 Use a decimal integer from 32768 to 130932 in multiples of 4 KiB.
 The upper bound comes from the empty 128 MiB ares cartridge with its
@@ -138,7 +138,7 @@ Changes made with [`passwd`](../ip64/console.md#change-a-password) on a
 writable cartridge apply only to that EFS. Keep the
 host file `out/macos-efs/accounts/passwords` private. Boot with
 `initstate=2` or omit the setting to start normal services and log in on
-UART or TV. Keep the network private because Telnet sends passwords in
+UART or TV. Keep the network private because Telnet and FTP send passwords in
 clear text. For a maintenance shell with more free memory, set
 `initstate=s` and enter the root password on UART.
 
@@ -148,6 +148,12 @@ a `DEV_VAR_KB=512` ceiling. The [RAM disk](../README.md#writable-var)
 compresses its data blocks by default in the development kernel. Use
 `make sdk-rootfs VAR_COMPRESS=0` to disable this. Files in RAM disappear
 on reset. The standard kernel defaults to 128 KiB without compression.
+
+The 512 KiB RAM disk has 186 usable inodes, including the ones occupied
+by startup files. Run `df -i /var` before a build. To keep a project across
+boots, use `rootrw=1` and [upload it by FTP](../ip64/console.md#ftp-file-transfers)
+as `user`. Log in as the same account and run `cd` to reach
+`/usr/people/user`. The root account starts in `/root`.
 
 Both development images include the IRIX `swap` utility. The development
 kernel enables [compressed swap](../README.md#compressed-swap) by default

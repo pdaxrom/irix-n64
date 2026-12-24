@@ -3,6 +3,7 @@
 # Both operations need writable EFS. Only inetd's telnetd opens the clone.
 case "$1" in
 start)
+    /sbin/suattr -C CAP_DEVICE_MGT,CAP_NETWORK_MGT+ip -c "/usr/etc/ifconfig lo0 127.0.0.1"
     umask 077
     test -c /var/ptc || /sbin/mknod /var/ptc c 10 14 || exit 1
     for i in 0 1 2 3
