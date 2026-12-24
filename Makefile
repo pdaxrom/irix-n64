@@ -456,6 +456,8 @@ test-cart: $(OUT)/usb-host.c $(OUT)/test-root $(FONT) | $(OUT)
 	$(OUT)/test-root --fixture | $(OUT)/test-store
 	$(CC) -std=gnu99 -In64/ip64 -I$(OUT) n64/tests/usb.c -o $(OUT)/test-usb
 	$(OUT)/test-usb
+	$(CC) -std=gnu99 -Wall -Wextra -Werror -Wno-unused-parameter -In64/ip64 n64/tests/usbn.c -o $(OUT)/test-usbn
+	$(OUT)/test-usbn
 
 ido-audit native-audit:
 	$(PREFIX)nm -a $(KERNEL_DIR)/unix.n64 > $(KERNEL_DIR)/symbols

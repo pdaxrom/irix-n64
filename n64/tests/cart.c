@@ -39,7 +39,7 @@ static void n64_uart_write(unsigned byte)
 #define n64_uart_control(v) write_reg(UART_CTRL, v)
 #include "../ip64/cart.c"
 int n64_usb_active;
-void usbn_hw_poll(void) { ++polled; usb = 0; }
+void usbn_poll(void) { ++polled; usb = 0; }
 unsigned n64_pi_lock(void) { return 42; }
 void n64_pi_unlock(unsigned sr) { assert(sr == 42); }
 

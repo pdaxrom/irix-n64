@@ -84,7 +84,7 @@ n64_cart_irq(void)
         serviced = 1;
     }
     if (n64_usb_active && (READ(USB_CTRL) & USB_ACTIVE) == USB_ACTIVE) {
-        usbn_hw_poll();
+        usbn_poll();
         serviced = 1;
     }
     return serviced;

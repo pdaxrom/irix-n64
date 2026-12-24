@@ -491,4 +491,46 @@ the console. The first downloads stopped at 46,336 bytes in 90 seconds
 and 52,128 bytes in 240 seconds respectively, when curl reached the
 test time limits. Two REST requests per file completed both downloads.
 Both SHA-256 hashes matched the original. The slowdown occurred on both
-storage paths. Its cause remains unconfirmed.
+storage paths.
+
+### USB Ethernet transmit queue
+
+The original IP64 driver freed each new mbuf chain while EP2 IN was
+busy. The [burst test](../ares/README.md#usb-network-test) reproduces
+that loss on the old ROM. ReBSD keeps the chains in `if_snd` and starts
+the next transfer on completion. The [IP64 driver](usbn.c) uses the same
+queue and restarts it after the controller releases PI.
+
+For a hardware comparison the first queued SDK kernel used the same
+48 MiB EFS read-only, with a 512 KiB RAM disk. Mac curl in passive mode
+downloaded the 103,432-byte `/usr/bsd/ftp` directly from EFS in 47.32 s
+and an identical copy from `/var/tmp` in 93.75 s. Both completed in one
+session and matched the host file byte for byte. An upload timed out
+waiting for the final FTP response even though the file subsequently
+matched. A repeat with a longer response timeout took 79.05 s.
+
+Thirty isolated pings with 1,472 bytes of payload all returned. During
+a slow download, only 10 of 42 small probes returned. The IRIX TCP
+statistics showed retransmissions and no bad TCP checksums. Temporarily
+reducing both interface socket buffers to 2,048 bytes allowed one
+upload to finish in 1.08 s. Downloads still stalled. The test restored both
+overrides to zero. The kernel keeps the original IRIX TCP defaults.
+
+With the additional `USB_CTRL` read to rearm the interrupt after starting
+EP2 IN, the same N64 completed all transfers without timeouts or REST.
+The table gives medians of three passive binary transfers per direction
+between the Mac and `/var/tmp`. Each curl invocation opened a new session.
+The elapsed time includes login and connection setup.
+
+| Bytes | Mac to N64 | N64 to Mac |
+| ---: | ---: | ---: |
+| 103,432 | 0.728 s (139 KiB/s) | 0.814 s (124 KiB/s) |
+| 310,296 | 1.564 s (194 KiB/s) | 1.753 s (173 KiB/s) |
+
+All round trips matched byte for byte. A separate 103,432-byte download
+directly from EFS took 0.822 s and also matched the Mac copy.
+
+During repeated 310,296-byte transfers the Mac sent 42 pings with a
+24-byte payload at 250 ms intervals per test. It received 42 replies
+during uploads to the N64, 36 during downloads from the N64 and 40 when
+alternating directions. Some probes still went unanswered under load.

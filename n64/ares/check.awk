@@ -108,7 +108,8 @@ first && /^# / { first = 0 }
 /^IP64 I\/O recovered / { recovered++ }
 /^IP64 I\/O EFS block .*status=00000005 / { eio++ }
 /^PANIC: init died \(why = 2, what = 0xa\) image=init code=5$/ && (io == "persistent" || io == "stuck") { bus = 1; next }
-/^IP64 PID 1 epc=43956c exact=43956c badva=43956c cause=8 sr=9933$/ { miss = 1 }
+# The CP0 Compare timer (IP7) can also be pending on the injected TLB miss.
+/^IP64 PID 1 epc=43956c exact=43956c badva=43956c cause=(8|8008) sr=9933$/ { miss = 1 }
 /^IP64 PID 1 ra=405630 sp=7fff2fd0 gp=10013290 t9=0 a0=1 v0=4$/ { start = 1 }
 /^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
 END {
@@ -136,7 +137,7 @@ END {
             uartIntr != 2 || !uartSignal ||
             !pad || !mouse || !absent || !kbd || !pressed || !moved || !leds) exit 1
         print "PASS ntpdate", (ntp == "offline" ? "timeout" : "clock step"), "and lease renewal"
-        print "PASS inetd, Telnet password rejection,", account, "login, environment, uname, ps and logout on ttyq0"
+        print "PASS inetd, Telnet password rejection,", account, "login, environment, uname, ps, 8208-byte transfer and logout on ttyq0"
         print "PASS sysetup, hostname, hostname -s and IRIS prompts on UART and TV"
         print "PASS syslogd receives kernel, both login and logger records in /var/adm/SYSLOG"
         print "PASS SRAM kernname, DHCP, simultaneous getty/login on UART and TV, logout and rejected password"
@@ -177,7 +178,7 @@ END {
     if (normal && (!cow || !frame || !shell || !binlink || !consolelink || !binlist || !division)) exit 1
     if (net) {
         if (!running || !configured || !pong[64] || !pong[94] || !pong[1480] || replies != 3 + routed) exit 1
-        print "PASS usbn0 ARP and ICMP (98, 128 and 1514 byte frames)"
+        print "PASS usbn0 ARP, ICMP (98, 128 and 1514 byte frames), six ordered replies and OUT during TX"
         if (routed) {
             if (dhcp && (adm != 1 || utmp != 1 || resolver != 1)) {
                 print "Missing or duplicate entries in /var and /var/adm"

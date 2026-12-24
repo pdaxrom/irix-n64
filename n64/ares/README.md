@@ -175,7 +175,10 @@ under PID 1, `login` rejects a wrong password, the shell receives the
 login environment and client address, and `hostname -s`, `uname -a`
 and `ps -f` run on `ttyq0`. Root also runs `ping` by name. The UART
 signal tests wait for Telnet logout so `killall` cannot interrupt this
-ping. This exchange uses no host socket or cartridge credentials.
+ping. Before logout the shell sends eight numbered lines with 1 KiB of
+data each. The peer checks all 8,208 bytes after CRLF normalization,
+including line order, and logs the segment count and elapsed guest time.
+This exchange uses no host socket or cartridge credentials.
 
 A user logs in on TV through an emulated Randnet keyboard on port four.
 The test reads the rendered glyphs in RDRAM, checks the window size and
@@ -199,12 +202,12 @@ emulated gateway. It invokes SGI's external `/sbin/kill` by PID and
 
 With the [network inputs](../efs/README.md#prepare-the-input-files-once) available, run `make ares-net`. It builds the USB-enabled IDO kernel and a separate network image at `out/macos-efs/net.efs`. The emulator uses `out/macos-efs/cart-net.bin` for this test. Run `make net-rootfs` to build only the filesystem.
 
-For the native IRIX build, the following example uses the archived P17 ROM and ELF in `out/`.
+For the native IRIX build, use a current ROM and ELF in `out/`.
 
 ```sh
-make native-net-rootfs INDY=user@indy
-make native-ares-net ARES_IMAGE=irix-p17
-make native-ares-net ARES_IMAGE=irix-p17 PI_CYCLES=188
+make native-rom native-net-rootfs INDY=user@indy
+make native-ares-net
+make native-ares-net PI_CYCLES=188
 ```
 
 The first command applies [a small prototype patch](../tests/net-root.patch) to a private copy and runs the Indy's `mkfs_efs` on a fresh regular file. The [network root](../efs/README.md#usb-networking) adds `ifconfig`, `ping`, `route`, Proclaim and configuration files. Keep `out/net-rootfs.tgz` and `out/net.efs` private. The next commands work offline with the cached image. They use a separate simulated cartridge, `out/ip64-ares/cart-net.bin`. The original root image, the standard emulator fixture and the physical cartridge stay unchanged.
@@ -232,11 +235,24 @@ Mode U pairs a UART input byte with an unsolicited ARP broadcast in the DHCP tes
 | 86 bytes | 128 bytes | Two full packets followed by a zero-length packet in each direction |
 | 1472 bytes | 1514 bytes | A full 1500-byte IPv4 datagram split across 24 packets |
 
-Check `out/ip64-ares/irix-p17-U-250-net.log` for `UP`, `RUNNING` and three successful pings. P17 at 188 and 250 PI cycles produced the following trace in each run.
+After the first local ping, the peer sends six numbered 60-byte echo
+requests back-to-back over bulk OUT before servicing bulk IN. This
+forces the guest to queue replies. The peer checks their sequence,
+payload and checksums. With the same network EFS and 250 PI cycles,
+the kernel at `f5780e8` returned only replies 1 and 4. Check
+`out/ip64-ares/irix-ido62-U-250-net.trace` for the complete exchange.
+
+The test also completes a bulk OUT transaction between the two
+`USB_CTRL` writes used to copy an IN packet into DPRAM. It requires
+the driver to service that OUT completion within one 100 Hz tick.
+The trace records elapsed VR4300 cycles as `ECM OUT during TX`.
+The queue alone cannot restore the firmware interrupt latch in this
+case. The first queued SDK ROM exceeded the deadline. The same SDK
+kernel with the extra read serviced it in 16,648 cycles at 250 PI cycles.
 
 ```text
-USB events=85 serviced=85
 ECM shared=1 ARP=1 echo=3 ZLP in=1 out=1
+ECM burst replies=6/6
 ```
 
 The test covers the guest protocol stack through the emulated endpoint buffers. Real host driver binding, USB electrical timing and sustained throughput require hardware tests.

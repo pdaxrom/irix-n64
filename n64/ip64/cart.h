@@ -42,7 +42,7 @@ extern void usbn_input(int, const unsigned char *, unsigned);
 extern void usbn_input_error(int), usbn_link_reset(int), usbn_tx_done(int, int);
 extern int usbn_hw_init(int, unsigned char *);
 extern int usbn_hw_send(int, const unsigned char *, unsigned);
-extern void usbn_hw_poll(void);
+extern void usbn_hw_poll(void), usbn_poll(void);
 extern void usbnattach(int);
 extern int n64_usb_active;
 extern void n64cart_usb_shutdown(void);

@@ -1,10 +1,12 @@
 // One in-order Telnet session over the isolated ECM link. Use the
 // emulator-only user account and never print the password or packets.
 struct TelnetClient {
-  enum Phase { Idle, Connecting, Login, Password, Reject, Shell, Commands, Logout, Closing, Done };
+  enum Phase { Idle, Connecting, Login, Password, Reject, Shell, Commands, Bulk, Logout, Closing, Done };
   Phase phase = Idle;
   bool rejected = false, root = false;
   unsigned seq = 1000, ack = 0, option = 0;
+  u64 bulkStart = 0;
+  unsigned segments = 0;
   std::string password, output;
 
   std::string consume(const unsigned char* data, unsigned size) {
@@ -28,7 +30,7 @@ struct TelnetClient {
       else if (c && c != '\r') output += char(c);
     }
     if (output.find(password) != std::string::npos) fail("Password echoed on Telnet");
-    if (output.size() > 4096) fail("Excessive Telnet output");
+    if (output.size() > (phase == Bulk ? 10000 : 4096)) fail("Excessive Telnet output");
     if (phase == Login && output.ends_with("login: ")) {
       phase = Password;
       reply += name + "\r\n";
@@ -55,6 +57,21 @@ struct TelnetClient {
       if (output.find(":/sbin/sh:192.0.2.1\n") == std::string::npos) fail("Missing Telnet REMOTEHOST");
       if (root && output.find("1 packets received, 0% packet loss") == std::string::npos)
         fail("Missing Telnet root ping on PATH");
+      // Generate a TCP burst using only the stock IRIX shell. Check the
+      // entire stream, including the order of the eight 1 KiB lines.
+      output.clear();
+      phase = Bulk;
+      bulkStart = n::cpu.profile.cpuCycles;
+      reply += "x=0123456789abcdef; x=$x$x$x$x; x=$x$x$x$x; "
+               "for i in 1 2 3 4 5 6 7 8; do echo $i$x$x$x$x; done\r\n";
+    } else if (phase == Bulk && output.ends_with(prompt)) {
+      std::string block, expected;
+      for (unsigned i = 0; i < 64; ++i) block += "0123456789abcdef";
+      for (unsigned i = 1; i <= 8; ++i) expected += std::to_string(i) + block + "\n";
+      if (!output.ends_with("\n" + expected + prompt)) fail("Incorrect Telnet bulk transfer");
+      std::fprintf(stderr, "ECM Telnet bulk bytes=%zu segments=%u guest_ms=%u\n", expected.size(),
+                   segments, unsigned((n::cpu.profile.cpuCycles - bulkStart) / 93750));
+      output.clear();
       phase = Logout;
       reply += "exit\r\n";
     }

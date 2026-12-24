@@ -101,6 +101,8 @@ struct Cart : n::PIDevice {
   bool legacy = false;
   EchoPeer::TimeMode timeMode = EchoPeer::TimeMode::None;
   bool network = false, routed = false, dhcp = false, sharedIRQ = false, rebind = false;
+  u64 txOverlap = 0;
+  bool txRearmed = false;
   bool checkLease = false;
   bool watchPage = false, faultArmed = false, stall = false, overlap = false;
   unsigned stallLimit = 0, stalls = 0, stallAddress = 0;
@@ -191,7 +193,17 @@ struct Cart : n::PIDevice {
       usb.peer.dropRenewal = rebind;
       usb.peer.timeMode = timeMode;
       usb.event();
+      if (network) usb.peer.echoBurst();
       irq();
+    }
+    if (txOverlap && !txRearmed) {
+      // Require service within one 100 Hz tick, before another PI user
+      // or the interface watchdog happens to re-enable the interrupt.
+      if (now - txOverlap > 93750000 / 100) fail("Lost USB OUT interrupt during TX");
+      if (usb.serviced == usb.stage) {
+        txRearmed = true;
+        std::fprintf(stderr, "ECM OUT during TX serviced in %u cycles\n", unsigned(now - txOverlap));
+      }
     }
     if (!tx.empty() && now >= nextTx) {
       output(tx.front());
@@ -502,6 +514,15 @@ struct Cart : n::PIDevice {
 
   void write(unsigned data) {
     if (reg == USB_CTRL || reg >= CartUSB::ramBase) {
+      // An OUT completion between the two byte-swap writes raises the
+      // firmware latch just before the second write overwrites it.
+      if (network && !txOverlap && reg == USB_CTRL && (usb.ctl & CartUSB::swap) &&
+          data == CartUSB::irqEnable && usb.peer.echo == 1 && usb.peer.reply.empty() &&
+          usb.serviced == usb.stage && usb.next == ~u64(0)) {
+        usb.peer.probe();
+        usb.event();
+        txOverlap = n::cpu.profile.cpuCycles;
+      }
       if (reg == USB_CTRL && (data & 1) && usb.stage) {
         if (usb.ctl || usb.stage != usb.serviced || usb.stage < CartUSB::enumeration)
           fail("USB reset before quiescence");
@@ -909,6 +930,9 @@ int main(int argc, char** argv) {
       auto& u = cart.usb;
       std::fprintf(stderr, "ECM shared=%d ARP=%u echo=%u ZLP in=%u out=%u\n",
                    cart.sharedIRQ, u.peer.arp, u.peer.echo, u.inZlp, u.outZlp);
+      std::fprintf(stderr, "ECM burst replies=%u/%u\n", u.peer.received, u.peer.sent);
+      if (u.peer.received != EchoPeer::burst) fail("Missing ECM burst replies");
+      if (!cart.txRearmed) fail("Missing USB OUT during TX test");
       if (!cart.sharedIRQ || !u.peer.arp || u.peer.echo != 3 || u.inZlp != 1 || u.outZlp != 1 ||
           u.peer.dns != unsigned(cart.routed) || u.peer.remote != unsigned(cart.routed) ||
           u.peer.dhcp != (cart.dhcp ? 3u : 0u) || u.peer.dropped != cart.rebind)

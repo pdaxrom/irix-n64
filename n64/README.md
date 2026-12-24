@@ -92,9 +92,33 @@ See [shutdown and RESET](ip64/romfs.md#shutdown-and-reset) for the limits
 of a physical reset and [the ares tests](ares/README.md#power-tests) for
 the checks on the emulated cartridge.
 
-### USB receive queue
+### USB Ethernet queues
 
-The [usbn0 driver](ip64/usbn.c) queues up to eight received frames in
+On transmit, [usbn0](ip64/usbn.c) uses the IRIX `if_snd` queue in the
+same way as ReBSD's `ether_output_enqueue` and `usbnstart`. The driver
+prepends the Ethernet header to the mbuf chain, using `m_hasroom` or
+a small header mbuf. Up to 16 chains can wait behind one active frame.
+Only the active frame uses a contiguous 1,514-byte transmit buffer.
+When the queue fills, the driver reports `ENOBUFS` to the network stack.
+
+The controller retains the frame through the last bulk IN transaction,
+including a zero-length packet when required. Its completion callback
+runs with PI locked. The IP64 PI lock cannot be acquired twice, so
+`usbn_poll` starts the next frame immediately after the controller
+releases PI. A rejected submission stays at the head of the queue until
+a poll retries it. The interface watchdog drops pending traffic if the
+controller still refuses it. A USB reset releases the active buffer
+and discards queued frames. Stopping the interface discards queued
+frames and lets any active transfer finish.
+
+The [ECM adaptation](ip64/usbecm.patch) reads `USB_CTRL` after posting
+the first IN packet while still owning PI. The firmware masks the RP2040
+USB interrupt and sets bit 15 when an endpoint completes. A write to
+switch DPRAM byte order can overwrite that bit. Reading the register
+rearms the interrupt so a pending OUT completion signals CART/IP3 again.
+Later packets already have this read at the end of the controller poll.
+
+The driver queues up to eight received frames in
 an IRIX `ifqueue`. It allocates an mbuf for each frame with
 `m_vget(M_DONTWAIT)`. The first frame schedules a callout for the next
 tick. The callout detaches the batch under the queue spinlock, releases

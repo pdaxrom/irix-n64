@@ -14,10 +14,13 @@ struct EchoPeer {
   Frame packet, reply;
   TelnetClient telnet;
   unsigned arp = 0, echo = 0, dns = 0, remote = 0;
+  static constexpr unsigned burst = 6;
+  unsigned sent = 0, received = 0, lastSeq = 0;
   unsigned dhcp = 0, xid = 0, ntp = 0;
   enum class TimeMode { None, DNS, DHCP, Retry, Offline };
   TimeMode timeMode = TimeMode::None;
   bool dropRenewal = false, dropped = false;
+  bool renewingDuringLogin = false;
 
   // Unsolicited ARP for an unused address. No guest reply is expected.
   void probe() {
@@ -40,6 +43,30 @@ struct EchoPeer {
     if (len) sum += *p << 8;
     while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
     return ~sum & 0xffff;
+  }
+
+  // Six one-transaction requests fit in the guest's eight-frame RX queue.
+  // Finish this OUT burst before reading EP2 IN so replies must queue.
+  void echoBurst() {
+    if (echo != 1 || !reply.empty() || sent == burst) return;
+    reply.assign(60, 0);
+    std::memcpy(reply.data(), guest, 6);
+    std::memcpy(reply.data() + 6, host, 6);
+    put(reply.data() + 12, 0x0800);
+    auto* ip = reply.data() + 14;
+    ip[0] = 0x45;
+    put(ip + 2, 46);
+    put(ip + 4, ++sent);
+    ip[8] = 64;
+    ip[9] = 1;
+    std::memcpy(ip + 12, hostIP, 4);
+    std::memcpy(ip + 16, guestIP, 4);
+    put(ip + 10, checksum(ip, 20));
+    ip[20] = 8;
+    put(ip + 24, 0x6400);
+    put(ip + 26, sent);
+    std::memset(ip + 28, sent, 18);
+    put(ip + 22, checksum(ip + 20, 26));
   }
 
   // Step a fresh image from 2000 to 2025. A writable EFS saves the
@@ -113,10 +140,17 @@ struct EchoPeer {
       expected = backup;
       length = sizeof(backup);
     }
+    // telnetd may already have read resolv.conf when Proclaim receives
+    // the renewal ACK. Only that in-flight PTR may use the previous DNS.
+    bool oldPTR = ptr && renewingDuringLogin && !std::memcmp(ip + 16, dnsIP, 4);
     if (packet.size() != 14 + 20 + 8 + 12 + length ||
-        std::memcmp(ip + 16, dhcp >= 3 ? renewedDNS : dnsIP, 4) || word(udp + 2) != 53 ||
+        (!oldPTR && std::memcmp(ip + 16, dhcp >= 3 ? renewedDNS : dnsIP, 4)) || word(udp + 2) != 53 ||
         word(udp + 4) != packet.size() - 34 || word(q + 4) != 1 ||
-        std::memcmp(q + 12, expected, length)) fail("Unexpected DNS query");
+        std::memcmp(q + 12, expected, length)) {
+      std::fprintf(stderr, "ECM DNS dst=%u.%u.%u.%u dhcp=%u ptr=%d local=%d bytes=%zu\n",
+                   ip[16], ip[17], ip[18], ip[19], dhcp, ptr, local, packet.size());
+      fail("Unexpected DNS query");
+    }
     bool missing = local || (ptr && !telnet.root);
     put(q + 2, missing ? 0x8183 : 0x8180);
     put(q + 6, missing ? 0 : 1);
@@ -226,6 +260,7 @@ struct EchoPeer {
     reply.swap(packet);
     std::fprintf(stderr, "ECM DHCP %s\n", rebind ? "REBIND ACK" :
                  renew ? "RENEW ACK" : dhcp ? "ACK" : "OFFER");
+    if (dhcp == 2 && telnet.phase == TelnetClient::Login) renewingDuringLogin = true;
     ++dhcp;
   }
 
@@ -290,6 +325,7 @@ struct EchoPeer {
     }
     if (!count && !(flags & 1)) return;
     if (seq != telnet.ack) return sendTCP(16);
+    if (telnet.phase == TelnetClient::Bulk) ++telnet.segments;
     auto data = telnet.consume(tcp + header, count);
     telnet.ack += count;
     if (flags & 1) {
@@ -334,6 +370,18 @@ struct EchoPeer {
         eth = packet.data();
       } else {
         bool local = !std::memcmp(p + 16, hostIP, 4);
+        if (p[9] == 1 && word(p + 20) == 0 && local) {
+          unsigned seq = word(p + 26);
+          std::fprintf(stderr, "ECM burst seq=%u bytes=%u\n", seq, len);
+          if (len != 46 || checksum(p + 20, 26) || word(p + 24) != 0x6400 ||
+              seq <= lastSeq || seq > sent)
+            fail("Invalid or out-of-order ECM burst reply");
+          lastSeq = seq;
+          ++received;
+          for (unsigned i = 28; i < len; ++i)
+            if (p[i] != seq) fail("Corrupt ECM burst payload");
+          return;
+        }
         if (p[9] != 1 || (!local && (!dns || std::memcmp(p + 16, remoteIP, 4))) ||
             word(p + 20) != 0x0800 || checksum(p + 20, len - 20))
           fail("Invalid IPv4 ICMP echo request");

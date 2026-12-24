@@ -56,3 +56,14 @@
  }
  
  static void
+@@ -1276,6 +1272,10 @@
+ #endif
+     n64usb_tx_usb_busy = 1;
+     n64usb_send_next_tx();
++    /* The first IN packet is posted outside n64usb_poll_controller.
++     * Its byte-swap writes can clear an OUT interrupt latched by the
++     * firmware. Re-enable the level interrupt before releasing PI. */
++    (void)n64usb_read_phys(N64CART_USBCFG_PHYS);
+ out:
+     n64usb_pi_leave(saved_status);
+     return error;

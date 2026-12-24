@@ -1,0 +1,201 @@
+/* Exercise the IP64 transmit path with a non-recursive PI bus and an
+ * asynchronous controller. The ares tests use the real IRIX mbufs. */
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/types.h>
+#include "cart.h"
+
+struct mbuf {
+    struct mbuf *m_next, *m_act;
+    int m_off, m_len;
+    unsigned char bytes[1536];
+};
+struct ifqueue {
+    struct mbuf *ifq_head, *ifq_tail;
+    int ifq_maxlen, ifq_len, ifq_drops, locked;
+};
+struct ifnet {
+    struct ifqueue if_snd;
+    int if_timer, if_oerrors, if_odrops, if_ipackets, if_ierrors;
+};
+struct etherif { struct ifnet interface; };
+struct etheraddr { unsigned char ea_vec[6]; };
+#define eiftoifp(e) (&(e)->interface)
+#define mtod(m,t) ((t)((m)->bytes + (m)->m_off))
+#define m_hasroom(m,n) ((m)->m_off >= (n))
+#define IFQ_LOCK(q,s) do { assert(!(q)->locked); (s) = (q)->locked = 1; } while (0)
+#define IFQ_UNLOCK(q,s) do { assert((s) && (q)->locked); (q)->locked = 0; } while (0)
+#define IF_QFULL(q) ((q)->ifq_len >= (q)->ifq_maxlen)
+#define IF_DROP(q) (++(q)->ifq_drops)
+#define IF_ENQUEUE_NOLOCK(q,m) enqueue(q,m)
+#define IF_DEQUEUE_NOLOCK(q,m) ((m) = dequeue(q))
+
+static int allocated, no_header;
+static struct mbuf *packet(int room, int len, int byte)
+{
+    struct mbuf *m = calloc(1, sizeof(*m));
+    assert(m && room + len <= (int)sizeof(m->bytes));
+    ++allocated;
+    m->m_off = room;
+    m->m_len = len;
+    memset(mtod(m, void *), byte, len);
+    return m;
+}
+#define m_get(wait,type) (no_header ? NULL : packet(0,0,0))
+static int m_length(struct mbuf *m)
+{
+    int len = 0;
+    for (; m; m = m->m_next) len += m->m_len;
+    return len;
+}
+static void m_freem(struct mbuf *m)
+{
+    while (m) {
+        struct mbuf *next = m->m_next;
+        assert(!m->m_act && allocated > 0);
+        --allocated;
+        free(m);
+        m = next;
+    }
+}
+static void enqueue(struct ifqueue *q, struct mbuf *m)
+{
+    assert(q->locked && !IF_QFULL(q));
+    if (q->ifq_tail) q->ifq_tail->m_act = m;
+    else q->ifq_head = m;
+    q->ifq_tail = m;
+    ++q->ifq_len;
+}
+static struct mbuf *dequeue(struct ifqueue *q)
+{
+    struct mbuf *m = q->ifq_head;
+    assert(q->locked && m);
+    if (!(q->ifq_head = m->m_act)) q->ifq_tail = NULL;
+    m->m_act = NULL;
+    --q->ifq_len;
+    return m;
+}
+static int if_dropall(struct ifqueue *q)
+{
+    int s, count = q->ifq_len;
+    IFQ_LOCK(q,s);
+    while (q->ifq_head) {
+        m_freem(dequeue(q));
+        IF_DROP(q);
+    }
+    IFQ_UNLOCK(q,s);
+    return count;
+}
+
+/* No receive traffic in this fixture. */
+struct etherbufhead { unsigned char ebh_ether[14]; };
+struct mfreq { int mfr_value; };
+struct etherifops {
+    int (*init)(struct etherif *, int);
+    void (*reset)(struct etherif *);
+    void (*watchdog)(struct ifnet *);
+    int (*output)(struct etherif *, struct etheraddr *, struct etheraddr *, u_short, struct mbuf *);
+    int (*ioctl)(struct etherif *, int, void *);
+};
+#define SIOCADDMULTI 1
+#define SIOCDELMULTI 2
+#define IFQ_INITLOCK(q) ((void)0)
+#define IFNET_LOCK(q) assert(0)
+#define IFNET_UNLOCK(q) assert(0)
+#define IF_INITHEADER(h,i,s) assert(0)
+#define ether_attach(e,name,u,p,op,a,c,s) assert((op)->output == usb_output)
+#define add_to_inventory(a,b,c,d,e) ((void)0)
+#define m_vget(w,s,t) packet(0,s,0)
+#define ether_input(e,f,m) assert(0)
+#define timeout(fn,arg,t) fn(arg)
+#define USBN_TEST
+#include "../ip64/usbn.c"
+
+static const unsigned char *active;
+static int pi, offline, complete, reset;
+static unsigned size;
+int usbn_hw_init(int unit, unsigned char *addr) { return 1; }
+int usbn_hw_send(int unit, const unsigned char *data, unsigned len)
+{
+    assert(!pi && !active && !unit);
+    if (offline) return EBUSY;
+    active = data;
+    size = len;
+    return 0;
+}
+void usbn_hw_poll(void)
+{
+    pi = 1;
+    if (reset) {
+        reset = 0;
+        active = NULL;
+        usbn_link_reset(0);
+    } else if (complete) {
+        assert(active);
+        active = NULL;
+        usbn_tx_done(0, complete < 0);
+        complete = 0;
+    }
+    pi = 0;
+}
+
+static int send_frame(int i, int len)
+{
+    struct etheraddr dst = {{i}}, src = {{i+1}};
+    struct mbuf *m = packet(i % 2 ? HDR : 0, 1, i);
+    m->m_next = packet(0, len-1, i+2);
+    return usb_output(&net, &dst, &src, 0x0800, m);
+}
+static void finish(int i, int len, int result)
+{
+    u_short type = 0x0800;
+    assert(active && busy && size == (unsigned)(len < 46 ? 60 : len + HDR));
+    assert(active[0] == i && active[6] == i+1 && !memcmp(active+12, &type, 2));
+    assert(active[HDR] == i);
+    for (unsigned j = HDR+1; j < size; j++)
+        assert(active[j] == (j < (unsigned)len + HDR ? i+2 : 0));
+    complete = result;
+    usbn_poll();
+}
+int main(void)
+{
+    struct ifnet *ifp = eiftoifp(&net);
+    struct ifqueue *q = &ifp->if_snd;
+    usbn_link_reset(0);
+    n64_usb_start();
+    usbnattach(0);
+    assert(send_frame(1, 40) == ENETDOWN);
+    assert(!usb_init(&net, 0));
+    assert(send_frame(1, 1501) == EMSGSIZE);
+    no_header = 1;
+    assert(send_frame(2, 40) == ENOBUFS && !allocated);
+    no_header = 0;
+    for (int i = 0; i <= TXQLEN; ++i) assert(!send_frame(i, i ? 20 : 1500));
+    assert(send_frame(22, 20) == ENOBUFS && q->ifq_drops == 1);
+    assert(q->ifq_len == TXQLEN && !ifp->if_oerrors);
+    for (int i = 0; i <= TXQLEN; ++i) finish(i, i ? 20 : 1500, i == 2 ? -1 : 1);
+    assert(!busy && !allocated && !ifp->if_timer && ifp->if_oerrors == 1);
+    offline = 1;
+    assert(!send_frame(3, 60) && !active && ifp->if_timer);
+    offline = 0;
+    usbn_poll();
+    assert(!send_frame(4, 300));
+    usb_reset(&net);
+    assert(!allocated && busy && !q->ifq_len);
+    assert(!usb_init(&net, 0) && !send_frame(5, 400));
+    finish(3, 60, 1);
+    assert(!send_frame(6, 60));
+    reset = 1;
+    usbn_poll();
+    assert(!active && !busy && !allocated && !ifp->if_timer);
+    offline = 1;
+    assert(!send_frame(7, 90));
+    usb_watchdog(ifp);
+    assert(!allocated && !q->ifq_len && !ifp->if_timer);
+    assert(ifp->if_odrops == 5 && ifp->if_oerrors == 5);
+    puts("PASS usbn0 TX order, padding, backpressure, PI ownership, retry, down and USB reset");
+}
