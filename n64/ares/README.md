@@ -254,7 +254,15 @@ The queue alone cannot restore the firmware interrupt latch in this
 case. The first queued SDK ROM exceeded the deadline. The same SDK
 kernel with the extra read serviced it in 16,648 cycles at 250 PI cycles.
 
+During the second ICMP exchange the emulator replaces one `USB_INTS`
+read of `0x10` with `0x00980000`, a [sample from physical N64cart](../ip64/console.md#usb-interrupt-status-and-ierrs).
+It leaves the endpoint completion pending and requires a second status
+read before the driver rearms the interrupt. The SDK ROM at `4faa559`
+fails this check. The host test in `make test-cart` also checks two
+consecutive invalid reads, error accounting and subsequent recovery.
+
 ```text
+ECM USB_INTS 00980000 retried as 00000010
 ECM shared=1 ARP=1 echo=3 ZLP in=1 out=1
 ECM burst replies=12/12 OUT retries=18
 ```

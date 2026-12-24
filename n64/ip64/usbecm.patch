@@ -20,15 +20,25 @@
  #ifndef N64USB_CDC_ECM
  #define N64USB_CDC_ECM 0
  #endif
-@@ -304,6 +303,7 @@
+@@ -110,6 +109,8 @@
+ #define USB_INTS_DEV_CONN_DIS           0x00002000u
+ #define USB_INTS_BUS_RESET              0x00001000u
+ #define USB_INTS_BUFF_STATUS            0x00000010u
++#define N64USB_IRQ_MASK                 (USB_INTS_BUFF_STATUS | USB_INTS_BUS_RESET | \
++                                         USB_INTS_SETUP_REQ | USB_INTS_DEV_CONN_DIS)
+ #define USB_USB_MUXING_TO_PHY           0x00000001u
+ #define USB_USB_MUXING_SOFTCON          0x00000008u
+ #define USB_USB_PWR_VBUS_DETECT         0x00000004u
+@@ -304,6 +305,8 @@
  static int n64usb_tx_zlp;
  static unsigned char n64usb_rx_frame[N64USB_FRAME_MAX];
  static unsigned n64usb_rx_pos;
 +static int n64usb_rx_paused;
++unsigned n64_usb_int_retries;
  static int n64usb_data_alt;
  static unsigned char n64usb_ecm_notify_buf[16];
  static int n64usb_ecm_notify_busy;
-@@ -369,9 +369,9 @@
+@@ -369,9 +372,9 @@
      volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);
  
      n64usb_pi_wait();
@@ -40,7 +50,7 @@
      return value;
  }
  
-@@ -381,9 +381,9 @@
+@@ -381,9 +384,9 @@
      volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);
  
      n64usb_pi_wait();
@@ -52,7 +62,7 @@
      n64usb_pi_wait();
  }
  
-@@ -427,10 +427,7 @@
+@@ -427,10 +430,7 @@
  static void
  n64usb_enable_cart_interrupt(void)
  {
@@ -64,7 +74,7 @@
  }
  
  static void
-@@ -547,6 +544,29 @@
+@@ -547,6 +547,29 @@
  }
  
  #if N64USB_CDC_ECM
@@ -94,7 +104,7 @@
  static void
  n64usb_put32le(unsigned char *p, unsigned value)
  {
-@@ -655,6 +675,7 @@
+@@ -655,6 +678,7 @@
      n64usb_tx_pos = 0;
      n64usb_tx_zlp = 0;
      n64usb_rx_pos = 0;
@@ -102,7 +112,7 @@
      n64usb_data_alt = 0;
      n64usb_ecm_notify_busy = 0;
      n64usb_ecm_speed_pending = 0;
-@@ -781,11 +802,9 @@
+@@ -781,11 +805,9 @@
  #endif
              n64usb_ep0_ack();
  #if N64USB_CDC_ECM
@@ -116,7 +126,7 @@
  #else
              if (n64usb_configured)
                  n64usb_start_transfer(n64usb_find_ep(EP1_OUT_ADDR), 0,
-@@ -796,9 +815,7 @@
+@@ -796,9 +818,7 @@
              if (windex == 1) {
                  n64usb_data_alt = (wvalue & 0xff) == 0;
                  n64usb_ep0_ack();
@@ -127,7 +137,7 @@
                  if (n64usb_configured && n64usb_data_alt)
                      n64usb_ecm_notify_link_up();
              } else
-@@ -974,9 +991,7 @@
+@@ -974,9 +994,7 @@
              usbn_input_error(USB_NET_UNIT);
          n64usb_rx_pos = 0;
      }
@@ -138,7 +148,36 @@
  #elif N64USB_GDB
      unsigned next;
      unsigned i;
-@@ -1276,6 +1291,10 @@
+@@ -1114,6 +1132,17 @@
+     unsigned status, handled;
+ 
+     status = n64usb_reg_read(USB_INTS);
++    /* INTS can only report sources enabled in INTE. On N64cart a PI
++     * read can return 0x00980000 instead of 0x10. Sample again before
++     * acting on any bits, including reset or endpoint completions. */
++    if (status & ~N64USB_IRQ_MASK) {
++        ++n64_usb_int_retries;
++        status = n64usb_reg_read(USB_INTS);
++        if (status & ~N64USB_IRQ_MASK) {
++            usbn_input_error(USB_NET_UNIT);
++            status = 0;   /* Rearm the cart without acknowledging USB. */
++        }
++    }
+ #ifdef N64_MINIMAL_USBNET_DEBUG
+     n64usb_debug_last_ints = status;
+ #endif
+@@ -1171,9 +1200,7 @@
+         USB_USB_PWR_VBUS_DETECT | USB_USB_PWR_VBUS_DETECT_OVERRIDE);
+     n64usb_reg_write(USB_MAIN_CTRL, USB_MAIN_CTRL_CONTROLLER_EN);
+     n64usb_reg_write(USB_SIE_CTRL, USB_SIE_CTRL_EP0_INT_1BUF);
+-    n64usb_reg_write(USB_INTE,
+-        USB_INTS_BUFF_STATUS | USB_INTS_BUS_RESET | USB_INTS_SETUP_REQ |
+-        USB_INTS_DEV_CONN_DIS);
++    n64usb_reg_write(USB_INTE, N64USB_IRQ_MASK);
+ 
+     for (i = 0; i < sizeof(n64usb_eps) / sizeof(n64usb_eps[0]); i++)
+         n64usb_setup_endpoint(&n64usb_eps[i]);
+@@ -1276,6 +1303,10 @@
  #endif
      n64usb_tx_usb_busy = 1;
      n64usb_send_next_tx();

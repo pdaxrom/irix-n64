@@ -103,6 +103,7 @@ struct Cart : n::PIDevice {
   bool network = false, routed = false, dhcp = false, sharedIRQ = false, rebind = false;
   u64 txOverlap = 0;
   bool txRearmed = false;
+  bool intsInjected = false, intsRetried = false;
   bool checkLease = false;
   bool watchPage = false, faultArmed = false, stall = false, overlap = false;
   unsigned stallLimit = 0, stalls = 0, stallAddress = 0;
@@ -464,6 +465,17 @@ struct Cart : n::PIDevice {
   unsigned read() {
     if (reg == USB_CTRL || reg >= CartUSB::ramBase) {
       auto result = usb.read(reg);
+      // Replay the first bad USB_INTS sample seen on physical N64cart.
+      // Keep the buffer completion pending in the controller.
+      bool ints = reg == CartUSB::regBase + CartUSB::ints;
+      if (intsInjected && !intsRetried) {
+        if (!ints || result != 0x10) fail("Missing immediate USB_INTS retry");
+        intsRetried = true;
+        std::fprintf(stderr, "ECM USB_INTS 00980000 retried as %08x\n", result);
+      } else if (network && !intsInjected && ints && result == 0x10 && usb.peer.echo == 2) {
+        intsInjected = true;
+        result = 0x00980000;
+      }
       irq();
       return result;
     }
@@ -934,6 +946,7 @@ int main(int argc, char** argv) {
       if (u.peer.received != EchoPeer::burst) fail("Missing ECM burst replies");
       if (!u.outRetries) fail("Receive queue pressure was not exercised");
       if (!cart.txRearmed) fail("Missing USB OUT during TX test");
+      if (!cart.intsRetried) fail("Missing USB_INTS fault test");
       if (!cart.sharedIRQ || !u.peer.arp || u.peer.echo != 3 || u.inZlp != 1 || u.outZlp != 1 ||
           u.peer.dns != unsigned(cart.routed) || u.peer.remote != unsigned(cart.routed) ||
           u.peer.dhcp != (cart.dhcp ? 3u : 0u) || u.peer.dropped != cart.rebind)

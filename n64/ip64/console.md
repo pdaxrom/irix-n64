@@ -581,8 +581,70 @@ Without FTP, all 120 short and 120 full-MTU echo requests returned.
 The Mac sent 259 frames between the two interface samples, including
 background traffic. The N64 received 259 frames and reported seven
 additional input errors. The controller and interface share the
-`Ierrs` counter. These measurements do not identify the remaining
-error source. Nine more upload/download cycles with a 48 KiB file
+`Ierrs` counter. Nine more upload/download cycles with a 48 KiB file
 matched byte for byte. All 42 concurrent pings returned. At logout,
 IRIX counted 626 echo requests and 626 replies, with zero RX queue
 drops, TX queue drops or TCP data retransmissions.
+
+### USB interrupt status and Ierrs
+
+On the same N64 at `4faa559`, the Mac sent 130 pings at each payload
+size, 30 ms apart, with a two-second gap between runs. The IRIX UART
+session sampled `/var/netstat -inq` during each run. Frame lengths
+include the Ethernet header and exclude the FCS.
+
+| ICMP payload (bytes) | Ethernet frame (bytes) | Replies | Increase in Ierrs |
+| ---: | ---: | ---: | ---: |
+| 18 | 60 | 130/130 | 0 |
+| 22 | 64 | 130/130 | 0 |
+| 24 | 66 | 130/130 | 0 |
+| 86 | 128 | 130/130 | 0 |
+| 470 | 512 | 130/130 | 5 |
+| 1,472 | 1,514 | 130/130 | 7 |
+
+Including background traffic, Mac `en11` sent 792 frames and received
+781. IRIX `usbn0` counted 792 received and 781 sent. All 780 requests
+reached ICMP. The RX queue recorded zero drops.
+
+Six more downloads of `/var/netstat` with 42 concurrent pings added 84
+input errors. All six copies matched and all 42 replies arrived. Twelve
+32 KiB uploads followed by one readback added six input errors. The
+readback matched. IRIX reported no mbuf allocation failures, TCP data
+retransmissions or queue drops.
+
+The [controller](usbecm.patch) reads `USB_INTS` at PI address
+`0x1fe10098`. IP64 enables four sources in `USB_INTE` (mask
+`0x00013010`). On N64cart firmware 1.13 the first 78 out-of-mask
+samples all read `0x00980000`. The first and last retries returned
+`0x00000010` (buffer completion). The high halfword matches the low
+halfword of the PI address. The register trace does not establish
+the electrical cause.
+
+In `4faa559`, `n64usb_poll_controller` charged unhandled bits to
+`usbn_input_error` and rearmed the IRQ. Replaying the observed pair
+of values with an EP2 IN completion produced one input error on the
+first poll and a successful transmission on the next. This explains
+why `Ierrs` could rise during downloads without a missing frame.
+
+IP64 now rereads `USB_INTS` once if any disabled bit is set and counts
+the retry in `n64_usb_int_retries`. If the second sample is also
+invalid, the driver counts one error and rearms the cartridge IRQ
+without acknowledging any USB event or resetting the link. Valid
+first samples take one read. PI timing is unchanged.
+
+The diagnostic ROM counted retries and errors separately on the same
+physical N64. Each row gives the change since the previous sample.
+
+| Workload | USB_INTS retries | Echo replies | Increase in Ierrs |
+| --- | ---: | ---: | ---: |
+| Boot, FTP installation and readback of netstat | 14 | — | 0 |
+| Six ICMP payload sizes above | 4 | 780/780 | 0 |
+| Six downloads with concurrent ping | 60 | 42/42 | 0 |
+| Seventeen downloads with concurrent ping | 128 | 300/300 | 0 |
+| Twelve 32 KiB uploads and one readback | 3 | — | 0 |
+
+All 209 retries returned valid status in 326,275 controller polls.
+No `USB_BUFF_STATUS` retry, malformed frame, queue drop, mbuf allocation
+failure or TCP data retransmission was recorded. All 23 downloads and
+the upload readback matched the Mac copies. The production patch
+retains only the `USB_INTS` check and its retry counter.
