@@ -317,6 +317,10 @@ development: $(B)/ip64 $(B)/pack $(ROM).z64 $(ROM).elf $(DEV)/test.efs
 	grep '^ARES-DONE' $$log.log; \
 	if test "$(COMPILER)" = mipspro73; then \
 	    grep -E '^MIPSpro Compilers: Version 7\.30([[:space:]]|$$)' $$log.log; \
+	    grep -Eq '^SYSINFO-0[[:space:]]*$$' $$log.log; \
+	    if test "$(MIPSPRO_LMUTIL)" = 1; then \
+	        grep -E '^The FLEXlm host ID of this machine is "0"[[:space:]]*$$' $$log.log; \
+	    fi; \
 	fi; \
 	if test "$(ZRAM_TEST)" = 1; then \
 	    grep '^ZRAM-OK' $$log.log; \

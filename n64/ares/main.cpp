@@ -291,7 +291,9 @@ struct Cart : n::PIDevice {
         if (line == "# " && !prompts++) {
           if (sdk.dir) {
             // MIPSpro prints its version and returns nonzero. IDO lacks this option.
-            if (std::getenv("IP64_CC_VERSION")) receive("/usr/bin/cc -32 -version; ");
+            if (std::getenv("IP64_CC_VERSION"))
+              receive("/usr/bin/cc -32 -version; echo SYSINFO-`/etc/sysinfo -s`; "
+                      "test ! -x /usr/sbin/lmutil || /usr/sbin/lmhostid; ");
             receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
           } else receive((std::string("/sbin/ps -ef && cat /etc/mtab && df -k && du -sk /sbin && "
                                     "hinv && top -b -I -d 1 12 && echo ") +

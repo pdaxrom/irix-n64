@@ -23,7 +23,7 @@ media. The default is `/Volumes/Distr/IRIX/inst`.
 | --- | --- |
 | `IRIX/irix62/1/dist` | `eoe.idb`, `eoe.sw`, `eoe.hdr`. SDK builds also use `c++_eoe.idb` and `c++_eoe.sw`. |
 | `IRIX/irix62/devopts-7.1/dist` | IDO only. IDBs and selected images from `c_dev`, `compiler_dev`, `dev`, `compiler_eoe` and `c_eoe`. SDK builds also read the `dev` product descriptor. |
-| `IRIX/irix62/devf` | MIPSpro only. IDBs and software images for `c_dev`, `compiler_dev` and `compiler_eoe`, plus `compiler_dev.hdr` and `compiler_eoe.sw32`. |
+| `IRIX/irix62/devf` | MIPSpro only. IDBs and software images for `c_dev`, `compiler_dev` and `compiler_eoe`, plus `compiler_dev.hdr` and `compiler_eoe.sw32`. Optional FLEXlm utilities require `license_eoe.idb` and `license_eoe.sw`. |
 | `IRIX/irix62/devlibs` | MIPSpro only. `dev.idb` and `dev.sw` supply the IRIX startup objects. SDK builds also read `dev`. |
 | `IRIX/irix65x/mipspro-7.3/dist` | MIPSpro only. Use `c_fe.idb` and `c_fe.sw` from the IRIX 6.2 distribution. Set `MIPSPRO73` to override this directory. Avoid `dist6.5`. |
 | `n64/OS2.0L/dist` | SDK targets also read `ultra.idb` and `ultra.dev` |
@@ -76,9 +76,33 @@ C++ compiler and Fortran compiler. In IRIX, `cc -32 -version` prints
 `MIPSpro Compilers: Version 7.30` and returns a nonzero status. The ares
 test checks this banner separately from the build exit status.
 
-The image includes no license file. On the tested media, the unmodified
-C compiler printed `Cannot find license file` on each invocation and
-continued compiling. This diagnostic remains visible in `build.log`.
+### MIPSpro system ID and optional FLEXlm utilities
+
+The MIPSpro images include SGI's `/sbin/sysinfo` and links at
+`/etc/sysinfo` and `/usr/bin/sysinfo`. Run `sysinfo -s` to check the
+[IP64 system ID](../ip64/console.md#system-id). It prints `0`.
+
+The unmodified MIPSpro 7.30 C compiler prints `Cannot find license file`
+and continues compiling without an external FLEXlm installation. SGI
+documents this behavior in the C front-end release notes, section 3.2.4.
+The diagnostic remains visible in `build.log`. Installing the management
+utilities provides no license and does not change this behavior.
+
+The default is `MIPSPRO_LMUTIL=0`. To include the tools, add
+`MIPSPRO_LMUTIL=1` to the build or test command on the Mac.
+
+```sh
+make dev-rootfs COMPILER=mipspro73 MIPSPRO_LMUTIL=1
+make sdk-rootfs COMPILER=mipspro73 MIPSPRO_LMUTIL=1 SDK_ROOTFS_KB=49152
+```
+
+The installer supplies `/usr/sbin/lmutil` and eight relative links in
+`/usr/sbin` named `lmcksum`, `lmdiag`, `lmdown`, `lmhostid`, `lmremove`,
+`lmreread`, `lmstat` and `lmver`. Run `/usr/sbin/lmhostid -n` to print
+the FLEXlm host ID. The executable and links use 298.5 KiB on EFS.
+All images omit the license files, graphical manager and server daemons.
+`ares-dev` and `ares-sdk` check `sysinfo -s` on MIPSpro and also check
+`lmhostid` when the utilities are enabled.
 
 ## Choose the SDK root size
 
@@ -103,13 +127,19 @@ The default SDK image is intended for compilation under `/var`. Choose
 48 MiB when saving projects on writable EFS. Free space varies with the
 kernel build and EFS rounds the inode count to whole blocks per group.
 
-| SDK_ROOTFS_KB | Image size | IDO 7.1 free | MIPSpro 7.30 free | Free inodes |
-| ---: | ---: | ---: | ---: | ---: |
-| Without SDK | 27 MiB | 661.5 KiB | 436 KiB | 435 |
-| 32768 (default) | 32 MiB | 310 KiB | 83.5 KiB | 489 |
-| 49152 | 48 MiB | 16694.5 KiB | 16467 KiB | 233 |
+Each entry below gives free space in KiB and the number of free inodes.
 
-Use a decimal integer from 32768 to 130932 in multiples of 4 KiB.
+| SDK_ROOTFS_KB | Image size | IDO 7.1 | MIPSpro 7.30 | MIPSpro with lmutil |
+| ---: | ---: | ---: | ---: | ---: |
+| Without SDK | 27 MiB | 661.5 / 435 | 426 / 432 | 127.5 / 423 |
+| 32768 | 32 MiB | 310 / 489 | 73.5 / 486 | Does not fit |
+| 33024 | 32.25 MiB | — | — | 29.5 / 485 |
+| 33792 | 33 MiB | — | — | 793 / 509 |
+| 49152 | 48 MiB | 16694.5 / 233 | 16457 / 230 | 16158.5 / 221 |
+
+The default and minimum are 32768 KiB. With `MIPSPRO_LMUTIL=1`, the
+default is 33792 KiB and the minimum is 33024 KiB. Use a decimal integer
+in multiples of 4 KiB up to 130932 KiB.
 The upper bound comes from the empty 128 MiB ares cartridge with its
 firmware, ROMFS metadata and one fragmentation test sector. Check actual
 free space with `usb-romfs list` in USB ROMFS mode. A physical cartridge
@@ -132,7 +162,7 @@ Keep `out/irix-dev.z64` with the EFS built by the same command. For
 example, install them in ROMFS as `irix-sdk.z64` and `irix-sdk.efs` and set
 `root=romfs://irix-sdk.efs` for that ROM in the [SRAM environment](../ip64/bootenv.md).
 Use SRAM 1 Mbit. The image includes the matching kernel ELF at `/unix`.
-Allow about 34 MiB for the default SDK pair or 50 MiB for a 48 MiB EFS,
+Allow about 34 MiB for the default SDK pair (35 MiB with `lmutil`) or 50 MiB for a 48 MiB EFS,
 plus space for saves and the ROMs you plan to build.
 
 The standard and development profiles share the same initial accounts.

@@ -222,6 +222,15 @@ prompt is `IRIS console login:`. Run `hostname` to verify the configured
 name. The initial `uname -n` value can already be `IRIS` before the
 host name has been set.
 
+## System ID
+
+IP64 uses the fixed system ID `0x00000000` for every cartridge. The
+[kernel](IP64.c) returns 64 zero bytes for `syssgi(SGI_SYSID, buf)`.
+`sysinfo(SI_HW_SERIAL, ...)` returns the decimal string `0`. This value
+is shared by all IP64 systems and cannot identify an individual console.
+Changing cartridges requires no system ID settings in SRAM or EFS.
+The host name in `/etc/sys_id` is independent of this value.
+
 ## System log
 
 After setting the host name, `sysetup` uses `suattr` to stop any existing

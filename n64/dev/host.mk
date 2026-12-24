@@ -28,6 +28,17 @@ ifeq ($(COMPILER),mipspro73)
 # The 7.3 disc carries a separate C front end for IRIX 6.2 in dist/.
 MIPSPRO73 ?= $(INST_ROOT)/IRIX/irix65x/mipspro-7.3/dist
 DEV_FILES += $(addprefix $(DEV_MEDIA)/,compiler_dev.hdr c_fe.idb c_fe.sw)
+TOOLS += sysinfo
+install_sysinfo = ln -s ../sbin/sysinfo etc/sysinfo;
+ifeq ($(MIPSPRO_LMUTIL),1)
+# IRIX 6.2 Development Foundation, license_eoe.sw.flexlm_utils.
+DEV_FILES += $(addprefix $(DEV_MEDIA)/,license_eoe.idb license_eoe.sw)
+LM_LINKS := lmcksum lmdiag lmdown lmhostid lmremove lmreread lmstat lmver
+define install_lmutil
+load $(COMPILER)/license_eoe sw usr/sbin/lmutil; \
+for tool in $(LM_LINKS); do ln -s lmutil usr/sbin/$$tool; done;
+endef
+endif
 HDR_PKG := compiler_dev
 EXC_PKG := compiler_eoe
 FE_PKG := c_fe
@@ -82,7 +93,8 @@ endif
 
 $(BASE_FILES): $(MEDIA)/base/%: $(BASE)/%
 ifeq ($(COMPILER),mipspro73)
-$(filter $(DEV_MEDIA)/compiler_% $(DEV_MEDIA)/c_dev.%,$(DEV_FILES)): $(DEV_MEDIA)/%: $(IRIX62)/devf/%
+DEVF_FILES := $(filter $(DEV_MEDIA)/compiler_% $(DEV_MEDIA)/c_dev.% $(DEV_MEDIA)/license_eoe.%,$(DEV_FILES))
+$(DEVF_FILES): $(DEV_MEDIA)/%: $(IRIX62)/devf/%
 $(filter $(DEV_MEDIA)/dev%,$(DEV_FILES)): $(DEV_MEDIA)/%: $(IRIX62)/devlibs/%
 $(filter $(DEV_MEDIA)/c_fe.%,$(DEV_FILES)): $(DEV_MEDIA)/%: $(MIPSPRO73)/%
 else
@@ -108,8 +120,15 @@ ifeq ($(WITH_N64),1)
 # EFS uses 512-byte blocks.
 # The 128 MiB ares cartridge reserves 136 KiB for firmware and ROMFS
 # metadata plus one 4 KiB sector to exercise a fragmented root image.
+ifeq ($(MIPSPRO_LMUTIL),1)
+# lmutil and sysinfo need one more 511-sector group. Leave some working
+# space by default while allowing a smaller read-only root.
+SDK_MIN_KB := 33024
+export SDK_ROOTFS_KB ?= 33792
+else
 SDK_MIN_KB := 32768
 export SDK_ROOTFS_KB ?= $(SDK_MIN_KB)
+endif
 GEOMETRY := $$((SDK_ROOTFS_KB * 2)) 640 1 32 511 1 1
 .PHONY: check-sdk-size
 image: check-sdk-size
@@ -123,8 +142,7 @@ check-sdk-size:
 else
 GEOMETRY := 55296 768 1 32 511 1 1
 endif
-# Share libc with the installer tools to leave room for the kernel-matched
-# netstat in the 32 MiB MIPSpro SDK image.
+# Share libc with the installer tools to leave room for the kernel-matched netstat.
 SHARED_TOOLS := usr/bsd/logger usr/bsd/hostname usr/etc/route
 MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping $(SHARED_TOOLS)
 define stage_multi
@@ -177,6 +195,8 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
 	    load $(COMPILER)/c_dev sw usr/lib/acpp usr/lib/err.english.cc; \
 	    load $(COMPILER)/$(FE_PKG) sw usr/lib/cfe usr/lib/copt; \
 	    load $(COMPILER)/compiler_dev sw $(addprefix usr/lib/,$(PASS)); \
+	    $(install_sysinfo) \
+	    $(install_lmutil) \
 	    ln -s sbin bin; ln -s var tmp; ln -s ../sbin/init etc/init; \
 	    for dev in console null zero tty; do ln -s ../hw/$$dev dev/$$dev; done; \
 	    for dev in syscon systty; do ln -s console dev/$$dev; done; \

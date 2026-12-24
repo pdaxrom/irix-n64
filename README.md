@@ -29,7 +29,7 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make ido-rootfs`, `make ido-cart-kit` | Minimal single-user test EFS in `out/macos-efs/irix.efs` or its cartridge kit |
 | `make dev-rootfs` | [Development ROM and 27 MiB EFS](n64/dev/README.md) with IDO 7.1 |
 | `make sdk-rootfs` | IDO 7.1 and N64 SDK 2.0L. The [SDK root size](n64/dev/README.md#choose-the-sdk-root-size) defaults to 32 MiB. Use `make sdk-rootfs SDK_ROOTFS_KB=49152` for 48 MiB. |
-| `make dev-rootfs COMPILER=mipspro73` | [MIPSpro 7.30 for IRIX 6.2](n64/dev/README.md#choose-the-guest-compiler). Use `make sdk-rootfs COMPILER=mipspro73` to include N64 SDK 2.0L. |
+| `make dev-rootfs COMPILER=mipspro73` | [MIPSpro 7.30 for IRIX 6.2](n64/dev/README.md#choose-the-guest-compiler). Use `make sdk-rootfs COMPILER=mipspro73` to include N64 SDK 2.0L. Both include `sysinfo`. Add `MIPSPRO_LMUTIL=1` for the [FLEXlm utilities](n64/dev/README.md#mipspro-system-id-and-optional-flexlm-utilities). |
 | `make ares-initstate ares-sdk-initstate` | Boot both profiles with the default, single-user and explicit multiuser settings |
 | `make ares-commands ares-sdk-commands` | Change a test user's password, run [console commands](n64/ip64/console.md#console-commands) and verify login after a read-only restart |
 | `make ares-ftp ares-sdk-ftp` | Exercise both IRIX FTP programs, home directories, uptime and RAM disk inodes with read-only and writable roots |

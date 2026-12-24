@@ -27,11 +27,17 @@ extern unsigned timer_freq, timer_unit, timer_high_unit, timer_maxsec;
 int cpu_isvalid(int n) { return n == 0; }
 int cpuboard(void) { return CPU_IP64; }
 int readadapters(uint type) { return 0; }
+
+/* IP64 has no system ID PROM. All cartridges share the fixed system ID
+ * 0x00000000. As on IP22, the first four bytes hold the ID and the rest
+ * must be zero. IRIX get_host_id() also folds bytes 4, 6, 8 and 10 into
+ * SI_HW_SERIAL, so clear the entire SGI_SYSID buffer in one operation. */
 int getsysid(char *id)
 {
     bzero(id, MAXSYSIDSIZE);
     return 0;
 }
+
 void fp_find(void) { private.p_fputype_word = get_fpc_irr(); }
 void fp_init(void) { set_fpc_csr(0); }
 void pg_setcachable(pde_t *p) { pg_setnoncohrnt(p); }
