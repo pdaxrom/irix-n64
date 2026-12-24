@@ -626,11 +626,9 @@ of values with an EP2 IN completion produced one input error on the
 first poll and a successful transmission on the next. This explains
 why `Ierrs` could rise during downloads without a missing frame.
 
-IP64 now rereads `USB_INTS` once if any disabled bit is set and counts
-the retry in `n64_usb_int_retries`. If the second sample is also
-invalid, the driver counts one error and rearms the cartridge IRQ
-without acknowledging any USB event or resetting the link. Valid
-first samples take one read. PI timing is unchanged.
+Commit `921f5d3` added a temporary second read of `USB_INTS` when
+any disabled bit was set. It counted retries in `n64_usb_int_retries`
+and charged an input error only if both samples were invalid.
 
 The diagnostic ROM counted retries and errors separately on the same
 physical N64. Each row gives the change since the previous sample.
@@ -646,5 +644,24 @@ physical N64. Each row gives the change since the previous sample.
 All 209 retries returned valid status in 326,275 controller polls.
 No `USB_BUFF_STATUS` retry, malformed frame, queue drop, mbuf allocation
 failure or TCP data retransmission was recorded. All 23 downloads and
-the upload readback matched the Mac copies. The production patch
-retains only the `USB_INTS` check and its retry counter.
+the upload readback matched the Mac copies.
+
+After the N64cart firmware update (`hinv` reported 42,940 firmware
+bytes, up from 42,444), the same diagnostic ROM recorded zero retries
+in 324,422 polls over the same workload. Another 17 downloads with
+300 concurrent pings and UART traffic brought the total to 519,353
+polls with zero retries or input errors.
+
+The current driver reads `USB_INTS` once per poll. A bit outside the
+enabled mask invalidates the entire sample, including any apparent
+reset or buffer completion. The driver records one input error and
+rearms the cartridge interrupt. Pending USB events can then signal
+another IRQ. PI timing is unchanged.
+
+On the same N64 with the updated firmware and a single `USB_INTS` read,
+`usbn0` started at 59 received packets and zero input errors. The last
+sample showed 9,593 packets received and 13,700 sent. Both error counters
+and both queue drop counters stayed at zero. All 1,422 pings returned,
+including 642 during FTP downloads. All 40 downloads of the 356,956-byte
+`netstat` binary matched the Mac copy. Twelve 32 KiB uploads completed
+and the final readback matched. IRIX reported no TCP data retransmissions.
