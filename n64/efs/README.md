@@ -97,6 +97,11 @@ Share the Mac's upstream connection to N64cart CDC ECM and connect USB before
 launching the ROM. Keep the default
 [`usbmode=device`](../ip64/bootenv.md#usb-mode) for this test.
 
+Alternatively, boot with `usbmode=host` and a supported
+[USB Ethernet adapter](../ip64/bootenv.md#usb-ethernet-adapters)
+on a private LAN with DHCP. Both transports use the same interface name
+and startup scripts.
+
 The [network inittab](inittab.net) runs `/sbin/sh /etc/netstart dhcp`
 during IRIX `sysinit`. Multiuser images run the same command after
 `sysetup`. The [script](netstart) reads `if1name` from

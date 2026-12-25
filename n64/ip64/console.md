@@ -523,6 +523,43 @@ for the IRIX reader to run before retrying a command. Another 160 lines
 through picocom matched during a ROM read. During 80 more lines,
 `cksum /romfs/irix-sdk.z64` on IRIX matched the host checksum.
 
+On the writable SDK root, running without any background readers still
+produced pauses of up to 480 ms. With echo enabled, the terminal could
+receive the full echo before the pause. A native echo loop sampled
+`sysmp(MP_SAGET, MPSA_SINFO, ...)` after each of 720 lines of 127 bytes
+with terminal echo disabled. All eight gaps above 140 ms coincided with
+increases in `bwrite`, and those were the only increases. The longest
+gap was 506 ms. All 720 lines matched.
+
+EFS used to dirty the cartridge inode on a read. IRIX could then flush
+that inode seconds later while the UART reader waited to run. The
+[rootatime setting](romfs.md) controls these updates. A separate
+[ares test](../ares/README.md#uart-latency-test) measures concurrent
+ROMFS readers without writable EFS traffic.
+
+The following hardware comparison used the same writable 48 MiB IDO
+image on both boots, with the RTL8150 active on the new kernel. Each
+background reader ran `cat /romfs/irix-sdk.z64 >/dev/null`. The host
+waited for each line before sending the next. The times are the longest
+waits for data at the Mac serial port, including the wait for the first
+byte. All lines matched with echo both on and off.
+
+| Background readers | Lines per kernel | Before | With shared reads and default `rootatime=0` |
+| --- | ---: | ---: | ---: |
+| 0 | 512 | 480 ms | 36 ms |
+| 2 | 336 | 535 ms | 66 ms |
+
+Repeating the 720-line native test with the new kernel gave a maximum
+gap of 31 ms and no mismatches. The system-wide write counter rose
+twice without a long stall. It counts writes to all devices, including
+the RAM disk. In ares, the same writable EFS test with a clean shutdown
+used 19 NOR erases by default and 38 with `rootatime=1`.
+
+These figures apply to a running `cat`. With two background readers and
+the SDK root in ares at 250 PI cycles, the first reply including `exec`
+took 299 ms, up from 199 ms. The longest subsequent reply fell from
+92 ms to 26 ms. The physical test starts timing after launching `cat`.
+
 ### FTP, home directories and RAM disk inodes
 
 On the 48 MiB MIPSpro 7.30 and SDK 2.0L image with `rootrw=1`, UART
@@ -548,6 +585,30 @@ and 52,128 bytes in 240 seconds respectively, when curl reached the
 test time limits. Two REST requests per file completed both downloads.
 Both SHA-256 hashes matched the original. The slowdown occurred on both
 storage paths.
+
+### USB host Ethernet on hardware
+
+With firmware 1.13, the IDO 7.1 SDK image and `usbmode=host`, a
+`214b:7000` hub carried a `1005:b113` flash drive on port 1 and a
+`0bda:8150` RTL8150 on port 2. The kernel read all four GPT partitions
+and Proclaim configured `usbn0` with a 24-hour lease and a default route.
+To check a 128-byte Ethernet frame, full MTU and shared hub use, set
+`gateway` to the DHCP router and run
+
+```sh
+ping -n -c 3 -s 86 "$gateway"
+ping -n -c 3 -s 1472 "$gateway"
+ping -n -c 5 "$gateway" &
+dd if=/hw/rdisk/usb0 of=/dev/null bs=4096 count=4
+wait
+netstat -in
+```
+
+All eleven requests received replies. The raw read returned 16 KiB
+and the interface reported zero input and output errors. The Mac also
+received six replies to six 1472-byte pings during the UART test.
+Older SDK images have a fixed CDC ECM label in `hinv -d usbn`. Check
+the driver banner and `lsusb` on those images.
 
 ### USB Ethernet transmit queue
 

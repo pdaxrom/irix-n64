@@ -92,6 +92,11 @@ The [ROM build](Makefile) uses the unmodified libdragon IPL3 header. Both the RO
   calling back into the USB core. Only host mode allocates the core and
   starts the thread.
 
+  A [host Ethernet driver](ip64/usbnet.c) connects one RTL8150 or CDC
+  ECM adapter to the same IRIX `usbn0` interface. The worker services
+  transmit and receive between disk requests and relinquishes the shared
+  endpoint on an empty receive poll. See [adapter requirements and DHCP](ip64/bootenv.md#usb-ethernet-adapters).
+
   The [IRIX disk driver](ip64/usbdisk.c) queues strategy requests from
   the buffer cache and raw `biophysio` on this same thread. It serializes
   SCSI commands with hub exploration on the shared RP2040 EPX endpoint.

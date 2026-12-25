@@ -20,10 +20,14 @@ struct ifqueue {
 };
 struct ifnet {
     struct ifqueue if_snd;
-    int if_timer, if_oerrors, if_odrops, if_ipackets, if_ierrors;
+    int if_timer, if_oerrors, if_odrops, if_ipackets, if_ierrors, if_flags;
 };
-struct etherif { struct ifnet interface; };
 struct etheraddr { unsigned char ea_vec[6]; };
+struct etherif {
+    struct ifnet interface;
+    struct etheraddr eif_addr;
+    struct { unsigned char ac_enaddr[6]; } eif_arpcom;
+};
 #define eiftoifp(e) (&(e)->interface)
 #define mtod(m,t) ((t)((m)->bytes + (m)->m_off))
 #define m_hasroom(m,n) ((m)->m_off >= (n))
@@ -112,10 +116,11 @@ struct etherifops {
 #define SIOCADDMULTI 1
 #define SIOCDELMULTI 2
 #define IFQ_INITLOCK(q) ((void)0)
-#define IFNET_LOCK(q) do { assert(!locked); locked = 1; } while (0)
+#define IFNET_LOCK(q) do { assert((q) && !locked); locked = 1; } while (0)
 #define IFNET_UNLOCK(q) do { assert(locked); locked = 0; } while (0)
 #define IF_INITHEADER(h,i,s) ((void)0)
 #define ether_attach(e,name,u,p,op,a,c,s) assert((op)->output == usb_output)
+#define ether_stop(e,f) usb_reset(e)
 #define add_to_inventory(a,b,c,d,e) ((void)0)
 #define m_vget(w,s,t) packet(0,s,0)
 #define ether_input(e,f,m) deliver(m)
@@ -126,6 +131,13 @@ struct etherifops {
 static const unsigned char *active;
 static int pi, offline, complete, reset;
 static unsigned size;
+static int wakeups, transmitted;
+void ipum_wake(void) { ++wakeups; }
+int ipnet_send(unsigned char *data, unsigned len)
+{
+    assert(!locked && !pi && busy && len == 60 && data[0] == ++transmitted);
+    return 0;
+}
 int usbn_hw_rx_resume(void)
 {
     assert(!locked && !rxq.locked && !usbn_rx_full());
@@ -241,4 +253,18 @@ int main(void)
     assert(ifp->if_ipackets == 17 && !ifp->if_ierrors && !rxq.ifq_drops);
     puts("PASS usbn0 RX batches, full queue, PI retry and ordered delivery");
     puts("PASS usbn0 TX order, padding, backpressure, PI ownership, retry, down and USB reset");
+    n64_usb_active = 0;
+    unsigned char addr[6] = {2,1,2,3,4,5};
+    usbn_host_attach(addr);
+    assert(!usb_init(&net, 0) && usbn_host_running());
+    assert(!send_frame(1, 20) && !send_frame(2, 20) && wakeups == 1);
+    assert(usbn_host_work() && !usbn_host_work() && transmitted == 2);
+    assert(!send_frame(3, 20) && !send_frame(4, 20));
+    usbn_host_detach();
+    assert(!usbn_host_running() && !busy && !allocated && !usbn_host_work());
+    assert(usb_init(&net, 0) == ENODEV);
+    addr[5]++;
+    usbn_host_attach(addr);
+    assert(!memcmp(addr, net.eif_arpcom.ac_enaddr, 6) && !usb_init(&net, 0));
+    puts("PASS usbn0 host worker, detach during TX and reattach with a new MAC");
 }

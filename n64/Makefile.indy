@@ -16,7 +16,7 @@ VAR_KB=128
 VAR_COMPRESS=0
 ZRAM_KB=0
 ZRAM_LIMIT_KB=384
-BOARD=bootenv.o si.o joybus.o romfs.o flash.o usbecm.o usbn.o usbhost.o usb_subr.o usb_task.o usb_core.o uhub.o umass.o umass_bbb.o disk_subr.o fat_subr.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o
+BOARD=bootenv.o si.o joybus.o romfs.o flash.o usbecm.o usbn.o usbhost.o usbnet.o usb_subr.o usb_task.o usb_core.o uhub.o umass.o umass_bbb.o disk_subr.o fat_subr.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o
 VAROBJS=vardisk.o ram.o $(BASE)/../out/cartstore.o $(BASE)/../out/rom_restart.o
 VECTORS=-u utlbmiss -u first_address -u VEC_tlbmiss -u VEC_tlbmod -u VEC_addrerr -u VEC_ibe -u VEC_dbe -u VEC_trap -u VEC_cpfault -u VEC_int -u VEC_unexp -u VEC_nofault -u VEC_breakpoint -u VEC_fpe -u _physmem_start
 CPU=-u icode -u resume -u _hook_exceptions -u getrand -u dumptlb -u invaltlb -u atomicAddInt -u __ll_div -u __ll_mul -u __ll_bit_extract -u __ll_bit_insert -u ust_init -u in_cksum_sub -u hwperf_init -u bcopy -u bitlock_set -u tlbdropin -u otherprda -u tlbwired -u baerror -u cause_desc -u startrtclock
@@ -138,8 +138,14 @@ ram.o: overlay/io/ram.c $(RULES)
 efs_vfsops.o: overlay/fs/efs/efs_vfsops.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -I../fs/efs -c overlay/fs/efs/efs_vfsops.c -o $@
 
-efs.a: efs_vfsops.o
-	ar cr $@ efs_vfsops.o
+efs_vnodeops.o: overlay/fs/efs/efs_vnodeops.c overlay/fs/efs/efs_inode.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -I../fs/efs -c overlay/fs/efs/efs_vnodeops.c -o $@
+
+efs_dir.o: overlay/fs/efs/efs_dir.c overlay/fs/efs/efs_inode.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -I../fs/efs -c overlay/fs/efs/efs_dir.c -o $@
+
+efs.a: efs_vfsops.o efs_vnodeops.o efs_dir.o
+	ar cr $@ efs_vfsops.o efs_vnodeops.o efs_dir.o
 
 kernel.o: $(BOARD) $(VAROBJS) ml.a btool_lib.o prsgi.o
 	/usr/bin/ld -G 8 -woff 84,47,39,17 -mips3 -o32 -nostdlib -r -o $@ $(BOARD) $(VAROBJS) $(VECTORS) $(CPU) ml.a btool_lib.o prsgi.o
@@ -164,6 +170,9 @@ USBH=$(BASE)/../out/usbh
 USBH_DEPS=$(USBH)/.stage $(RULES)
 usbhost.o: $(CFG)/usbhost.c $(CFG)/cart.h $(CFG)/ip64invent.h $(USBH_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/usbhost.c -o $@
+
+usbnet.o: $(CFG)/usbnet.c $(CFG)/cart.h $(CFG)/ip64invent.h $(USBH_DEPS)
+	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/usbnet.c -o $@
 
 usb_subr.o: $(USBH)/usb/usb_subr.c $(USBH_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(USBH)/usb/usb_subr.c -o $@

@@ -2,7 +2,9 @@
 // drive on a downstream port. Only the guest chooses bus addresses and
 // initiates transactions.
 #include "umass.hpp"
+#include "usbnet.hpp"
 struct USBStick {
+  USBNet nic;
   USBMedium medium;
   bool rw = false, cycle = false;
   std::string scenario;
@@ -47,7 +49,14 @@ struct USBStick {
         scenario == "shell" || medium.admin || scenario.starts_with("fsinfo-"))
       medium.partitions();
     rw = scenario == "hubrw" || medium.reject || medium.directory;
-    if (rw || scenario == "hub" || scenario == "hubplug" || scenario == "hubcycle") {
+    if (scenario == "rtl8150" || scenario == "ecm") {
+      nic.enabled = true;
+      nic.rtl = scenario == "rtl8150";
+      if (nic.rtl) {
+        device[8] = 0xda; device[9] = 0x0b; device[10] = 0x50; device[11] = 0x81;
+      }
+    }
+    if (rw || nic.enabled || scenario == "hub" || scenario == "hubplug" || scenario == "hubcycle") {
       hub = true;
       inserted = scenario != "hubplug";
       change = inserted ? 1 : 0;
@@ -152,7 +161,14 @@ struct USBStick {
       fail("Bad periodic hub endpoint, interval, buffer or toggle");
     armed = true;
     if (phase != Setup || scans <= notifications) return;
-    if (rw) {
+    if (nic.enabled) {
+      if (!cycle || notifications == 2 || nic.nak || ram[0x100/4] != 0xa0000180) return;
+      cycle = false;
+      if (!inserted) {
+        nic.ready = nic.selected = false;
+        nic.init = nic.inPID = nic.outPID = 0;
+      }
+    } else if (rw) {
       if (!cycle || notifications == 2) return;
       if (!notifications) {
         if (medium.dirty || (medium.directory ? !medium.flushes : medium.flushes != 2))
@@ -224,11 +240,14 @@ struct USBStick {
       unsigned next = downstream ? 2 : 1;
       const unsigned req[] = {0x01000680,(next << 16) | 0x0500,0x01000680,
                               0x02000680,0x02000680,0x00010900};
-      const unsigned len[] = {8,0,18,9,isHub ? 25u : 32u,0};
+      auto cfg = isHub ? hubConfig : nic.enabled ? nic.config() : config;
+      const unsigned len[] = {8,0,18,9,isHub ? 25u : nic.enabled ? unsigned(cfg[2]) : 32u,0};
       if (request != req[step] || index || length != len[step]) fail("Unexpected USB setup packet");
-      payload = step < 3 ? (isHub ? hubDevice : device) : (isHub ? hubConfig : config);
+      payload = step < 3 ? (isHub ? hubDevice : device) : cfg;
     } else if (isHub) {
       classRequest(request & 0xffff, request >> 16, index);
+    } else if (nic.enabled) {
+      payload = nic.setup(request, index, length);
     } else if (request == 0xfea1 && !index && length == 1) {
       ++medium.luns;
       payload = &medium.lun;
@@ -243,7 +262,7 @@ struct USBStick {
     if (target->step < 6) {
       if (++target->step == 6 && (!hub || target == &child)) {
         ++complete;
-        medium.attach(scenario);
+        if (!nic.enabled) medium.attach(scenario);
       }
     } else if (usb.ram[0] == 0xa3 && (usb.ram[1] & 0xffff) == hubDesc[2]) {
       ++scans;
@@ -327,7 +346,8 @@ struct USBStick {
       return;
     }
     if (value & 0x10) {
-      ++aborts;
+      if (nic.nak) nic.nak = false;
+      else ++aborts;
       r[0x4c/4] &= ~0x10u;
       return;
     }
@@ -343,9 +363,11 @@ struct USBStick {
     if (bulk) {
       auto& dev = hub ? child : root;
       if (phase != Setup || dev.step != 6 || (r[0] & 0xffff) != dev.address ||
-          (hub && (!enabled || !inserted)) || !medium.luns)
+          (hub && (!enabled || !inserted)) || (!nic.enabled && !medium.luns))
         fail("Bulk transfer before configuration or to wrong address");
-      medium.packet(usb, cmd, r[0] >> 16, ram[0x80/4]);
+      if (nic.enabled) {
+        if (!nic.bulk(usb, cmd, r[0] >> 16)) return;
+      } else medium.packet(usb, cmd, r[0] >> 16, ram[0x80/4]);
     } else if (phase == Setup) {
       if (cmd != 2) fail("Expected SETUP");
       setup(usb, now);
@@ -357,13 +379,17 @@ struct USBStick {
       phase = length ? Data : Status;
     } else {
       unsigned n = std::min(packet, length - offset);
-      bool in = phase == Data || !length;
+      bool in = (phase == Data) == bool(ram[0] & 0x80);
       unsigned buf = ram[0x80/4];
       if (cmd != (in ? 8u : 4u) || buf != (0x4400u | (pid << 13) | (in ? 0 : 0x8000) | n))
         fail("Bad control data or status direction, toggle or length");
       if (phase == Data) {
-        if (!payload) fail("Missing descriptor data");
-        for (unsigned i = 0; i < n; ++i) {
+        if (!in) {
+          if (!nic.enabled || n != 1) fail("Unexpected control OUT data");
+          nic.reg(ram[0] >> 16, usb.byte(0x180));
+          ++offset;
+        } else if (!payload) fail("Missing descriptor data");
+        for (unsigned i = 0; in && i < n; ++i) {
           auto& w = ram[(0x180 + i)/4];
           if (!(i % 4)) w = 0;
           w |= unsigned(payload[offset++]) << (8*(i%4));
@@ -397,7 +423,7 @@ struct USBStick {
     std::fprintf(stderr, "USB %s resets=%u transactions=%u complete=%u aborts=%u "
                  "port-resets=%u scans=%u reports=%u\n", scenario.c_str(), resets,
                  transactions, complete, aborts, portResets, scans, notifications);
-    medium.check(scenario == "other" ? 0 : complete, rw);
+    if (!nic.enabled) medium.check(scenario == "other" ? 0 : complete, rw);
     if (scenario == "empty") {
       if (!polls || resets || transactions || aborts) fail("Empty port failed");
     } else if (scenario == "timeout" || scenario == "stall" || scenario == "invalid") {
@@ -405,7 +431,7 @@ struct USBStick {
           root.step != 4 || aborts : transactions != 1 || aborts != 1))
         fail("USB error recovery failed");
     } else if (hub) {
-      unsigned events = rw ? 2 : scenario == "hubplug" ? 3 : 0;
+      unsigned events = rw || nic.enabled ? 2 : scenario == "hubplug" ? 3 : 0;
       unsigned boots = scenario == "hubcycle" ? 2 : 1;
       if (resets != boots || aborts || root.step != 6 || !described || !enabled || change ||
           complete != (events ? 2u : boots) || portResets != complete || !armed ||

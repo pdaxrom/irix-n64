@@ -23,6 +23,15 @@ int ip64_efs_rw;
 static unsigned char *sector;
 static mutex_t root_lock;
 
+/* Demand paging and ordinary reads should not trigger sector erases
+ * just to persist access times on cartridge flash. Keep IRIX behaviour
+ * on other EFS volumes and for explicit utime(2) requests. */
+int ip64_efs_atime(dev_t dev)
+{
+    extern char arg_rootatime[];
+    return dev != rootdev || arg_rootatime[0] == '1';
+}
+
 void ip64_enable_rw(void)
 {
     mutex_init(&root_lock,MUTEX_DEFAULT,"efsroot");

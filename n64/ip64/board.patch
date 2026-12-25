@@ -942,7 +942,7 @@
  	}
 --- a/irix/kern/os/kopt.c
 +++ b/irix/kern/os/kopt.c
-@@ -164,6 +164,12 @@
+@@ -164,6 +164,13 @@
  
  char arg_kernname[100];		/* arcs pathnames can be very long */	
  
@@ -950,12 +950,13 @@
 +char arg_videotiming[16];
 +char arg_videodepth[16];
 +char arg_rootrw[4];
++char arg_rootatime[4] = "0";
 +char arg_usbmode[8] = "device";
 +#endif
  #ifdef IP32
  char arg_ec0mode[5];
  char arg_bump_leds[4];
-@@ -360,6 +366,12 @@
+@@ -360,6 +367,13 @@
  	{ "mrconfig", arg_mrconfig, sizeof(arg_mrconfig), 1, },
  	{ "netmask", arg_netmask, sizeof(arg_netmask), 1, },
  	{ "kernname", arg_kernname, sizeof(arg_kernname), 1, },
@@ -963,6 +964,7 @@
 +	{ "videotiming", arg_videotiming, sizeof(arg_videotiming), 0, },
 +	{ "videodepth", arg_videodepth, sizeof(arg_videodepth), 0, },
 +	{ "rootrw", arg_rootrw, sizeof(arg_rootrw), 0, },
++	{ "rootatime", arg_rootatime, sizeof(arg_rootatime), 0, },
 +	{ "usbmode", arg_usbmode, sizeof(arg_usbmode), 0, },
 +#endif
  #ifdef IP32
@@ -1055,3 +1057,36 @@
  	if (vp->v_type == VBLK) {
  		if (rw & B_ASYNC)
  			bp->b_relse = done;
+--- a/irix/kern/fs/efs/efs_inode.h
++++ b/irix/kern/fs/efs/efs_inode.h
+@@ -122,3 +122,5 @@
+ #define	irele(ip)	vn_rele(itov(ip))
+ #define	itovfs(ip)	(itov(ip)->v_vfsp)
++extern int ip64_efs_atime(dev_t);
++#define EFS_AUTO_ATIME(ip) ip64_efs_atime((ip)->i_dev)
+ #define	itoefs(ip)	mtoefs(itom(ip))
+--- a/irix/kern/fs/efs/efs_dir.c
++++ b/irix/kern/fs/efs/efs_dir.c
+@@ -1148,3 +1148,4 @@
+ 		}
+-		dp->i_flags |= IACC;
++		if (EFS_AUTO_ATIME(dp))
++			dp->i_flags |= IACC;
+ 	}
+--- a/irix/kern/fs/efs/efs_vnodeops.c
++++ b/irix/kern/fs/efs/efs_vnodeops.c
+@@ -445,4 +445,4 @@
+ 	 */
+-	if (!(itovfs(ip)->vfs_flag & VFS_RDONLY)) {
++	if (!(itovfs(ip)->vfs_flag & VFS_RDONLY) && EFS_AUTO_ATIME(ip)) {
+ 		nanotime_syscall(&tv);
+ 		ip->i_flags |= IMOD;
+@@ -908,4 +908,8 @@
+ 		ASSERT((mask & ~AT_UPDTIMES) == 0);
++		if ((mask & AT_UPDATIME) && !EFS_AUTO_ATIME(ip)) {
++			mask &= ~AT_UPDATIME;
++			if (!mask) return 0;
++		}
+ 		nanotime_syscall(&tv);
+ 		if (mask & AT_UPDATIME)
+ 			ip->i_atime = tv.tv_sec;

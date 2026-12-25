@@ -66,6 +66,15 @@ int main(void)
     /* An ordinary ROMFS update must not affect the fragmented boot image.
      * A block write across its first gap must preserve both partial sectors. */
     assert(ip64_root_read(0,expected,sizeof(expected)));
+    n = S+17;
+    assert(!cf_transfer(root,S-17,buf,&n,0) && n == S+17);
+    assert(!memcmp(buf,expected+S-17,n));
+    n = S;
+    assert(!cf_transfer(root,ip64_root_bytes-3,buf,&n,0) && n == 3);
+    n = S;
+    assert(!cf_transfer(root,ip64_root_bytes,buf,&n,0) && !n);
+    n = S;
+    assert(cf_transfer(dir,0,buf,&n,0) == CF_ISDIR && !n);
     assert(!cf_create(0,"test",0,&file));
     n = sizeof(buf);
     assert(!cf_transfer(file,0,buf,&n,1) && n == sizeof(buf));

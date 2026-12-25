@@ -1,6 +1,6 @@
 /* Adapter for the same N64cart library used by the manager. Compile this
  * translation unit as big-endian C99 o32. Only expose scalar IDs to IDO.
- * The IRIX VFS serializes access, including all temporary descriptors. */
+ * Only writers and catalog operations use the global open-file list. */
 #include "cart.h"
 #include "cartstore.h"
 #include <string.h>
@@ -248,34 +248,58 @@ int cf_rename(unsigned id, unsigned parent, const char *name) {
     return result(romfs_rename_in_dir(&from,e.name,&to,name));
 }
 
-static int file_io(unsigned id, unsigned off, void *buf, unsigned *n, int write) {
+/* Read a stable chain without linking a temporary descriptor into the
+ * manager's global open-file list. The VFS holds the shared map lock. */
+static int read_file(unsigned id, unsigned off, unsigned char *p, unsigned *n) {
+    struct cf_entry e;
+    unsigned size = *n;
+    uint32_t sector;
+    *n = 0;
+    int err = cf_stat(id,&e);
+    if (err) return err;
+    if (e.dir) return CF_ISDIR;
+    if (off >= e.size || !size) return CF_OK;
+    if (size > e.size - off) size = e.size - off;
+    romfs_entry entry = slot(id);
+    if (!romfs_validate_chain(&entry,off/CF_SECTOR,&sector)) return CF_IO;
+    off %= CF_SECTOR;
+    while (size) {
+        unsigned len = CF_SECTOR - off;
+        if (len > size) len = size;
+        if (!ip64_flash_read(sector * CF_SECTOR + off,p + *n,len)) return CF_IO;
+        *n += len;
+        size -= len;
+        off = 0;
+        sector = from_lsb16(flash_map_int[sector]);
+    }
+    return CF_OK;
+}
+
+static int write_file(unsigned id, unsigned off, void *buf, unsigned *n) {
     struct cf_entry e;
     romfs_file f;
     unsigned requested = n ? *n : 0, count = 0;
-    int err = write ? writable(id,&e) : cf_stat(id,&e);
+    int err = writable(id,&e);
     if (n) *n = 0;
     if (err) return err;
     if (e.dir) return CF_ISDIR;
-    if (!write && off >= e.size) return CF_OK;
     romfs_dir dir = directory(e.parent);
-    unsigned status = write ? romfs_open_write_in_dir(&dir,e.name,&f,scratch,false)
-                            : romfs_open_file_in_dir(&dir,e.name,&f,NULL);
+    unsigned status = romfs_open_write_in_dir(&dir,e.name,&f,scratch,false);
     if (status) return result(status);
     if (f.nentry != id) status = ROMFS_ERR_IO;
     else if (!n) status = romfs_truncate_file(&f,off);
     else if (!(status = romfs_seek_file(&f,off,SEEK_SET))) {
-        count = write ? romfs_write_file(buf,requested,&f) : romfs_read_file(buf,requested,&f);
+        count = romfs_write_file(buf,requested,&f);
         status = f.err;
-        if (!write && status == ROMFS_ERR_EOF) status = ROMFS_NOERR;
     }
     unsigned close = romfs_close_file(&f);
     if (n && !close) *n = count;
     return result(close ? close : status);
 }
 int cf_transfer(unsigned id, unsigned off, void *buf, unsigned *n, int write) {
-    return file_io(id,off,buf,n,write);
+    return write ? write_file(id,off,buf,n) : read_file(id,off,buf,n);
 }
-int cf_truncate(unsigned id, unsigned size) { return file_io(id,size,NULL,NULL,1); }
+int cf_truncate(unsigned id, unsigned size) { return write_file(id,size,NULL,NULL); }
 int cf_sync(void) { return failed ? CF_IO : result(romfs_sync()); }
 
 int cf_root_writable(void) {

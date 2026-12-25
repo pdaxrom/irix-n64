@@ -52,8 +52,11 @@ is created separately and the test removes temporary files on exit.
    EFS with its original.
 4. Reboot read-only, check the saved data and require write rejection and
    zero NOR updates.
+5. Repeat step 3 from the same starting image with `rootatime=1`.
+   Compare the on-disk access time of the test script with `efscat --atime`.
+   It must change only in this last run.
 
-The four UART logs and SPI counters are in `out/dev/romfs-test/`.
+The five UART logs and SPI counters are in `out/dev/romfs-test/`.
 This test models the NOR protocol. Erase times, power failure and wear on
 real flash are outside its scope.
 
@@ -79,6 +82,18 @@ used by libdragon. The test ends at the wait for hardware reset. It
 does not emulate the subsequent physical NMI, RP2040 execution or real
 flash programming delays.
 
+### UART latency test
+
+`make -j3 ares-uart` boots three 8 MiB machines with a read-only root,
+USB host mode and zero, one or two background reads of `/romfs/irix.efs`.
+The test disables echo and compares 128 lines returned by `cat` at
+115200 baud. The traces in `out/ip64-ares/*-uart-*.trace` separate
+arrival of CR to FIFO drain from drain to the first reply byte. The
+first line includes process startup. `max_warm_us` covers the remaining
+127 lines. All times use emulated CPU cycles. This test isolates read
+contention. See [hardware measurements](../ip64/console.md#uart-input-during-cartridge-reads)
+for the additional effect of writes on a physical cartridge.
+
 ### USB host test
 
 Run `make -j4 ares-usbhost` on macOS with the minimal and multiuser EFS
@@ -100,6 +115,14 @@ directions, and both buffer status halves from
 Additional boots cover an empty port, STALL, timeout, an oversized
 configuration, a vendor-specific interface and explicit `device` and
 `off` settings. Use `make ares-net` to check default CDC ECM operation.
+
+The `rtl8150` and `ecm` cases put an [Ethernet adapter](usbnet.hpp) on
+the hub. The model checks vendor register writes or CDC interface
+selection and packet filtering, bulk toggles, empty IN polls and the
+end of frames that fill the last USB packet. Multiuser IRIX gets an
+address over DHCP from the isolated peer. The guest tests a 128-byte
+Ethernet frame and a full MTU, checks inventory across removal and
+reattachment, brings the interface up and pings again.
 
 Five tests put the drive on port 3 of a four-port full-speed hub.
 The model checks the hub descriptor request, port power, status and

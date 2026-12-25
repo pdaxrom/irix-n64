@@ -1,5 +1,5 @@
-/* N64cart ROMFS on IRIX. This is a single local superblock. The cartridge
- * library and its bounce buffers are serialized by a sleeping mutex. */
+/* N64cart ROMFS on IRIX. The catalog and sector map stay stable across
+ * reads. Only exclusive operations use the shared bounce buffer. */
 #include <sys/types.h>
 #include <sys/param.h>
 #include <sys/cred.h>
@@ -23,7 +23,7 @@
 #include "cart.h"
 
 static int fstype;
-static mutex_t lock;
+static mrlock_t lock;
 static bhv_desc_t mount_bhv;
 static vnode_t *root;
 static unsigned refs[CF_MAX];
@@ -39,8 +39,8 @@ struct node {
     unsigned id;
 };
 #define ID(b) (((struct node *)BHV_PDATA(b))->id)
-#define LOCK() mutex_lock(&lock, PZERO)
-#define UNLOCK() mutex_unlock(&lock)
+#define LOCK() mrupdate(&lock)
+#define UNLOCK() mrunlock(&lock)
 
 static int
 error_of(int code)
@@ -339,17 +339,22 @@ static int
 read_data(bhv_desc_t *b, uio_t *u, int flags, cred_t *cr, struct flid *fl)
 {
     int error = 0;
-    unsigned n;
+    unsigned n, size;
+    unsigned char *data;
     if (BHV_TO_VNODE(b)->v_type == VDIR) return EISDIR;
     if (u->uio_offset < 0) return EINVAL;
-    LOCK();
+    if (!u->uio_resid) return 0;
+    size = MIN(u->uio_resid,CF_SECTOR);
+    data = kmem_alloc(size, KM_SLEEP);
+    mraccess(&lock);
     while (!error && u->uio_resid && u->uio_offset < ip64_rom_size) {
-        n = MIN(u->uio_resid,CF_SECTOR);
-        error = error_of(cf_transfer(ID(b),u->uio_offset,buffer,&n,0));
+        n = MIN(u->uio_resid,size);
+        error = error_of(cf_transfer(ID(b),u->uio_offset,data,&n,0));
         if (error || !n) break;
-        error = uiomove(buffer,n,UIO_READ,u);
+        error = uiomove(data,n,UIO_READ,u);
     }
     UNLOCK();
+    kmem_free(data,size);
     return error;
 }
 
@@ -460,7 +465,7 @@ vfsops_t cf_vfsops = {
 void cf_init(struct vfssw *sw, int type)
 {
     fstype = type;
-    mutex_init(&lock,MUTEX_DEFAULT,"cartfs");
+    mrinit(&lock,"cartfs");
     /* Use the IRIX pseudo-filesystem defaults for unsupported methods. */
     cf_vnodeops = fdfsvnodeops;
     cf_vnodeops.vop_open = open_node;

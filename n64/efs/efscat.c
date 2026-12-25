@@ -154,7 +154,9 @@ int main(int argc, char **argv)
         check_o32(argv[3]);
         return 0;
     }
-    if (argc != 3) errx(1, "usage: efscat image.efs /path/to/file | efscat --space image.efs | efscat --check-o32 image.efs [count]");
+    int atime = argc == 4 && !strcmp(argv[1], "--atime");
+    if (atime) { --argc; ++argv; }
+    if (argc != 3) errx(1, "usage: efscat [--atime] image.efs /path/to/file | efscat --space image.efs | efscat --check-o32 image.efs [count]");
     if (!strcmp(argv[1], "--space")) {
         off_t bytes = open_image(argv[2]);
         printf("%s: %g KiB, %g KiB free, %d free inodes\n",
@@ -165,6 +167,10 @@ int main(int argc, char **argv)
     struct efs_dinode di = inode(EFS_ROOTINO);
     for (char *s = strtok(argv[2], "/"); s; s = strtok(NULL, "/"))
         di = inode(lookup(&di, s));
+    if (atime) {
+        printf("%u\n", (unsigned)di.di_atime);
+        return 0;
+    }
     if ((di.di_mode & IFMT) != IFREG && (di.di_mode & IFMT) != IFLNK)
         errx(1, "expected regular file or symlink");
     extent *list = extents(&di);

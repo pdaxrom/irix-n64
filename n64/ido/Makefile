@@ -112,7 +112,7 @@ else
 BOARD := n64/entry.s n64/ip64/romfs.c n64/ip64/flash.c out/usbecm.c n64/ip64/usbn.c \
     n64/early.c n64/ip64/IP64.c n64/ip64/cache.s n64/ip64/cart.c n64/common/sync_o32.s n64/ip64/video.c
 BOARD += n64/ip64/bootenv.c out/input/si.c out/input/joybus.c
-USBH = n64/ip64/usbhost.c $(addprefix out/usbh/usb/,usb_subr.c usb_task.c usb_core.c uhub.c umass.c umass_bbb.c)
+USBH = n64/ip64/usbhost.c n64/ip64/usbnet.c $(addprefix out/usbh/usb/,usb_subr.c usb_task.c usb_core.c uhub.c umass.c umass_bbb.c)
 USBH += out/usbh/disk/disk_subr.c out/usbh/fs/fat/fat_subr.c
 BOARD += $(USBH)
 USBH_OBJS := $(addprefix $(D)/obj/,$(notdir $(USBH:.c=.o)) usbdisk.o fat.o)

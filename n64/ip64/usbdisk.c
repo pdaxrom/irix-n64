@@ -322,10 +322,16 @@ raw_io(dev_t dev, uio_t *uio, int flags)
 int ipumread(dev_t dev, uio_t *uio, cred_t *cr) { return raw_io(dev, uio, B_READ); }
 int ipumwrite(dev_t dev, uio_t *uio, cred_t *cr) { return raw_io(dev, uio, B_WRITE); }
 
+void
+ipum_wake(void)
+{
+    sv_signal(&work);
+}
+
 /* Wait for work or the next hub poll. Service one request per iteration
  * so a stream of disk requests cannot starve disconnect processing. */
 void
-ipum_service(void)
+ipum_service(int ticks)
 {
     buf_t *bp;
     timespec_t wait, left;
@@ -348,8 +354,12 @@ ipum_service(void)
     }
     bp = head;
     if (!bp) {
+        if (!ticks) {
+            mutex_spinunlock(&qlock, s);
+            return;
+        }
         wait.tv_sec = 0;
-        wait.tv_nsec = 50000000;
+        wait.tv_nsec = ticks < 0 ? 50000000 : ticks * (1000000000 / HZ);
         sv_timedwait(&work, PZERO, &qlock, s, 0, &wait, &left);
         return;
     }

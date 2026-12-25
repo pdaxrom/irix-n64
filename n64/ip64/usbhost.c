@@ -1,7 +1,7 @@
 /*
  * IP64 host controller for the ReBSD USB core and hub driver. A single
  * IRIX service thread owns all pipes and runs deferred exploration and
- * disk I/O. Only short register sequences run with PI interrupts masked.
+ * disk and network I/O. Only short register sequences run with PI masked.
  */
 #include <sys/types.h>
 #include <sys/param.h>
@@ -64,7 +64,12 @@
 #define IEP_DONE(i)     (1u << (2 * (i)))
 #define PREAMBLE        0x40u
 #define STALL_REC       0x20000000u
+#define NAK_REC         0x10000000u
 #define RX_TIMEOUT      0x08000000u
+
+extern usb_error_t ipnet_register(struct usb_core *);
+extern int ipnet_service(void);
+extern struct usb_pipe *ipnet_rx_pipe;
 
 #if USB_MAX_HUBS > 15
 #error RP2040 supports fifteen periodic endpoints
@@ -215,7 +220,7 @@ read_packet(unsigned offset, uByte *dst, unsigned len)
  * deadline on large transfers. Back off for persistent controller NAKs. */
 static usb_error_t
 transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
-            unsigned *result)
+            unsigned *result, int poll_in)
 {
     unsigned status, start, frame = findcpufreq_raw() / 1000;
     WR(SIE_STATUS, TRANS_CLEAR);
@@ -237,6 +242,16 @@ transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
         if (status & TRANS_COMPLETE) {
             if (cmd == SEND_SETUP) return USB_STATUS_NORMAL_COMPLETION;
             if (RD(BUFF_STATUS) & 1) break;
+        } else if (poll_in && (status & NAK_REC)) {
+            /* A bulk NIC can NAK forever. Return EPX to the hub and
+             * disk after an empty poll. Honour a packet that won the
+             * race with STOP so the pipe toggle stays in sync. */
+            WR(SIE_CTRL, sie | STOP_TRANS);
+            while (RD(SIE_CTRL) & STOP_TRANS)
+                if (get_r4k_counter() - start > frame)
+                    return USB_STATUS_TIMEOUT;
+            if (RD(BUFF_STATUS) & 1) break;
+            return USB_STATUS_CANCELLED;
         }
         if ((int)((unsigned)lbolt - deadline) >= 0) return USB_STATUS_TIMEOUT;
         n64pi_bus_leave(&owner);
@@ -252,7 +267,8 @@ transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
     return USB_STATUS_NORMAL_COMPLETION;
 }
 
-/* Enumeration, hub and Bulk-Only class requests have IN or no data. */
+static void write_packet(const uByte *, unsigned);
+
 static usb_error_t
 control(struct usb_xfer *x)
 {
@@ -262,35 +278,37 @@ control(struct usb_xfer *x)
     unsigned sie = host.sie, have = 0, pid = BUF_DATA1, n, want;
     unsigned deadline = (unsigned)lbolt +
         TICKS(x->ux_timeout_ms ? x->ux_timeout_ms : USB_DEFAULT_TIMEOUT_MS);
+    int in = setup[0] & UT_READ;
     usb_error_t error;
 
-    if (x->ux_length && !(setup[0] & UT_READ)) return USB_STATUS_UNSUPPORTED;
     if (dev->ud_speed == USB_SPEED_LOW && dev->ud_parent_hub) sie |= PREAMBLE;
     lock_pi();
     WR(ADDR_ENDP, dev->ud_address);
     WR(DPRAM, UGETDW(setup));
     WR(DPRAM + 4, UGETDW(setup + 4));
-    error = transaction(sie, SEND_SETUP, 0, deadline, &n);
+    error = transaction(sie, SEND_SETUP, 0, deadline, &n, 0);
     while (!error && have < x->ux_length) {
         n64pi_bus_leave(&owner);
         want = x->ux_length - have;
         if (want > max) want = max;
         lock_pi();
-        error = transaction(sie, RECEIVE_DATA, want | pid, deadline, &n);
+        if (!in) write_packet((uByte *)x->ux_buffer + have, want);
+        error = transaction(sie, in ? RECEIVE_DATA : SEND_DATA,
+            want | pid | (in ? 0 : BUF_FULL), deadline, &n, 0);
         if (error) break;
-        if (n > want) {
+        if (n > want || (!in && n != want)) {
             error = USB_STATUS_IO_ERROR;
             break;
         }
-        read_packet(EPX_DATA, (uByte *)x->ux_buffer + have, n);
+        if (in) read_packet(EPX_DATA, (uByte *)x->ux_buffer + have, n);
         have += n;
         pid ^= BUF_DATA1;
         if (n < max) break;
     }
     if (!error) {
-        error = (setup[0] & UT_READ) ?
-            transaction(sie, SEND_DATA, BUF_DATA1 | BUF_FULL, deadline, &n) :
-            transaction(sie, RECEIVE_DATA, BUF_DATA1, deadline, &n);
+        error = in ?
+            transaction(sie, SEND_DATA, BUF_DATA1 | BUF_FULL, deadline, &n, 0) :
+            transaction(sie, RECEIVE_DATA, BUF_DATA1, deadline, &n, 0);
         if (!error && n) error = USB_STATUS_IO_ERROR;
     }
     if (error) WR(SIE_CTRL, host.sie | STOP_TRANS);
@@ -338,7 +356,8 @@ bulk(struct usb_xfer *x)
         if (want > packet) want = packet;
         if (!in) write_packet(p + have, want);
         error = transaction(host.sie, in ? RECEIVE_DATA : SEND_DATA,
-            *pid | want | (in ? 0 : BUF_FULL), deadline, &n);
+            *pid | want | (in ? 0 : BUF_FULL), deadline, &n,
+            !have && x->ux_pipe == ipnet_rx_pipe);
         if (error) break;
         *pid ^= BUF_DATA1;
         if (n > want || (!in && n != want)) {
@@ -351,7 +370,7 @@ bulk(struct usb_xfer *x)
         n64pi_bus_leave(&owner);
         lock_pi();
     } while (have < x->ux_length);
-    if (error) WR(SIE_CTRL, host.sie | STOP_TRANS);
+    if (error && error != USB_STATUS_CANCELLED) WR(SIE_CTRL, host.sie | STOP_TRANS);
     WR(BUFF_STATUS, 1);
     WR(SIE_STATUS, TRANS_CLEAR);
     WR(EPX_CTRL, EPX_TYPE(UE_CONTROL));
@@ -624,6 +643,7 @@ worker(void *arg)
     host.hcd.uh_ops = &ops;
     error = uhub_register(core);
     if (!error) error = umass_register(core);
+    if (!error) error = ipnet_register(core);
     if (!error) error = usb_bus_start(core, &host.bus, &host.hcd, sleep_ms, 0);
     if (!error) error = usb_root_hub_start(&host.root, &host.bus, root_event, 0);
     if (error) {
@@ -637,7 +657,7 @@ worker(void *arg)
     for (;;) {
         usb_task_run_pending();
         report_devices(core);
-        ipum_service();
+        ipum_service(ipnet_service());
         poll_bus(&host.hcd);
     }
 }

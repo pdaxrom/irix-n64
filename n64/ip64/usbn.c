@@ -1,5 +1,5 @@
-/* IRIX Ethernet upper half. The ReBSD ECM controller retains the TX frame
- * until completion and delivers RX packets while it owns the PI bus. */
+/* IRIX Ethernet upper half. Device-mode ECM runs in the CART interrupt.
+ * A host-mode adapter uses the same queues from the USB worker. */
 #ifndef USBN_TEST
 #include <sys/types.h>
 #include <sys/param.h>
@@ -24,7 +24,8 @@
 static struct etherif net;
 static struct etheraddr mac;
 static unsigned char tx[MAXFRAME];
-static volatile int busy, running;
+static volatile int busy, running, host_online;
+static volatile unsigned host_len;
 int n64_usb_active;
 static struct ifqueue rxq;
 
@@ -37,7 +38,7 @@ n64_usb_start(void)
 static int
 usb_init(struct etherif *e, int flags)
 {
-    if (!n64_usb_active) return ENODEV;
+    if (!n64_usb_active && !host_online) return ENODEV;
     running = 1;
     return 0;
 }
@@ -56,7 +57,7 @@ usb_reset(struct etherif *e)
 {
     running = 0;
     usb_flush(eiftoifp(e));
-    /* Only the controller can release the frame already on EP2. */
+    /* Only the transport can release a frame already in flight. */
 }
 
 /* The queue spinlock masks CART/IP3 on IP64. Keep the head until the
@@ -80,7 +81,9 @@ usb_start(struct ifnet *ifp)
     }
     while (len < 60) tx[len++] = 0;
     if (!ifp->if_timer) ifp->if_timer = 2;
-    if (usbn_hw_send(0, tx, len)) {
+    if (host_online)
+        host_len = len;
+    else if (usbn_hw_send(0, tx, len)) {
         IFQ_UNLOCK(q, s);
         return;
     }
@@ -88,6 +91,7 @@ usb_start(struct ifnet *ifp)
     IF_DEQUEUE_NOLOCK(q, m);
     IFQ_UNLOCK(q, s);
     m_freem(m);
+    if (host_online) ipum_wake();
 }
 
 /* usbn_tx_done runs inside n64usb_poll_controller with PI held. The
@@ -95,7 +99,7 @@ usb_start(struct ifnet *ifp)
 void
 usbn_poll(void)
 {
-    usbn_hw_poll();
+    if (n64_usb_active) usbn_hw_poll();
     if (running && !busy) usb_start(eiftoifp(&net));
 }
 
@@ -171,13 +175,62 @@ static struct etherifops ops = {
 void
 usbnattach(int unit)
 {
-    if (n64_usb_active) {
+    if (n64_usb_active || host_online) {
         IFQ_INITLOCK(&rxq);
         rxq.ifq_maxlen = 8;
         eiftoifp(&net)->if_snd.ifq_maxlen = TXQLEN;
         ether_attach(&net, "usbn", unit, (caddr_t)&net, &ops, &mac, 0, 0);
         add_to_inventory(INV_NETWORK, INV_NET_ETHER, INV_ETHER_USBN, unit, 0);
     }
+}
+
+/* usbmode selects exactly one transport. Keep one ifnet for its lifetime.
+ * The host worker never sleeps in a USB operation with IFNET locked. */
+void
+usbn_host_attach(const unsigned char *addr)
+{
+    struct ifnet *ifp = eiftoifp(&net);
+    bcopy(addr, mac.ea_vec, 6);
+    if (!rxq.ifq_maxlen) {
+        host_online = 1;
+        usbnattach(0);
+        return;
+    }
+    IFNET_LOCK(ifp);
+    net.eif_addr = mac;
+    bcopy(addr, net.eif_arpcom.ac_enaddr, 6);
+    host_online = 1;
+    IFNET_UNLOCK(ifp);
+}
+
+void
+usbn_host_detach(void)
+{
+    struct ifnet *ifp = eiftoifp(&net);
+    IFNET_LOCK(ifp);
+    ether_stop(&net, ifp->if_flags);
+    host_online = 0;
+    host_len = 0;
+    usbn_tx_done(0, 1);
+    if_dropall(&rxq);
+    IFNET_UNLOCK(ifp);
+}
+
+int
+usbn_host_running(void)
+{
+    return host_online && running;
+}
+
+int
+usbn_host_work(void)
+{
+    unsigned len = host_len;
+    if (!len) return 0;
+    host_len = 0;
+    usbn_tx_done(0, !running || ipnet_send(tx, len));
+    usb_start(eiftoifp(&net));
+    return host_len != 0;
 }
 
 void
@@ -232,7 +285,7 @@ usb_receive(void *arg)
     rxq.ifq_head = rxq.ifq_tail = 0;
     rxq.ifq_len = 0;
     IFQ_UNLOCK(&rxq, s);
-    if (resume) usb_resume(0);
+    if (resume && n64_usb_active) usb_resume(0);
     IFNET_LOCK(ifp);
     for (; m; m = next) {
         next = m->m_act;

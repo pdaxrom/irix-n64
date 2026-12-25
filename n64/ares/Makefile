@@ -134,6 +134,7 @@ romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/irix.e
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(ROMFS_TEST)/run.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	input=$$tmp/base.bin; $(B)/pack $(EFS) "$$input" $(ROMFS_TEST)/irix.efs; \
+	unset IP64_ROOTATIME; \
 	for phase in write verify rw ro; do \
 	    log=$(ROMFS_TEST)/$$phase.log; trace=$(ROMFS_TEST)/$$phase.trace; \
 	    IP64_ROOT=romfs://dev/sdk.efs IP64_ROMFS=$$phase IP64_FLASH_OUT=$$tmp/$$phase.bin \
@@ -160,11 +161,20 @@ romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/irix.e
 	            else \
 	                $(EFSCAT) "$$tmp/selected.efs" /sdk/proof > "$$tmp/proof"; \
 	                grep -qx 'EFS-PERSISTED' "$$tmp/proof"; \
+	                original=$$($(EFSCAT) --atime $(ROMFS_TEST)/irix.efs /sdk/cart-test); \
+	                test "$$original" = "$$($(EFSCAT) --atime "$$tmp/selected.efs" /sdk/cart-test)"; \
 	            fi;; \
 	        *) grep -qx 'NOR erase=0 program=0' $$trace;; \
 	    esac; \
 	    echo "PASS ROMFS $$phase $$(grep '^NOR ' $$trace)"; \
-	done
+	done; \
+	IP64_ROOTATIME=1 IP64_ROOT=romfs://dev/sdk.efs IP64_ROMFS=rw IP64_FLASH_OUT=$$tmp/atime.bin \
+	    $(B)/ip64 "$(PIF)" $(ROM).z64 "$$tmp/write.bin" $(DEV_MODE) $(PI_CYCLES) \
+	    >$(ROMFS_TEST)/atime.log 2>$(ROMFS_TEST)/atime.trace; \
+	grep -q '^IP64 halted' $(ROMFS_TEST)/atime.log; \
+	$(B)/pack --extract "$$tmp/atime.bin" romfs://dev/sdk.efs > "$$tmp/atime.efs"; \
+	test "$$original" != "$$($(EFSCAT) --atime "$$tmp/atime.efs" /sdk/cart-test)"; \
+	echo "PASS rootatime default and opt-in $$(grep '^NOR ' $(ROMFS_TEST)/atime.trace)"
 
 # Nodepdaindr points to the single IP64 node. Extract the node_freemem
 # displacement from the load in this kernel, independent of the GP offset.
@@ -175,7 +185,7 @@ LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CAR
 
 # Exercise the interface check at multiuser startup in both topologies.
 USB_EFS ?= out/macos-efs/usb-test.efs
-USB_CASES = flash hub hubplug hubcycle hubrw hubfail replug empty timeout stall invalid other off device
+USB_CASES = flash hub hubplug hubcycle hubrw hubfail replug empty timeout stall invalid other off device rtl8150 ecm
 USB_RUNS = $(addprefix usbh-,$(USB_CASES))
 .PHONY: usbhost umass $(USB_RUNS)
 usbhost: $(USB_RUNS) volumes
@@ -185,15 +195,22 @@ $(B)/$(ARES_IMAGE)-host-multi.bin: $(MULTI_EFS)
 $(B)/$(ARES_IMAGE)-host-umass.bin: $(USB_EFS)
 $(B)/$(ARES_IMAGE)-host-multi.bin $(B)/$(ARES_IMAGE)-host-umass.bin: $(B)/pack
 	umask 077; tmp=$@.$$$$; $(B)/pack $(filter-out $(B)/pack,$^) $$tmp && mv $$tmp $@
-usbh-replug usbh-hubplug: $(B)/$(ARES_IMAGE)-host-multi.bin
+usbh-replug usbh-hubplug usbh-rtl8150 usbh-ecm: $(B)/$(ARES_IMAGE)-host-multi.bin
 usbh-hubrw usbh-hubfail: $(B)/$(ARES_IMAGE)-host-umass.bin
+.PHONY: uart-0 uart-1 uart-2
+uart-0 uart-1 uart-2: $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin
+	@set -eu; log=$(B)/$(ARES_IMAGE)-$@; \
+	$(LOGIN_ENV) IP64_INITSTATE=2 IP64_UART_READERS=$(@:uart-%=%) IP64_USBMODE=host IP64_STICK=empty \
+	    $(B)/ip64 "$(PIF)" $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin U $(PI_CYCLES) \
+	    >$$log.log 2>$$log.trace || { tail -8 $$log.log; tail -10 $$log.trace; exit 1; }; \
+	grep '^UART readers=.* lines=128 ' $$log.trace
 $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	@set -eu; testname=$(@:usbh-%=%); log=$(B)/$(ARES_IMAGE)-$@; \
 	role=host; cart=$(FLASH); \
 	case $$testname in \
 	    off|device) role=$$testname;; \
 	    hubrw|hubfail) cart=$(B)/$(ARES_IMAGE)-host-umass.bin;; \
-	    replug|hubplug) cart=$(B)/$(ARES_IMAGE)-host-multi.bin; export $(LOGIN_ENV) IP64_INITSTATE=2;; \
+	    replug|hubplug|rtl8150|ecm) cart=$(B)/$(ARES_IMAGE)-host-multi.bin; export $(LOGIN_ENV) IP64_INITSTATE=2;; \
 	esac; \
 	IP64_USBMODE=$$role IP64_STICK=$$testname $(B)/ip64 "$(PIF)" $(ROM).z64 \
 	    $$cart U $(PI_CYCLES) >$$log.log 2>$$log.trace || \
@@ -201,7 +218,14 @@ $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	grep -q "^IP64 SRAM usbmode=$$role" $$log.log; grep -q '^ARES-DONE' $$log.log; \
 	if test "$$cart" = "$(B)/$(ARES_IMAGE)-host-multi.bin"; then \
 	    grep -q '^IRIS console login: root' $$log.log; \
-	    if grep -Eq 'proclaim|N64cart USB Ethernet|DHCPACK|ifconfig:|netstart:' $$log.log; then exit 1; fi; \
+	    case $$testname in \
+	        rtl8150|ecm) grep -q '^usbn0: .* MAC=02:64:00:00:00:10' $$log.log; \
+	            model=RTL8150; if test $$testname = ecm; then model="CDC ECM host"; fi; \
+	            test "$$(grep -c "^N64cart USB Ethernet: usbn0, $$model" $$log.log)" = 2; \
+	            grep -q '^N64cart USB Ethernet: usbn0, disconnected' $$log.log; \
+	            test "$$(grep -c '1 packets transmitted, 1 packets received' $$log.log)" = 3;; \
+	        *) if grep -Eq 'proclaim|N64cart USB Ethernet|DHCPACK|ifconfig:|netstart:' $$log.log; then exit 1; fi;; \
+	    esac; \
 	fi; \
 	case $$testname in \
 	    off|device) ! grep -q 'usb0:' $$log.log || exit 1;; \

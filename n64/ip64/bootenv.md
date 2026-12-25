@@ -37,10 +37,11 @@ and looking up the selected EFS image.
 | `videodepth` | `16` for RGBA5551 or `32` for RGBA8888 | `16` |
 | `root` | `romfs://` followed by the image path, up to 255 bytes including the prefix | `romfs://irix.efs` |
 | `rootrw` | `0` for read-only EFS or `1` to request writes inside the EFS image | `0` |
+| `rootatime` | `0` skips automatic access-time updates on cartridge EFS. `1` restores normal IRIX updates on a writable root | `0` |
 | `initstate` | `s` for single-user or `2` for multiuser | The image's `initdefault`, normally `2` |
-| `usbmode` | `device` for CDC ECM, `host` for USB disks and hubs, `off` to disable USB | `device` |
+| `usbmode` | `device` for CDC ECM, `host` for USB disks, hubs and Ethernet adapters, `off` to disable USB | `device` |
 
-Omit either storage key to use its default. The first path component
+Omit a storage key to use its default. The first path component
 follows the second slash directly. An alternate image can live in a
 subdirectory, for example `root=romfs://dev/sdk.efs`. A valid selection
 that cannot be opened stops boot. See [ROMFS and EFS](romfs.md) before
@@ -48,7 +49,7 @@ enabling writes.
 
 Unknown keys are ignored. Unsupported display values fall back individually.
 Duplicate supported keys, bad framing, a failed CRC, an invalid root prefix
-or size, or a rootrw value other than 0 or 1 discard the entire record. See [display geometry and RAM use](console.md#video-modes).
+or size, or a value other than 0 or 1 for `rootrw` or `rootatime` discard the entire record. See [display geometry and RAM use](console.md#video-modes).
 
 ## USB mode
 
@@ -97,6 +98,39 @@ resets connected devices and monitors the interrupt IN endpoint for
 changes. Hub port numbers start at 1. The current ReBSD limits are eight
 devices in total, including up to four hubs with up to eight ports each.
 The controller operates at full or low speed.
+
+### USB Ethernet adapters
+
+Connect one full-speed adapter directly or through a powered hub before
+booting with `usbmode=host`. Use a private LAN with DHCP. The multiuser
+images start Telnet and FTP, both of which send passwords in clear text.
+The [host driver](usbnet.c) supports the Realtek RTL8150 (`0bda:8150`)
+and standard CDC ECM (`02/06/00`) interfaces. A phone or modem must
+expose ECM in its first USB configuration with a Union descriptor,
+a MAC string and bulk IN/OUT endpoints on the data interface. RNDIS,
+CDC NCM, MBIM and other vendor protocols need separate drivers.
+The 10/100 rating applies to the Ethernet port. The USB link runs at
+full speed (12 Mbit/s) and shares the host worker with disk I/O.
+
+Look for `usbn0:` and a MAC address on UART. The usual
+[network scripts](../efs/README.md#usb-networking) start DHCP when
+the configured interface exists. Check the interface and route with
+
+```sh
+lsusb -t
+hinv -d usbn
+ifconfig usbn0
+netstat -in
+netstat -rn
+```
+
+Disconnecting the adapter stops the interface. IRIX keeps the same
+interface across reconnects. For the same adapter and a valid address
+on the same LAN, run `ifconfig usbn0 up`. A first attachment after
+network startup may require `/sbin/sh /etc/netstart dhcp` if Proclaim
+is not already running.
+
+### USB disks
 
 For a flash drive the console reports VID/PID, interface
 class/subclass/protocol and endpoint addresses. A full-speed SCSI

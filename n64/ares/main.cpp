@@ -113,6 +113,10 @@ struct Cart : n::PIDevice {
   static constexpr auto uartProbe = "UART-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ-abcdefghijklmnopqrstuvwxyz-9876543210";
   bool typedAhead = false, probeReturned = false;
   unsigned spiRx = 0;
+  const char *readers = std::getenv("IP64_UART_READERS");
+  unsigned lines = 0, startBytes = 0;
+  u64 sentAt = 0, drainedAt = 0, wroteAt = 0, maxDrain = 0, maxReply = 0, firstReply = 0;
+  std::string expected;
   unsigned stallLimit = 0, stalls = 0, stallAddress = 0;
   unsigned ctrlLimit = 0, ctrlFaults = 0;
   bool replay = false;
@@ -156,6 +160,10 @@ struct Cart : n::PIDevice {
       if (powerRW || (romfsTest && !std::strcmp(romfsTest,"rw"))) {
         value += '\0';
         value += "rootrw=1";
+        if (std::getenv("IP64_ROOTATIME")) {
+          value += '\0';
+          value += "rootatime=1";
+        }
       }
       unsigned n = value.size()+2;
       if (n > IP64_ENV_CAPACITY) fail("Test root path too long");
@@ -252,6 +260,32 @@ struct Cart : n::PIDevice {
     if (sdk.dir && sdk.payload(c)) return;
     std::putchar((unsigned char)c);
     if (c == '\r' || c == '\n') {
+      if (readers && !line.empty() && (line == "UART-READY" || !expected.empty())) {
+        if (!expected.empty()) {
+          if (line != expected || !drainedAt || !wroteAt) fail("UART data mismatch");
+          maxDrain = std::max(maxDrain, drainedAt - sentAt);
+          // The shell emits UART-READY before exec of the foreground cat.
+          if (!lines) firstReply = wroteAt - drainedAt;
+          else maxReply = std::max(maxReply, wroteAt - drainedAt);
+          std::fprintf(stderr, "UART line=%u drain_us=%llu reply_us=%llu SPI=%u\n", lines,
+                       (drainedAt-sentAt)*1000/93750, (wroteAt-drainedAt)*1000/93750, bytes-startBytes);
+          ++lines;
+        }
+        if (lines == 128) {
+          std::fprintf(stderr, "UART readers=%s lines=%u max_drain_us=%llu first_reply_us=%llu max_warm_us=%llu\n",
+                       readers, lines, maxDrain*1000/93750, firstReply*1000/93750, maxReply*1000/93750);
+          done = true;
+        } else {
+          expected = std::to_string(lines);
+          static constexpr unsigned sizes[] = {63,95,127,191};
+          expected.resize(sizes[lines % 4], 'A' + lines % 26);
+          receive((expected + "\r").c_str());
+          nextRx += (1 + lines * 7 % 12) * 93750;
+          sentAt = nextRx + expected.size() * charCycles;
+          startBytes = bytes;
+          drainedAt = wroteAt = 0;
+        }
+      }
       if (line.starts_with("P0 3s:") && mode != 'T') {
         char key[] = {mode, 0};
         receive(key);
@@ -268,6 +302,7 @@ struct Cart : n::PIDevice {
       if (line == "IP64 RESET pre-NMI") ++resets;
       if (line == "IP64 halted") halted = true;
       if (stick.rw && line == "UMASS-REPLUG") stick.cycle = true;
+      if (stick.nic.enabled && line == "NIC-CHANGE") stick.cycle = true;
       if (stick.rw && line == "UMASS-FAILED") fail("Guest USB disk test failed");
       if (stick.medium.directory && !stick.medium.admin && line.starts_with("ipfat: FAT32 "))
         stick.medium.mountComplete(line);
@@ -319,6 +354,28 @@ struct Cart : n::PIDevice {
         if (line == "IRIS console login: ") receive("root\r");
         if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
           receive((consoles.root + "\r").c_str());
+        if (readers && line == "# ") {
+          if (prompts++ < unsigned(std::atoi(readers)))
+            receive("cat /romfs/irix.efs >/dev/null &\r");
+          else receive("stty -echo; echo UART-READY; cat\r");
+          return;
+        }
+        if (stick.nic.enabled && line == "# ") {
+          switch (prompts++) {
+          case 0:
+            receive("hinv -d usbn && ifconfig usbn0 && ping -n -c 1 -s 86 192.0.2.1 && "
+                    "ping -n -c 1 -s 1472 192.0.2.1 && echo NIC-CHANGE && sleep 1\r");
+            break;
+          case 1:
+            receive("hinv -d usbn && echo NIC-CHANGE && sleep 2\r");
+            break;
+          case 2:
+            receive("hinv -d usbn && ifconfig usbn0 up && ping -n -c 1 192.0.2.1 && echo ARES-DONE\r");
+            break;
+          default: fail("USB network command failed");
+          }
+          return;
+        }
         if (line == "# " && (stick.scenario == "shell" || stick.medium.admin)) {
           receive(stick.shell(prompts++).c_str());
           return;
@@ -551,6 +608,7 @@ struct Cart : n::PIDevice {
       if (rx.empty()) return 0;
       if (typedAhead && !probeReturned && !(sys & 1)) ++spiRx;
       unsigned c = (unsigned char)rx.front();
+      if (sentAt && c == '\r') drainedAt = n::cpu.profile.cpuCycles;
       rx.erase(0, 1);
       return c;
     }
@@ -615,6 +673,7 @@ struct Cart : n::PIDevice {
       irq();
       break;
     case UART_RXTX:
+      if (drainedAt && !wroteAt) wroteAt = n::cpu.profile.cpuCycles;
       if (tx.size() == capacity) fail("UART TX overflow");
       if (tx.empty()) nextTx = n::cpu.profile.cpuCycles + charCycles;
       tx.push_back(data & 255);
@@ -898,6 +957,7 @@ int main(int argc, char** argv) {
   if (cart.multi) budget = 2000000000ull;
   if (cart.stick.medium.directory) budget = 3000000000ull;
   if (cart.stick.medium.admin) budget = 6000000000ull;
+  if (cart.readers) budget = 3000000000ull;
   if (cart.power != Cart::Power::None) budget = 1800000000ull;
   if (cart.romfsTest) budget = 900000000ull;
   if (cart.romfsTest && cart.consoles.initstate) budget = 8000000000ull;
@@ -1025,6 +1085,7 @@ int main(int argc, char** argv) {
   } else if (cart.mode == 'U' && !cart.stick.scenario.empty()) {
     if (cart.usb.ctl || cart.usb.stage || cart.usb.pending()) fail("ECM active in host mode");
     cart.stick.check();
+    if (cart.stick.nic.enabled) cart.stick.nic.check(cart.usb.peer);
   } else if (cart.mode == 'U' && cart.usbMode == "off") {
     if (cart.usb.ctl || cart.usb.stage || cart.usb.regs[CartUSB::main/4])
       fail("USB active in off mode");

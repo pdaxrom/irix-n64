@@ -641,6 +641,10 @@ local_ares_args = ARES_IMAGE=$(or $(ARES_IMAGE),$(IDO_IMAGE)) \
 ido-ares-test ido-ares-io: ARES_ARGS = $(call local_ares_args,irix)
 .PHONY: ares-multi ares-sdk-multi
 .PHONY: ares-usbhost ares-umass ares-volumes ares-sdk-volumes
+.PHONY: ares-uart
+ares-uart: ido-rom $(EFS_DIR)/multi-test.efs ares-tools
+	$(MAKE) -f n64/ares/Makefile uart-0 uart-1 uart-2 ARES_IMAGE=$(IDO_IMAGE) \
+	    MULTI_EFS=$(EFS_DIR)/multi-test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-sdk-volumes: sdk-test-rootfs $(EFS_DIR)/probe.efs $(EFSCAT) ares-tools
 	$(MAKE) -f n64/ares/Makefile usbh-shell $(if $(DEV_SUFFIX),usbh-admin) REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
 	    MULTI_EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords

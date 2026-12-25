@@ -9,6 +9,14 @@ file in N64cart ROMFS. The default works with an empty SRAM save.
 | `root=romfs://dev/sdk.efs` | Boot `sdk.efs` in the cartridge's `dev` directory |
 | `rootrw=0` | Mount EFS read-only (default) |
 | `rootrw=1` | Request a writable EFS mount on the selected image |
+| `rootatime=1` | Restore automatic access-time writes to the selected writable EFS |
+
+By default (`rootatime=0`), reading directories, loading programs and
+reading files on the cartridge root leave their access times unchanged.
+This avoids delayed sector erases from otherwise read-only activity.
+Explicit timestamp changes, writes, modification times and status changes
+retain normal EFS behavior. The setting leaves USB disks and `/var` alone.
+Actual writes can still delay the console during flash programming.
 
 These are [IP64ENV1 settings](bootenv.md). The manager can supply the
 following payload for a development image. The compiler adds the final NUL.
@@ -147,9 +155,12 @@ Both kernel builds link the same freestanding big-endian o32
 use the normal kernel toolchain. The ROMFS catalog is loaded on first use,
 or before a writable EFS mount. At 128 MiB the map, directory, protection
 bitmap and two sector buffers total 84 KiB. Writable EFS adds a 4 KiB
-sector buffer. The early boot sector index uses 2 KiB.
+sector buffer. The early boot sector index uses 2 KiB. Each concurrent
+ROMFS read allocates at most 4 KiB until it finishes. Readers hold a
+shared IRIX lock on the catalog and map. Writers and metadata operations
+take that lock exclusively. Each PI transaction still has one owner.
 
 `make test-cart` exercises fragmented images, corrupt chains, overlapping
 files, protected metadata and I/O failure handling on the host.
-`make ares-romfs` runs the [four-boot test](../ares/README.md#romfs-test)
+`make ares-romfs` runs the [five-boot test](../ares/README.md#romfs-test)
 on disposable emulated flash.

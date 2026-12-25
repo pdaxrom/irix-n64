@@ -93,6 +93,12 @@ int main(void)
     assert(!strcmp(LOAD("usbmode=host\0initstate=s\0rootrw=1\0root=romfs://sdk.efs\0"
                         "videotiming=320x240\0videodepth=16\0kernname=/unix\0"), "kernname=/unix"));
     assert(!strcmp(ip64_environ[6],"usbmode=host") && !ip64_environ[7]);
+    assert(LOAD("rootatime=1\0usbmode=host\0initstate=s\0rootrw=1\0root=romfs://sdk.efs\0"
+                "videotiming=320x240\0videodepth=16\0kernname=/unix\0"));
+    assert(!strcmp(ip64_environ[7],"rootatime=1") && !ip64_environ[8]);
+    assert(!strcmp(LOAD("rootatime=0\0"), "rootatime=0"));
+    assert(!LOAD("rootatime=0\0rootatime=1\0"));
+    assert(!LOAD("rootatime=10\0"));
     assert(!LOAD("rootrw=0\0rootrw=1\0"));
     put32(sram.length_be, 0xffffffffu);
     assert(!ip64_read_bootenv());
@@ -116,12 +122,14 @@ int main(void)
     assert(bootenv_set_var(&vars,-1,"rootrw","1",NULL,0));
     assert(bootenv_set_var(&vars,-1,"initstate","s",NULL,0));
     assert(bootenv_set_var(&vars,-1,"usbmode","host",NULL,0));
+    assert(bootenv_set_var(&vars,-1,"rootatime","1",NULL,0));
     assert(bootenv_encode_block(&vars,(unsigned char *)&sram,NULL,NULL));
     assert(!strcmp(ip64_read_bootenv(),"root=romfs://dev/sdk.efs"));
     assert(!strcmp(ip64_environ[1],"rootrw=1"));
     assert(!strcmp(ip64_environ[2],"initstate=s"));
-    assert(!strcmp(ip64_environ[3],"usbmode=host") && !ip64_environ[4]);
-    puts("PASS N64cart manager root, rootrw, initstate and usbmode SRAM encoding");
+    assert(!strcmp(ip64_environ[3],"usbmode=host"));
+    assert(!strcmp(ip64_environ[4],"rootatime=1") && !ip64_environ[5]);
+    puts("PASS N64cart manager root, rootrw, rootatime, initstate and usbmode SRAM encoding");
 #endif
     puts("PASS IP64 SRAM record, CRC, bounds, option allowlist and fallback");
 }

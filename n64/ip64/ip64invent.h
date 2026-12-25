@@ -31,6 +31,10 @@
 
 /* Ethernet uses the controller field to distinguish drivers. */
 #define INV_ETHER_USBN     0x64
+#define IP64_NET_DEVICE    0
+#define IP64_NET_RTL8150   1
+#define IP64_NET_ECM       2
+#define IP64_NET_UNPLUGGED 3
 
 #define IP64_FB_MODE(w,h,d) (((w) << 18) | ((h) << 8) | (d))
 #define IP64_FB_WIDTH(m)   ((unsigned)(m) >> 18)
