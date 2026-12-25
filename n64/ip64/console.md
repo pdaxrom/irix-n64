@@ -792,6 +792,60 @@ an automatic retry before STOP on the control build and passed on V7.
 This comparison supports keeping the longer initial retry interval.
 It does not locate every lost ACK.
 
+#### RTL8150 throughput on V7
+
+On an 8 MiB N64 with the hub and RTL8150, the Mac uploaded a 512 KiB
+random file to the RAM-backed `/var/tmp` and downloaded it for a byte
+comparison. Each set of five cycles used one passive binary FTP session
+and fresh data connections. The first and last bytes changed each cycle.
+All 50 comparisons passed. Rates in KiB/s use total payload divided by
+total time from FTP 150 to 226, excluding connection setup. The last
+column counts Mac TCP retransmissions on upload data sockets only.
+
+| IRIX rspace / sspace (KiB) | Cycles | Mac to N64 | N64 to Mac | Mac retransmissions |
+| --- | ---: | ---: | ---: | ---: |
+| 8 / 16 (default) | 10 | 161.1 | 248.2 | 10 |
+| 9 / 16 | 5 | 156.6 | 248.5 | 10 |
+| 10 / 16 | 10 | 179.6 | 249.1 | 17 |
+| 12 / 16 | 5 | 173.4 | 248.1 | 8 |
+| 14 / 16 | 10 | 190.7 | 247.7 | 18 |
+| 16 / 16 | 5 | 196.2 | 248.2 | 22 |
+| 8 / 20 | 5 | 161.9 | 248.0 | 7 |
+
+IRIX recorded zero TCP retransmission timeouts, retransmitted data
+packets, interface errors and transmit queue drops. Mac retransmissions
+alone cannot distinguish a lost segment from a delayed ACK.
+
+For bulk uploads, try `ifconfig usbn0 rspace 14336` as root before
+opening a new connection. Both runs improved throughput (189.8 and
+191.6 KiB/s). Going to 16 KiB gained another 3% but more than doubled
+Mac retransmissions per upload. IRIX rounds the socket sizes down to
+whole segments during setup. With a 1448-byte MSS the default buffers
+held five receive and eleven send segments. The test restored the
+defaults with `ifconfig usbn0 rspace 8192 sspace 16384`.
+
+With the defaults, a 1 MiB TCP stream in each direction without file
+I/O reached 176.1 KiB/s into the N64 and 257.6 KiB/s out. A separate
+[local storage test](romfs.md#local-storage-throughput-on-v7) measured
+much higher rates in RAM and much lower rates on the cartridge.
+
+One run each at 8 and 14 KiB sampled the IRIX CPU and TCP counters
+with `sysmp` about every 250 ms. Samples with over 18,000 payload bytes
+in one direction and none in the other showed two different limits.
+
+- On receive, idle time fell from 38% to 17% with the larger buffer.
+  The [driver](usbn.c) schedules the first queued frame for delivery
+  one tick later. After an empty poll the [USB worker](usbdisk.c) can
+  also sleep for one tick (10 ms). Earlier delivery of a bounded batch
+  after releasing PI could reduce ACK latency.
+- On transmit, idle time stayed below 1% and the kernel accounted for
+  about 98% of CPU ticks at the defaults. Increasing the send buffer
+  gave no gain. The [host controller driver](usbhost.c) handles a
+  1514-byte frame in 24 transactions at 64 bytes per packet. It packs
+  bytes into words and accesses USB DPRAM over PI one word at a time.
+  Profile the copy and controller polling separately before changing
+  the packet path.
+
 ### USB Ethernet transmit queue
 
 The original IP64 driver freed each new mbuf chain while EP2 IN was

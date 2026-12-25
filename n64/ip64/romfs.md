@@ -122,6 +122,33 @@ Grouping metadata writes reduces erase cycles but does not make catalog
 updates atomic. The driver retries a completed flash status read once if
 the sample exceeds one byte. It never replays an erase or program command.
 
+### Local storage throughput on V7
+
+An IRIX program on the N64 wrote random bytes from memory in 64 KiB
+blocks, closed the file, reopened it and compared every block. It timed
+the write and read calls separately, excluding creation, close, comparison
+and deletion. The [RTL8150 tests](console.md#rtl8150-throughput-on-v7)
+used the same system with the SDK root mounted read-only.
+
+| Destination | Test size | Write (KiB/s) | Read (KiB/s) |
+| --- | ---: | ---: | ---: |
+| RAM-backed EFS in `/var` | 6 × 256 KiB | 3256 | 6320 |
+| N64cart ROMFS | 1 × 512 KiB | 18.0 | 73.2 |
+
+Uploading 512 KiB to RAM at the default FTP rate takes about 3.2 s.
+The local ROMFS file took 0.20 s to create, 28.49 s to write and
+7.00 s to read back. These are separate stages. The ROMFS measurement
+includes the cartridge driver and PI bus. It does not measure the
+bare NOR chip or a USB disk.
+
+The 64 KiB writes amortize catalog and map updates. For each 4 KiB
+sector, [ip64_flash_replace](flash.c) still reads the old data, erases
+if any bit must change from zero to one, programs the required 256-byte
+pages and reads back each changed sector for verification. SSI reads
+currently poll status and transfer one byte at a time over PI. A block
+transfer in cartridge firmware could reduce those accesses while
+retaining verification.
+
 ### Diagnosing SSI read errors
 
 On the first V6 boot, PID 1 faulted at `0x0fa2b320`. The 14 KiB request
