@@ -118,11 +118,44 @@ Each appended range matched its staged input on readback. The complete
 Both ROMs have separate save settings with `rootrw=0` and `usbmode=host`.
 Use V6 or later for further uploads. V5 still updates metadata per sector.
 
-The first V6 boot reported an invalid SSI data value (`0x221`) and an
-RX timeout while reading the SDK root. The next boot succeeded. Grouping
-metadata writes reduces erase cycles but does not make catalog updates
-atomic. The driver retries a completed flash status read once if the
-sample exceeds one byte. It never replays an erase or program command.
+Grouping metadata writes reduces erase cycles but does not make catalog
+updates atomic. The driver retries a completed flash status read once if
+the sample exceeds one byte. It never replays an erase or program command.
+
+### Diagnosing SSI read errors
+
+On the first V6 boot, PID 1 faulted at `0x0fa2b320`. The 14 KiB request
+starting at EFS block `0x13e7` included a 256-byte chunk at file offset
+`0x27e800`. The saved ROMFS map placed it at flash address `0x043a9800`.
+The first command returned `0x221` at index 22. The six-byte fast-read
+header makes this data byte 16. The offline copy contains `0x24` there,
+so masking the register to eight bits would give the wrong byte.
+The retry timed out at index 249 with `SSI_SR=1`. IRIX returned EIO
+and delivered SIGBUS to init. On the following boot, 6,000 direct reads
+of the chunk and 160 reads of the entire request through `/romfs` showed
+no differences or errors. The source of the invalid PI sample is unknown.
+
+V7 starts every byte with an empty RX FIFO. On an invalid sample,
+unexpected pending byte or timeout, it records PI status, SSI status
+and SYS_CTRL before restoring quad mode. It prints the snapshot after
+releasing PI. In SPI mode, `sr=1` means TX has space and RX is empty.
+Bit 1 indicates a pending RX byte. Bits 0 and 4 of `ctrl` should both
+be clear while CS is asserted. The snapshot is a later observation
+than the value on the error line.
+
+Only a failed read with confirmed cleanup can restart. The driver
+allows two retries at the original address and compares any recovered
+chunk against a fresh read before returning success. A verification
+error or persistent fault fails the request. The usual successful
+read still takes one command. See the [ares tests](../ares/README.md#pid-1-read-failures).
+
+On the N64 with a hub, a flash drive and the RTL8150, V7 completed
+6,000 reads of the 256-byte chunk and 160 reads of the 14 KiB request
+without an I/O error or a byte difference. All 240 concurrent pings
+returned. A warm IPL3 reboot reached multiuser login without an SSI
+error or recovery report. Before and after reboot, POSIX `cksum` matched
+the saved EFS image for both ranges (3857608761 and 3429696492,
+respectively). Only the simulator reproduced the paired faults on V7.
 
 ## Writable EFS
 

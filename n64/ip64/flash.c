@@ -76,17 +76,21 @@ usb_irq(unsigned enable)
 /* A partial read is retryable only after the firmware has taken the chip out
  * of command mode. A busy PI or an unexpected owner is a hard error. */
 enum result { FAILED, COMPLETE, RETRY };
+enum read_op { JEDEC, FETCH, VERIFY };
 
 static enum result
-transfer(unsigned addr, unsigned char *out, unsigned len, int identify)
+transfer(unsigned addr, unsigned char *out, unsigned len, enum read_op op)
 {
     unsigned ctrl = 0, i = 0, skip, value, tries, status = 0;
+    unsigned fault_pi = 0, fault_sr = 0, fault_ctrl = 0;
+    int snapshot = 0;
     unsigned rejected = 0;
     int samples = 0, expected = idle_ctrl ? 1 : 2;
     int usb = n64_usb_active;
     const char *reason = 0;
     enum result result = FAILED;
     int wide = (n64_caps & CAP_ADDR32) != 0;
+    int identify = op == JEDEC;
     if (n64pi_bus_enter(&flash_owner)) {
         ip64_io_report("PI owned", addr, len, 0);
         return FAILED;
@@ -115,7 +119,14 @@ transfer(unsigned addr, unsigned char *out, unsigned len, int identify)
         do {
             if (!pi_ready()) goto restore;
             status = READ(SSI_SR);
-            if ((status & 1) && status <= 3) break;
+            /* We issue only one byte at a time. An unread response
+             * before TX would shift all subsequent data by one byte. */
+            if (status == 1) break;
+            if (status == 2 || status == 3) {
+                reason = "SSI stale RX";
+                result = RETRY;
+                goto restore;
+            }
             if (!--tries) {
                 reason = "SSI TX timeout";
                 result = RETRY;
@@ -143,11 +154,29 @@ transfer(unsigned addr, unsigned char *out, unsigned len, int identify)
             result = RETRY;
             goto restore;
         }
-        if (i >= skip) *out++ = value;
+        if (i >= skip) {
+            if (op != VERIFY) *out = value;
+            else if (*out != value) {
+                reason = "SSI verify mismatch";
+                status = (*out << 8) | value;
+                goto restore;
+            }
+            ++out;
+        }
         if ((i + 1) % RX_INTERVAL == 0) n64_uart_drain();
     }
     result = COMPLETE;
 restore:
+    /* Observe the FIFO before leaving SPI mode clears it. Reading DR
+     * again here would consume a byte. Log only after releasing PI. */
+    if (result == RETRY || (op == VERIFY && reason)) {
+        fault_pi = PI_STATUS;
+        if (!pi_ready()) goto busy;
+        fault_sr = READ(SSI_SR);
+        if (!pi_ready()) goto busy;
+        fault_ctrl = READ(SYS_CTRL);
+        snapshot = 1;
+    }
     if (!pi_ready()) goto busy;
     WRITE(SYS_CTRL, (ctrl | CS_HIGH) & ~QUAD);
     if (!pi_ready()) goto busy;
@@ -178,9 +207,10 @@ leave:
         status = PI_STATUS;
     }
     n64pi_bus_leave(&flash_owner);
-    if (result != COMPLETE)
+    if (result != COMPLETE) {
         ip64_io_report(reason, addr, i, status);
-    else if (samples > expected && !reported_resample) {
+        if (snapshot) ip64_ssi_report(addr, fault_pi, fault_sr, fault_ctrl);
+    } else if (samples > expected && !reported_resample) {
         reported_resample = 1;
         ip64_io_report("SYS_CTRL resampled", addr, ctrl, rejected);
     }
@@ -194,7 +224,7 @@ ip64_flash_info(unsigned *fw)
     writable_from = 0;
     if (!n64_caps || !pi_ready()) return 0;
     *fw = READ(FW_SIZE);
-    if (!*fw || transfer(0, id, sizeof(id), 1) != COMPLETE) return 0;
+    if (!*fw || transfer(0, id, sizeof(id), JEDEC) != COMPLETE) return 0;
     if (id[0] == 0xef && id[1] == 0x40 && id[2] == 0x20)
         capacity = 64u << 20;
     else if (id[0] && id[0] != 255 && id[2] >= 21 && id[2] <= 27)
@@ -217,11 +247,16 @@ ip64_flash_read(unsigned addr, unsigned char *dst, unsigned len)
     if (addr > capacity || len > capacity - addr) return 0;
     while (len) {
         unsigned n = len > 256 ? 256 : len;
-        enum result result = transfer(addr, dst, n, 0);
-        /* Restart the entire read-only command, including any bytes
-         * already copied. Never advance the destination on failure. */
+        enum result result = transfer(addr, dst, n, FETCH);
+        /* Two consecutive partial reads can fail at different offsets.
+         * Start each retry at the original address after restoring quad
+         * mode and releasing PI. Require independent byte-for-byte
+         * confirmation before publishing a recovered chunk. */
         if (result == RETRY) {
-            result = transfer(addr, dst, n, 0);
+            unsigned retries;
+            for (retries = 0; result == RETRY && retries < 2; ++retries)
+                result = transfer(addr, dst, n, FETCH);
+            if (result == COMPLETE) result = transfer(addr, dst, n, VERIFY);
             if (result == COMPLETE) ip64_io_report("recovered", addr, n, 0);
         }
         if (result != COMPLETE) return 0;

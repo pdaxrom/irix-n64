@@ -17,6 +17,7 @@ int n64_usb_active;
 static unsigned sys = 0x411, irq, owned, masks, rearms, commands;
 static unsigned pos, addr, cmd, ready, samples, sample_count;
 static unsigned faults[4], lose_byte, failures, recovered, reports;
+static unsigned stale, stale_reports, corrupt_command, mismatches, snapshots;
 static unsigned since_rx, wel, busy;
 static unsigned bad_status, status_pos, programs, erases, status_failures;
 static const unsigned base = 0x0561f700;
@@ -45,6 +46,11 @@ void n64pi_bus_leave(char *owner)
 int ip64_sector_begin(void) { assert(0); return 0; }
 void ip64_sector_end(void) { assert(0); }
 void n64_pi_sync(void) {}
+void ip64_ssi_report(unsigned a, unsigned pi, unsigned sr, unsigned ctrl)
+{
+    assert(!owned && a == base && !pi && sr == 1 && ctrl == 0x400);
+    snapshots++;
+}
 void ip64_io_report(const char *reason, unsigned a, unsigned count, unsigned state)
 {
     assert(!owned);
@@ -62,6 +68,12 @@ void ip64_io_report(const char *reason, unsigned a, unsigned count, unsigned sta
         recovered++;
     } else if (!strcmp(reason, "SSI data invalid")) {
         assert(count == 6 + 73 && state == 0x10140000);
+    } else if (!strcmp(reason, "SSI stale RX")) {
+        assert(count == 6 + 31 && state == 3);
+        stale_reports++;
+    } else if (!strcmp(reason, "SSI verify mismatch")) {
+        assert(count == 6 + 16 && state == 0x1011);
+        mismatches++;
     } else {
         assert(!strcmp(reason, "SYS_CTRL resampled") && count == 0x411 && state == 0x11);
         reports++;
@@ -75,7 +87,13 @@ static unsigned read_reg(unsigned reg)
     assert(owned && !irq);
     if (reg == SYS_CTRL) return samples < sample_count ? faults[samples++] : sys;
     assert(!(sys & IDLE));
-    if (reg == SSI_SR) return ready ? 3 : 1;
+    if (reg == SSI_SR) {
+        if (!ready && stale && pos == 6 + 31) {
+            stale--;
+            return 3;
+        }
+        return ready ? 3 : 1;
+    }
     assert(reg == SSI_DR && ready);
     ready = 0;
     /* At one UART byte per seven SSI bytes, an uninterrupted page
@@ -97,6 +115,7 @@ static unsigned read_reg(unsigned reg)
         lose_byte--;
         return 0x10140000;
     }
+    if (commands == corrupt_command && pos == 6 + 17) return 0x11;
     return (addr + pos - 7) & 255;
 }
 
@@ -166,8 +185,26 @@ int main(void)
     lose_byte = 1;
     memset(buf, 0, sizeof(buf));
     assert(ip64_flash_read(base, buf, sizeof(buf)));
-    assert(recovered == 1 && commands == before + 3 && masks == rearms);
+    assert(recovered == 1 && commands == before + 4 && masks == rearms);
     for (unsigned i = 0; i < sizeof(buf); i++) assert(buf[i] == (i & 255));
+
+    before = commands;
+    stale = 1;
+    assert(ip64_flash_read(base, buf, 256));
+    assert(stale_reports == 1 && recovered == 2 && commands == before + 3);
+    before = commands;
+    lose_byte = 2;
+    corrupt_command = before + 4;
+    memset(buf,0xff,sizeof(buf));
+    assert(!ip64_flash_read(base, buf, sizeof(buf)));
+    assert(mismatches == 1 && recovered == 2 && commands == corrupt_command);
+    assert(buf[16] == 0x10 && buf[256] == 0xff && masks == rearms);
+    before = commands;
+    lose_byte = 3;
+    assert(!ip64_flash_read(base, buf, 256));
+    assert(!lose_byte && recovered == 2 && commands == before + 3);
+    assert(snapshots == 8 && !programs && !erases && masks == rearms);
+    puts("PASS stale RX, bounded retries and independent SSI read comparison");
     faults[0] = 0;
     samples = 0;
     sample_count = 1;

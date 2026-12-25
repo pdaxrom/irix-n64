@@ -482,9 +482,12 @@ The test covers the guest protocol stack through the emulated endpoint buffers. 
 
 ### PID 1 read failures
 
-Run `make ares-io` to build the local USB-enabled ROM and minimal EFS and run all six cases. To test the archived P19 ROM and ELF with the native minimal EFS, run `make native-ares-io ARES_IMAGE=irix-p19`. The cartridge supplies the faults. The tests leave guest memory and CPU registers alone.
+Run `make ares-io` to build the local USB-enabled ROM and minimal EFS
+and run all seven cases. Use `make native-ares-io` for the IRIX build.
+The cartridge supplies the faults. The tests leave guest memory and
+CPU registers alone.
 
-The replay case uses the EFS block numbers and low 12 bits of the failing physical addresses from the P18 hardware log. The flash sector chain on the console is unknown. The fixture uses the first matching 256-byte chunk in each request. Its single gap after the first sector places all three chunks at `0x23000 + 512 * block + offset`. Other cases watch the instruction TLB miss at `0x43956c` in the Indy's static init. They either replace samples before the next SPI command or act after its first 73 data bytes.
+The replay case uses the EFS block numbers and low 12 bits of the failing physical addresses from the P18 hardware log. The flash sector chain on the console is unknown. The fixture uses the first matching 256-byte chunk in each request. Its single gap after the first sector places all three chunks at `0x23000 + 512 * block + offset`. Other cases watch the instruction TLB miss at `0x43956c` in the Indy's static init.
 
 | Case | Expected outcome |
 |---|---|
@@ -492,10 +495,21 @@ The replay case uses the EFS block numbers and low 12 bits of the failing physic
 | `ctrl` | Return `0x4`, `0x100c0000` and `0x411`. The last value would change SRAM size. Accept the fourth sample, preserve the original `0x11` and run the shell workload. |
 | `stuck` | Reject four bad control samples. Check the EIO and PID 1 SIGBUS without another attempt. |
 | `overlap` | A USB broadcast arrives during SPI with the cartridge USB interrupt gated. Require deferred interrupt delivery and endpoint completion after quad mode returns. While the first `ls` reads EFS, send the next command at 115200 baud. Require a UART drain during SPI and the complete marker from the shell. |
-| `once` | SSI receive-ready stays low until chip select is released. One complete command retry succeeds and the shell tests pass. |
-| `persistent` | Both attempts time out at the same byte. The block driver reports EIO and PID 1 dies with SIGBUS. The test checks the exception frame against the P17 hardware log. |
+| `once` | SSI receive-ready stays low until chip select is released. A full retry and a second read for verification succeed. The shell tests pass. |
+| `persistent` | Three attempts time out at the same byte. The block driver reports EIO and PID 1 dies with SIGBUS. The test checks the exception frame against the P17 hardware log. |
+| `ssi` | Return `0x221` at command index 22, then withhold RX at index 249 on the next read of the same chunk. Require two complete reads, one recovery report and a working shell. |
 
 On this EFS, the instruction lies at file offset `0x3956c`. IRIX requested 16 KiB starting at file offset `0x38000`, EFS block `0x1423`. In the simulated ROMFS this read starts at flash address `0x002a7600`. The timeout occurs at byte index `0x4f` including six command bytes. With the P17 ROM, a forced SSI timeout reproduced all reported PID 1 registers. Injecting only the USB packet completed the boot. These results demonstrate a failure path, while the original physical trigger remains unknown. The model omits the RP2040 instruction timing.
+
+For a different EFS, set `IP64_BOOT_IO=ssi` and `IP64_SSI_ADDRESS` on
+the emulator process to target a particular 256-byte fast-read command.
+Use the address in the packed test cartridge. For the 48 MiB SDK image
+from the [V6 incident](../ip64/romfs.md#diagnosing-ssi-read-errors),
+`0x23000 + 0x27e800 = 0x2a1800`. With the RTL8150 hub fixture, V6
+reproduced the original EFS block, request length and PID 1 fault at
+`0x0fa2b320`. V7 completed the read and the DHCP and ping checks with
+both 60 and 250 PI cycles. The simulation replays register responses.
+It does not model their electrical cause.
 
 ### Initial stack at exec
 

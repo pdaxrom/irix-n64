@@ -683,7 +683,7 @@ native-ares-net ido-ares-net:
 	$(MAKE) -f n64/ares/Makefile test ARES_MODES=U ARES_NET=1 ARES_ROUTE=$(or $(ARES_ROUTE),$(if $(EFS),0,1)) $(ARES_ARGS)
 ido-ares-io: $(call local_ares_inputs,rootfs)
 native-ares-io ido-ares-io:
-	@set -e; for io in replay ctrl stuck overlap once persistent; do \
+	@set -e; for io in replay ctrl stuck overlap once persistent ssi; do \
 	    $(MAKE) -f n64/ares/Makefile test ARES_MODES=U BOOT_IO=$$io $(ARES_ARGS); \
 	done
 else

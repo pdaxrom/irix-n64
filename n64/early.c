@@ -39,6 +39,16 @@ ip64_io_report(const char *reason, unsigned addr, unsigned count, unsigned state
     uart_puts("\r\n");
 }
 
+void
+ip64_ssi_report(unsigned addr, unsigned pi, unsigned sr, unsigned ctrl)
+{
+    uart_puts("IP64 SSI snapshot addr="); uart_hex(addr);
+    uart_puts(" pi="); uart_hex(pi);
+    uart_puts(" sr="); uart_hex(sr);
+    uart_puts(" ctrl="); uart_hex(ctrl);
+    uart_puts("\r\n");
+}
+
 #define K0 0x80000000u
 #define K1 0xa0000000u
 #define PAGE 4096u

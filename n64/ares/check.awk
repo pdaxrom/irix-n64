@@ -107,6 +107,10 @@ first && /^# / { first = 0 }
 /^IP64 I\/O SYS_CTRL invalid .* status=00000004 / { invalid++ }
 /^IP64 I\/O / { reports++ }
 /^IP64 I\/O SSI RX timeout / { timeouts++ }
+/^IP64 I\/O SSI data invalid .* count=00000016 status=00000221 / { badData = $6 }
+/^IP64 SSI snapshot .* pi=00000000 sr=00000001 ctrl=00000000$/ && $4 == badData { snapshots++ }
+/^IP64 I\/O SSI RX timeout .* count=000000f9 status=00000001 / { lostRx = $6 }
+/^IP64 I\/O recovered .* count=00000100 / { confirmed = $4 }
 /^IP64 I\/O recovered / { recovered++ }
 /^IP64 I\/O EFS block .*status=00000005 / { eio++ }
 /^PANIC: init died \(why = 2, what = 0xa\) image=init code=5$/ && (io == "persistent" || io == "stuck") { bus = 1; next }
@@ -151,7 +155,7 @@ END {
     }
     if (io == "persistent" || io == "stuck") {
         if (io == "stuck" && (samples != 4 || invalid != 1 || reports != 2)) exit 1
-        if (io == "persistent" && (timeouts != 2 || reports != 3)) exit 1
+        if (io == "persistent" && (timeouts != 3 || reports != 4)) exit 1
         if (eio != 1 || !bus || !miss || !start || bad || shell) exit 1
         print "PASS", io, "bounded I/O failure, EIO and PID 1 SIGBUS at 0043956c"
         exit 0
@@ -162,6 +166,9 @@ END {
         if (samples != 3 || stable != 1 || reports != 1) exit 1
     } else if (io == "once") {
         if (timeouts != 1 || recovered != 1 || reports != 2) exit 1
+    } else if (io == "ssi") {
+        if (reports != 3 || snapshots != 2 || !badData || lostRx != badData || confirmed != badData || eio) exit 1
+        print "PASS consecutive SSI data and timeout faults, verified readback at", confirmed
     } else if (reports || (io == "overlap" && overlap != 1)) exit 1
     if (mode == "F") {
         if (!injected || !first || !trap || !regs || !panic || done) exit 1

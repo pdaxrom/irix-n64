@@ -36,6 +36,7 @@ extern int n64_getc(void), n64_cart_irq(void);
 extern unsigned n64_pi_lock(void);
 extern void n64_pi_unlock(unsigned), n64_pi_sync(void);
 extern void ip64_io_report(const char *, unsigned, unsigned, unsigned);
+extern void ip64_ssi_report(unsigned, unsigned, unsigned, unsigned);
 extern int n64pi_bus_enter(char *);
 extern void n64pi_bus_leave(char *);
 extern void n64_usb_start(void);

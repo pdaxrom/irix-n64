@@ -118,6 +118,8 @@ struct Cart : n::PIDevice {
   u64 sentAt = 0, drainedAt = 0, wroteAt = 0, maxDrain = 0, maxReply = 0, firstReply = 0;
   std::string expected;
   unsigned stallLimit = 0, stalls = 0, stallAddress = 0;
+  bool ssiPair = false;
+  unsigned pairBase = 0, pairCommands = 0, pairComplete = 0;
   unsigned ctrlLimit = 0, ctrlFaults = 0;
   bool replay = false;
   unsigned replayed = 0;
@@ -556,7 +558,15 @@ struct Cart : n::PIDevice {
           typedAhead = true;
           receive((std::string("echo ") + uartProbe + "; /sbin/ls\r").c_str());
         }
-        if (faultArmed && pos == width + 2 + 73) {
+        // Replay V6's two different faults on successive reads of one
+        // chunk. Include the six fast-read header bytes in the indices.
+        if (ssiPair && (pairBase || faultArmed)) {
+          if (!pairBase) pairBase = addr;
+          if (addr == pairBase && pos == 6) ++pairCommands;
+          if (addr == pairBase + 243 && pos == 249 && pairCommands == 2)
+            stall = true;
+          if (addr == pairBase + 255 && pos == 261) ++pairComplete;
+        } else if (faultArmed && pos == width + 2 + 73) {
           if (!stallLimit && !ctrlLimit && !overlap) {
             if (usb.serviced != CartUSB::enumeration) fail("USB not configured before init");
             usb.peer.probe();
@@ -641,7 +651,13 @@ struct Cart : n::PIDevice {
       }
       return sys;
     case 0x10: return ready && !stall ? 3 : 1;
-    case 0x14: ready = false; return reply;
+    case 0x14:
+      ready = false;
+      if (ssiPair && pairCommands == 1 && pos == 23 && addr == pairBase + 17) {
+        std::fprintf(stderr, "SSI invalid sample at %08x expected=%02x\n", addr-1, reply);
+        return 0x221;
+      }
+      return reply;
     case 0x18: return 42444;
     default: fail("Unsupported cart register read"); return 0;
     }
@@ -908,12 +924,17 @@ int main(int argc, char** argv) {
   if (auto fault = std::getenv("IP64_BOOT_IO"); fault && *fault) {
     if (cart.mode != 'U' || cart.legacy) fail("Boot I/O test requires mode U");
     if (!std::strcmp(fault, "replay")) cart.replay = true;
+    else if (!std::strcmp(fault, "ssi")) {
+      cart.ssiPair = true;
+      if (auto address = std::getenv("IP64_SSI_ADDRESS"))
+        cart.pairBase = std::strtoul(address, nullptr, 0);
+    }
     else if (!std::strcmp(fault, "once")) cart.stallLimit = 1;
     else if (!std::strcmp(fault, "persistent")) cart.stallLimit = ~0u;
     else if (!std::strcmp(fault, "ctrl")) cart.ctrlLimit = 3;
     else if (!std::strcmp(fault, "stuck")) cart.ctrlLimit = ~0u;
     else if (std::strcmp(fault, "overlap")) fail("Unknown IP64_BOOT_IO test");
-    cart.watchPage = !cart.replay;
+    cart.watchPage = !cart.replay && !cart.pairBase;
   }
   if (auto net = std::getenv("IP64_NET"); net && !std::strcmp(net, "1")) {
     if (cart.mode != 'U' || cart.legacy) fail("Network test requires mode U on the normal kernel");
@@ -1117,6 +1138,13 @@ int main(int argc, char** argv) {
     }
   }
   node->unload();
+  if (cart.ssiPair) {
+    std::fprintf(stderr, "SSI pair base=%08x commands=%u complete=%u\n",
+                 cart.pairBase, cart.pairCommands, cart.pairComplete);
+    if (cart.pairCommands < 4 || cart.pairComplete != cart.pairCommands - 2 ||
+        cart.ready || cart.stall || cart.sys != 17)
+      fail("Missing SSI retry or readback");
+  }
   if (cart.replay && cart.replayed != 7) fail("Missed P18 EFS reads");
   if (cart.watchPage) {
     if (!cart.faultArmed || cart.sys != 17 || cart.ready || cart.stall ||
@@ -1131,8 +1159,8 @@ int main(int argc, char** argv) {
       return cart.panic && cart.ctrlFaults == 4 && !cart.done ? 0 : 1;
     if (cart.ctrlFaults != cart.ctrlLimit) fail("Missing SYS_CTRL faults");
     if (cart.stallLimit == ~0u)
-      return cart.panic && cart.stalls == 2 && !cart.done ? 0 : 1;
-    if (cart.stalls != cart.stallLimit || (!cart.stallLimit && !cart.ctrlLimit && !cart.overlap))
+      return cart.panic && cart.stalls == 3 && !cart.done ? 0 : 1;
+    if (cart.stalls != cart.stallLimit || (!cart.stallLimit && !cart.ctrlLimit && !cart.overlap && !cart.ssiPair))
       fail("Missing SPI fault or concurrent USB transfer");
   }
   if (trace.inject) return trace.injected && cart.panic ? 0 : 1;
