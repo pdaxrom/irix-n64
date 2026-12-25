@@ -3,6 +3,8 @@
 struct USBNet {
   bool inject = false;
   bool rxTest = false, pace = false, drop = false, lateDone = false;
+  bool sequence = false;
+  unsigned seqPhase = 0;
   unsigned silentPackets = 0, paced = 0, dropPhase = 0;
   enum Stage { Start, Stalled, Resumed, LostAck, Wedged, Reset, OutCleared,
                InCleared, Silent, LateIn } fault = Start;
@@ -76,6 +78,18 @@ struct USBNet {
       fail("Incorrect USB network endpoint, size or PID");
     auto& peer = usb.peer;
     peer.timeMode = EchoPeer::TimeMode::DNS;
+    if (sequence && in && peer.reply.size() == 132 && seqPhase == 1) {
+      // An old PID must never be consumed. Require the next IN to
+      // request the same bytes with the original PID.
+      ++seqPhase;
+      buf = (buf ^ 0x2000u) & ~0x400u;
+      usb.regs[0x5c/4] = 0;
+      usb.regs[0x58/4] |= 1;
+      usb.regs[0x50/4] |= 0x80040000u;
+      buf |= 0x8000;
+      nak = true;
+      return false;
+    }
     if (in && drop && peer.reply.size() == 132 && dropPhase < 5) {
       // Prepend a 70-byte transfer. Lose all three attempts after
       // byte 64. Its six-byte tail must not cause a second Ierrs.
@@ -167,6 +181,8 @@ struct USBNet {
     return true;
   }
   void check(const EchoPeer& p) const {
+    if (sequence && (seqPhase != 3 || !lateDone))
+      fail("Missing RTL8150 sequence recovery");
     if (rxTest && (silentPackets != 2 || !lateDone))
       fail("Missing RTL8150 receive recovery");
     if (pace && paced != 12) fail("Missing RTL8150 paced receive");

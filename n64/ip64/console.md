@@ -689,6 +689,77 @@ averaged 37.3 ms and peaked at 246.9 ms. TCP recorded one additional
 retransmission timeout. The USB driver logged no new recovery events
 and `Ierrs`, `Oerrs` and `drop` stayed at zero.
 
+#### Diagnosing TCP timeouts on the RTL8150
+
+Compare deltas from `netstat -s -p tcp` and `netstat -inq` on the
+same boot. IRIX counts expirations of `TCPT_REXMT` in
+`bsd/netinet/tcp_timer.c`. The data retransmit counters in
+`bsd/netinet/tcp_output.c` count segments with payload. A SYN-ACK
+retry can therefore increment the timer counter with zero additional
+data bytes. Neither counter measures USB transactions.
+
+For a more precise test, sample `MPSA_TCPIPSTATS` using `sysmp(MP_SAGET)`
+as in `netstat`. Use `AF_RAW` with `RAWPROTO_SNOOP` on `usbn0` to
+timestamp incoming IPv4 TCP headers for the test peer. Keep the
+capture length at 40 bytes after the Ethernet header. Track each
+client port separately. On the Mac, capture only the first 54 bytes
+on Ethernet, restricted to the two IPv4 addresses and TCP port 21.
+Match by port and relative sequence number, since the clocks differ.
+Compare the intervals within each trace.
+
+On V3 a new FTP control connection showed a 2012 ms gap from SYN to
+ACK at the IRIX interface. The timer expired once in that interval,
+with zero extra payload bytes. In a separate test, 104 passive
+downloads of the same 102400-byte `bench.bin` over four control
+connections produced one 73-byte retransmission. The Mac received
+the original 73-byte FTP 150 reply 32.6 ms after RETR. IRIX saw
+the corresponding ACK 361 ms after RETR. The longest pause between
+data reads in that transfer was 29.9 ms. All files matched.
+
+In a simultaneous capture of 226 further downloads the Mac saw 227
+FTP 150 segments. For transfer 114 the original and repeated segment
+had identical TCP sequence numbers, 308.994 ms apart. The Mac recorded
+the outgoing ACKs 54 and 55 microseconds after each copy. IRIX recorded
+one matching ACK, 320 ms after RETR. This locates the missing ACK
+between the Mac capture point and the IRIX receive trace. The traces
+cannot identify the specific link or device that lost it.
+
+In the same run the Mac retried two 16-byte commands. During the
+second retry the RTL8150 log reported an IN error at offset zero
+with `SIE_STATUS=0x80040205` and `EPX_BUFFER=0xc040`. IRIX received
+1839 of 1840 concurrent echo requests, and answered all it received.
+The interface counted one input error. The isolated errors were
+insufficient to attribute every missing packet to a single cause.
+
+The former driver rejected DATA_SEQ_ERROR before checking for a
+completed IN. The [rtlseq test](../ares/README.md#usb-host-test)
+reproduces a dropped buffer and PID mismatch with this status.
+After STOP, the driver now checks EPX ownership and the selected
+buffer's PID. When DATA_SEQ_ERROR is the only error, a completed
+packet with the expected PID can be consumed once. A stale PID
+requires a retry, within the original budget. The TCP timers are
+unchanged.
+
+With that completion fix alone (V4), 226 of 226 files matched. Both
+interface error counters and the transmit queue drop count stayed
+at zero. The host retried two FTP commands. IRIX counted three TCP
+timer expirations, including two 1448-byte retransmissions. The third
+coincided with a 6009 ms delay between SYN and ACK on a data connection.
+IRIX received and answered 1837 of 1840 concurrent ICMP requests.
+Without FTP, the same 1840 requests all arrived and the Mac received
+each reply once. Both runs used one request every 25 ms and rotated
+through payloads of 12, 18, 19, 28, 80, 82, 83 and 128 bytes.
+
+The RP2040 [NAK_POLL register](https://pip-assets.raspberrypi.com/categories/814-rp2040/documents/RP-008371-DS-2-rp2040-datasheet.pdf#page=397)
+defaults to a 16 us retry interval at full speed. An empty network
+IN is cancelled by software, so a hardware retry can race the STOP
+command over PI. V5 gives STOP one full-speed frame (1000 us) before
+the first automatic retry on this poll. It sends STOP immediately
+on NAK. The original register is restored after the first packet,
+including cancellation and error paths. No delay is added to a
+successful IN. USB storage and subsequent packets of a frame retain
+the previous setting.
+
 ### USB Ethernet transmit queue
 
 The original IP64 driver freed each new mbuf chain while EP2 IN was

@@ -134,12 +134,22 @@ All three pings must succeed, with no extra hub or port reset.
 These injected faults exercise the driver's recovery paths
 independently of the failure rate on a physical adapter.
 
-Three more RTL8150 cases cover Bulk IN. Each reads the guest's
+Four more RTL8150 cases cover Bulk IN. Each reads the guest's
 `netstat -inq` counters and verifies all three ping replies.
 
 * `rtlrx` holds EPX without a handshake at offsets 896 and 1408,
   then completes the final IN in the upper half of the buffer control
   register during STOP. The model checks the PID on each retry.
+* `rtlseq` presents a completed 64-byte packet with DATA_SEQ_ERROR
+  and TRANS_COMPLETE both set, as seen on the physical adapter.
+  It then supplies a duplicate with the previous PID and completes
+  the correct retry in BUF1 during STOP. The next token must use the
+  expected PID and the ping must arrive exactly once. For an empty
+  network IN, the model compares the full-speed NAK retry interval
+  with the time to STOP plus a simulated 60 us of PI latency. This
+  checks the timing margin, not the actual PI latency on hardware.
+  Check that subsequent packets and OUT retain the initial retry
+  interval and that the low-speed field is unchanged.
 * `rtlpace` delays twelve consecutive packets by 10 ms each, with NAK
   while data is pending. The complete frame exceeds the former 100 ms
   deadline. Each transaction makes progress within that limit.

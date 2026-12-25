@@ -185,7 +185,7 @@ LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CAR
 
 # Exercise the interface check at multiuser startup in both topologies.
 USB_EFS ?= out/macos-efs/usb-test.efs
-USB_NIC_CASES = rtl8150 rtlfault rtlrx rtlpace rtldrop ecm
+USB_NIC_CASES = rtl8150 rtlfault rtlrx rtlseq rtlpace rtldrop ecm
 USB_CASES = flash hub hubplug hubcycle hubrw hubfail replug empty timeout stall invalid other off device $(USB_NIC_CASES)
 USB_RUNS = $(addprefix usbh-,$(USB_CASES))
 .PHONY: usbhost umass $(USB_RUNS)

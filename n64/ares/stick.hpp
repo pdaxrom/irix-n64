@@ -13,6 +13,8 @@ struct USBStick {
   bool present = false, unplugged = false, hub = false;
   enum { Setup, Data, Status } phase = Setup;
   u64 connectedAt = 0, resetAt = 0, bulkAt = 0;
+  u64 retryAt = 0;
+  static constexpr unsigned nakReset = 0x00100010;
   unsigned lateBuffer = 0;
   static constexpr u64 ms = 93750;
   struct Peripheral {
@@ -52,9 +54,11 @@ struct USBStick {
     rw = scenario == "hubrw" || medium.reject || medium.directory;
     nic.inject = scenario == "rtlfault";
     nic.rxTest = scenario == "rtlrx";
+    nic.sequence = scenario == "rtlseq";
     nic.pace = scenario == "rtlpace";
     nic.drop = scenario == "rtldrop";
-    if (scenario == "rtl8150" || nic.inject || nic.rxTest || nic.pace || nic.drop || scenario == "ecm") {
+    if (scenario == "rtl8150" || nic.inject || nic.rxTest || nic.sequence ||
+        nic.pace || nic.drop || scenario == "ecm") {
       nic.enabled = true;
       nic.rtl = scenario != "ecm";
       if (nic.rtl) {
@@ -322,6 +326,7 @@ struct USBStick {
     if (pa == USB_CTRL) {
       if (value & ~1u) fail("Host enabled ECM interrupts or byte swap");
       usb.write(pa, value);
+      if (value & 1) r[0x6c/4] = nakReset;
       return;
     }
     if (pa == CartUSB::regBase + 0x50) {
@@ -351,6 +356,11 @@ struct USBStick {
       return;
     }
     if (value & 0x10) {
+      if (retryAt) {
+        // Allow for 60 us of PI latency between a NAK and STOP.
+        if (now + 60*ms/1000 >= retryAt) fail("Empty IN retry can overtake STOP");
+        retryAt = 0;
+      }
       if (lateBuffer) {
         // The last IN completed as STOP reached EPX. RP2040-E4 can
         // leave the low half unchanged, including the AVAIL bit.
@@ -381,7 +391,16 @@ struct USBStick {
           (hub && (!enabled || !inserted)) || (!nic.enabled && !medium.luns))
         fail("Bulk transfer before configuration or to wrong address");
       if (nic.enabled) {
-        if (!nic.bulk(usb, cmd, r[0] >> 16)) return;
+        unsigned poll = r[0x6c/4];
+        if ((poll & 0x3ff) != (nakReset & 0x3ff))
+          fail("Network poll changed the low-speed NAK delay");
+        if ((cmd != 8 || nic.received) && poll != nakReset)
+          fail("Network poll delay leaked into a data transaction");
+        if (!nic.bulk(usb, cmd, r[0] >> 16)) {
+          if (nic.sequence && cmd == 8 && (r[0x50/4] & 0x10000000))
+            retryAt = now + ((poll >> 16) & 1023)*ms/1000;
+          return;
+        }
       } else medium.packet(usb, cmd, r[0] >> 16, ram[0x80/4]);
     } else if (phase == Setup) {
       if (cmd != 2) fail("Expected SETUP");
@@ -422,6 +441,18 @@ struct USBStick {
       auto& select = r[0x5c/4];
       select ^= 1;
       unsigned result = (buf & ~0x8400u) | (in ? 0x8000 : 0);
+      if (bulk && in && nic.sequence && usb.peer.reply.size() == 132) {
+        // Replay TRANS_COMPLETE and DATA_SEQ_ERROR together. For
+        // the next matching PID, publish BUF1 only when STOP arrives.
+        r[0x50/4] |= 0x80000000u;
+        if (++nic.seqPhase == 3) {
+          lateBuffer = result;
+          nic.nak = true;
+          return;
+        }
+        select = 0;
+        nic.nak = true;
+      }
       if (bulk && in && nic.rxTest && nic.silentPackets == 2 && !nic.lateDone &&
           nic.received == 0 && (buf & 1023) == 46) {
         // 1514 bytes including Ethernet header plus the RTL status.
