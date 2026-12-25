@@ -372,6 +372,11 @@ write_data(bhv_desc_t *b, uio_t *u, int flags, cred_t *cr, struct flid *fl)
         error = error_of(cf_stat(ID(b),&e));
         if (!error) u->uio_offset = e.size;
     }
+    if (error || !u->uio_resid) {
+        UNLOCK();
+        return error;
+    }
+    cf_begin_write();
     while (!error && u->uio_resid) {
         if (u->uio_offset < 0 || u->uio_offset >= ip64_rom_size) { error = EFBIG; break; }
         if (!u->uio_iovcnt) { error = EINVAL; break; }
@@ -388,6 +393,7 @@ write_data(bhv_desc_t *b, uio_t *u, int flags, cred_t *cr, struct flid *fl)
         if (n) uioskip(u,n);
         else if (!error) error = EIO;
     }
+    if (cf_end_write()) error = EIO;
     UNLOCK();
     return error;
 }

@@ -70,6 +70,60 @@ mounted image through `/romfs`, or rename a directory containing it.
 The lock follows the selected file. **Other EFS files remain ordinary
 cartridge files.** Do not use another ROMFS writer while IRIX is running.
 
+### Staging a kernel over Ethernet
+
+Use a trusted network. The stock [FTP service](console.md#ftp-file-transfers)
+denies root logins. Transfer binary data as `user` to a private staging
+directory in `/var/tmp`, then use a local root console to write the ROM.
+Keep the existing bootable ROM and save settings intact. Use a fresh
+basename and a temporary extension until verification succeeds. Use
+`rootrw=0` during testing so a flash failure cannot prevent a clean
+unmount of a writable system disk.
+
+Check `df -k /var /romfs` first. A development root with a 1 MiB
+`/var` can stage one 496 KiB piece at a time. On the workstation,
+`split -b 507904 -a 1 kernel.z64 part.` produces pieces in order.
+Compare the size and `cksum` of each uploaded piece with the source.
+Move the piece to a root-only directory before copying it. Append
+each verified piece in order with `dd if=part.a bs=65536 >>/romfs/new.tmp`,
+substituting the appropriate input filename. Record the previous length
+and never retry an append blindly. Run `sync` and compare the new range
+against the staged piece before freeing RAM. For a full 496 KiB piece,
+the first range starts at sector 0, the next at 124 and so on.
+
+The IP64 driver groups catalog and allocation updates within each
+`write(2)` under the ROMFS lock. The data path uses the existing 4 KiB
+buffer. A 64 KiB write can thus grow a file by 16 sectors with one
+catalog update. In ares, appending 496 KiB from RAM with a 64 KiB
+`dd` block size gave identical 128 MiB flash images on V4 and V6.
+The old kernel erased the catalog sector 124 times and the affected
+map sector 123 times. V6 erased them 8 and 7 times respectively.
+
+During a hardware test with that older driver, an erase completed but
+the first catalog sector was left blank. Recovery required a verified
+copy of the previous catalog and a comparison against the physical map.
+Keep current copies of `flashlist` and `flashmap` on the workstation.
+
+Compare the final byte count and `cksum` against the complete ROM,
+prepare matching [boot settings](bootenv.md) under `/romfs/saves`,
+then rename the file to an unused `.z64` name and run `sync`. Select
+it from the manager after a clean halt and power cycle. A warm
+`reboot` restarts the old cartridge mapping.
+
+On hardware, V6 resumed the V5 ROM upload over RTL8150 after verifying
+the first 150 sectors (600 KiB) against the original ROM. The remaining
+346 sectors arrived in three FTP transfers of 480, 480 and 424 KiB.
+Each appended range matched its staged input on readback. The complete
+2,031,616-byte file matched the workstation's POSIX `cksum` (1519948359).
+Both ROMs have separate save settings with `rootrw=0` and `usbmode=host`.
+Use V6 or later for further uploads. V5 still updates metadata per sector.
+
+The first V6 boot reported an invalid SSI data value (`0x221`) and an
+RX timeout while reading the SDK root. The next boot succeeded. Grouping
+metadata writes reduces erase cycles but does not make catalog updates
+atomic. The driver retries a completed flash status read once if the
+sample exceeds one byte. It never replays an erase or program command.
+
 ## Writable EFS
 
 Use `rootrw=1` only on a backed-up test cartridge and a disposable copy

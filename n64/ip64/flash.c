@@ -247,7 +247,7 @@ static int
 command(unsigned ctrl, unsigned op, unsigned addr,
         const unsigned char *page, unsigned *sr)
 {
-    unsigned i, n, v, tries, status;
+    unsigned i, n, v, tries, status, invalid = 0;
     unsigned width = n64_caps & CAP_ADDR32 ? 4 : 3;
     if (!pi_ready()) return 0;
     WRITE(SYS_CTRL, ctrl & ~CS_HIGH);
@@ -271,13 +271,30 @@ command(unsigned ctrl, unsigned op, unsigned addr,
         }
         if (!tries || !pi_ready()) return 0;
         v = READ(SSI_DR);
-        if (v > 255) return 0;
+        if (v > 255) {
+            if (!sr) return 0;
+            invalid = v;
+        }
         if ((i + 1) % RX_INTERVAL == 0) n64_uart_drain();
     }
-    if (sr) *sr = v;
+    if (sr) *sr = invalid ? invalid : v;
     if (!pi_ready()) return 0;
     WRITE(SYS_CTRL, ctrl);
     return pi_ready();
+}
+
+/* The SSI data port can return a value outside the byte range. Finish
+ * the entire RDSR exchange and release CS before sampling again. Never
+ * retry an incomplete SPI exchange or replay a flash mutation. */
+static int
+flash_status(unsigned ctrl, unsigned *sr)
+{
+    unsigned attempt;
+    for (attempt = 0; attempt < 2; ++attempt) {
+        if (!command(ctrl, 5, 0, 0, sr)) return 0;
+        if (*sr <= 255) return 1;
+    }
+    return 0;
 }
 
 /* Keep readers out while the chip is busy. Release PI between pages.
@@ -285,7 +302,7 @@ command(unsigned ctrl, unsigned op, unsigned addr,
 static int
 change(unsigned addr, const unsigned char *page)
 {
-    unsigned ctrl, rejected = 0, op, sr, tries;
+    unsigned ctrl, rejected = 0, op, sr = 0, tries = 0;
     int usb = n64_usb_active, ok = 0;
     if (n64pi_bus_enter(&flash_owner)) return 0;
     if (usb && !usb_irq(0)) goto leave;
@@ -294,8 +311,8 @@ change(unsigned addr, const unsigned char *page)
     WRITE(SYS_CTRL, ctrl);
     op = page ? 0x02 : 0x20;
     if (n64_caps & CAP_ADDR32) op |= page ? 0x10 : 0x01;
-    if (!command(ctrl, 5, 0, 0, &sr) || (sr & 1) ||
-        !command(ctrl, 6, 0, 0, 0) || !command(ctrl, 5, 0, 0, &sr) ||
+    if (!flash_status(ctrl, &sr) || (sr & 1) ||
+        !command(ctrl, 6, 0, 0, 0) || !flash_status(ctrl, &sr) ||
         (sr & 3) != 2 || !command(ctrl, op, addr, page, 0)) goto restore;
     for (tries = 100000; tries; --tries) {
         /* Erase can keep the flash busy for many status commands. */
@@ -303,7 +320,7 @@ change(unsigned addr, const unsigned char *page)
             if (!pi_ready()) break;
             n64_uart_drain();
         }
-        if (!command(ctrl, 5, 0, 0, &sr)) break;
+        if (!flash_status(ctrl, &sr)) break;
         if (!(sr & 1)) {
             ok = !(sr & 2);
             break;
@@ -319,6 +336,8 @@ restore:
 leave:
     if (usb && !usb_irq(USB_IRQ_ENABLE)) ok = 0;
     n64pi_bus_leave(&flash_owner);
+    if (!ok) ip64_io_report(page ? "program failed" : "erase failed",
+                            addr, tries, sr);
     return ok;
 }
 

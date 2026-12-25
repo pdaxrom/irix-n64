@@ -275,6 +275,19 @@ static int read_file(unsigned id, unsigned off, unsigned char *p, unsigned *n) {
     return CF_OK;
 }
 
+/* The vnode writer holds the store lock across a single write(2). Nest
+ * the sector operations in one N64cart metadata update. Sector data
+ * still goes straight to flash with the existing 4 KiB scratch buffer. */
+void cf_begin_write(void) {
+    romfs_operation_enter();
+}
+
+int cf_end_write(void) {
+    /* Publish the accepted prefix even on a short write or copy fault.
+     * A physical failure disables writes and must never be retried. */
+    return result(romfs_operation_leave(failed ? ROMFS_ERR_IO : ROMFS_NOERR));
+}
+
 static int write_file(unsigned id, unsigned off, void *buf, unsigned *n) {
     struct cf_entry e;
     romfs_file f;

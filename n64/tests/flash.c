@@ -18,6 +18,7 @@ static unsigned sys = 0x411, irq, owned, masks, rearms, commands;
 static unsigned pos, addr, cmd, ready, samples, sample_count;
 static unsigned faults[4], lose_byte, failures, recovered, reports;
 static unsigned since_rx, wel, busy;
+static unsigned bad_status, status_pos, programs, erases, status_failures;
 static const unsigned base = 0x0561f700;
 
 void n64_uart_drain(void)
@@ -46,7 +47,13 @@ void ip64_sector_end(void) { assert(0); }
 void n64_pi_sync(void) {}
 void ip64_io_report(const char *reason, unsigned a, unsigned count, unsigned state)
 {
-    assert(!owned && a == base);
+    assert(!owned);
+    if (!strcmp(reason, "erase failed")) {
+        assert(a == (base & ~4095u) && count && state == 0x10140000);
+        status_failures++;
+        return;
+    }
+    assert(a == base);
     if (!strcmp(reason, "SYS_CTRL invalid")) {
         assert(!count && state == faults[3]);
         failures++;
@@ -75,6 +82,10 @@ static unsigned read_reg(unsigned reg)
      * transfer would overrun the PL011 before PI is released. */
     ++since_rx;
     assert(since_rx < 33 * 7);
+    if (cmd == 5 && busy && bad_status && pos == status_pos) {
+        bad_status--;
+        return 0x10140000;
+    }
     if (cmd == 5 && pos == 2) {
         if (busy) { --busy; return 1; }
         return wel;
@@ -110,9 +121,12 @@ static void write_reg(unsigned reg, unsigned value)
     ready = 1;
     if (!pos) {
         cmd = value;
-        if (cmd == 6) wel = 2;
+        if (cmd == 4) wel = 0;
+        else if (cmd == 6) wel = 2;
         else if (cmd == 0x12 || cmd == 0x21) {
             assert(wel && !busy);
+            if (cmd == 0x21) erases++;
+            else programs++;
             wel = 0;
             busy = cmd == 0x21 ? 200 : 2;
         } else assert(cmd == 0x0c || cmd == 0x9f || cmd == 5);
@@ -159,8 +173,18 @@ int main(void)
     sample_count = 1;
     assert(ip64_flash_read(base, buf, 1));
     assert(reports == 1 && samples == 1 && masks == rearms);
-    assert(change(base, buf) && !busy && !wel);
-    assert(change(base & ~4095u, NULL) && !busy && !wel);
+    for (status_pos = 0; status_pos <= 2; ++status_pos) {
+        bad_status = status_pos != 0;
+        assert(change(base, buf) && !busy && !wel && !bad_status);
+        assert(programs == status_pos + 1);
+        bad_status = status_pos != 0;
+        assert(change(base & ~4095u, NULL) && !busy && !wel && !bad_status);
+        assert(erases == status_pos + 1);
+    }
+    status_pos = bad_status = 2;
+    assert(!change(base & ~4095u, NULL));
+    assert(erases == 4 && !bad_status && status_failures == 1);
     assert(masks == rearms);
+    puts("PASS transient and persistent SSI status faults without replaying flash commands");
     puts("PASS flash control, save settings, USB IRQ, read restart and UART during read/program/erase");
 }

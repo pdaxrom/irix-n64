@@ -20,6 +20,8 @@ extern int cf_start(void *), cf_stat(unsigned, struct cf_entry *);
 extern int cf_find(unsigned, const char *, unsigned *);
 extern int cf_create(unsigned, const char *, int, unsigned *);
 extern int cf_delete(unsigned), cf_rename(unsigned, unsigned, const char *);
+extern void cf_begin_write(void);
+extern int cf_end_write(void);
 extern int cf_transfer(unsigned, unsigned, void *, unsigned *, int);
 extern int cf_truncate(unsigned, unsigned);
 extern int cf_sync(void);
