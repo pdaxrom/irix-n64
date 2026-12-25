@@ -1,27 +1,29 @@
 --- a/hinv.c
 +++ b/hinv.c
-@@ -21,6 +21,9 @@
+@@ -21,6 +21,10 @@
  #include <string.h>
  #include <ctype.h>
  #include <invent.h>
 +#include <machine/joybus.h>
 +#include "ip64invent.h"
++#include "usbinfo.h"
 +#include "cart.h"
  #include <diskinvent.h>
  #include <errno.h>
  #include <getopt.h>
-@@ -141,6 +144,10 @@
+@@ -141,6 +145,11 @@
  	"qic",		INV_TAPE,	INV_SCSIQIC,
  	"a2",		INV_AUDIO,	INV_AUDIO_A2,
  	"dsp",		INV_AUDIO,	INV_AUDIO_HDSP,
 +	"joybus",	INV_MISC,	INV_IP64_JOYBUS,
++	"usb",		INV_MISC,	INV_IP64_USB,
 +	"flash",	INV_DISK,	INV_IP64_FLASH,
 +	"framebuffer",	INV_GRAPHICS,	INV_IP64_FB,
 +	"uart",		INV_SERIAL,	INV_IP64_UART,
  	0,		0,		0
  };
  
-@@ -151,6 +158,7 @@
+@@ -151,6 +160,7 @@
  	int cont;
  } searchdevs[] = {
  	"cdsio",	INV_SERIAL,	INV_CDSIO,	ALL,
@@ -29,7 +31,7 @@
  	"aso",		INV_SERIAL,	INV_ASO_SERIAL,	ALL,
  
  	"ec",		INV_NETWORK,	INV_NET_ETHER,	INV_ETHER_EC,
-@@ -812,6 +820,21 @@
+@@ -812,6 +822,21 @@
  
  	case INV_IOBD:
  		switch(pinvent->inv_type) {
@@ -51,7 +53,7 @@
  
  		case INV_EVIO:
  			printf("I/O board, Ebus slot %d: ", 
-@@ -868,6 +891,15 @@
+@@ -868,6 +893,15 @@
  
  	case INV_DISK:
  		switch(pinvent->inv_type) {
@@ -67,7 +69,7 @@
  
  		case INV_JAGUAR:
  			printf("Interphase 4210 VME-SCSI controller %d: ",
-@@ -1096,6 +1128,11 @@
+@@ -1096,6 +1130,11 @@
  
  	case INV_SERIAL:
  		switch(pinvent->inv_type) {
@@ -79,7 +81,7 @@
  		case INV_CDSIO:
  			printf("async serial controller: cdsio%d, firmware version %ld\n",
  				pinvent->inv_controller, pinvent->inv_state);
-@@ -1206,6 +1243,9 @@
+@@ -1206,6 +1245,9 @@
  		break;
  	case INV_AUDIO:
  		switch(pinvent->inv_type) {
@@ -89,7 +91,7 @@
  		case INV_AUDIO_HDSP:
  		    printf("Iris Audio Processor: revision %d\n",
  			pinvent->inv_state);
-@@ -1384,6 +1424,12 @@
+@@ -1384,6 +1426,12 @@
  	case INV_GRAPHICS: {
  		options=0;
  		switch(pinvent->inv_type) {
@@ -102,7 +104,7 @@
  		case INV_GRODEV:
  			printf("Graphics option installed\n");
  			break;
-@@ -1644,6 +1690,9 @@
+@@ -1644,6 +1692,9 @@
  
  	case INV_NETWORK:
  		switch(pinvent->inv_controller) {
@@ -112,7 +114,7 @@
  		case INV_ETHER_EC:
  			printf("Integral Ethernet: ec%d, version %ld\n",
  			       pinvent->inv_unit, pinvent->inv_state);
-@@ -2037,6 +2086,11 @@
+@@ -2037,6 +2088,11 @@
  	
  	case INV_VIDEO:
  		switch(pinvent->inv_type) {
@@ -124,7 +126,7 @@
  
  		case INV_VIDEO_LIGHT:
  			printf("IndigoVideo board: unit %d, revision %d\n",
-@@ -2232,6 +2286,12 @@
+@@ -2232,6 +2288,12 @@
  
  	case INV_BUS:
  		switch(pinvent->inv_type) {
@@ -137,10 +139,22 @@
  
  		case INV_BUS_VME:
  			if( pinvent->inv_controller == 0 )
-@@ -2253,6 +2313,38 @@
+@@ -2253,6 +2315,50 @@
  
  	case INV_MISC:
  		switch(pinvent->inv_type) {
++		case INV_IP64_USB: {
++			unsigned r = pinvent->inv_controller;
++			printf("USB bus %u device %u: %04x:%04x %s, %s, ",
++			       IP64_USB_BUS(r), (unsigned)pinvent->inv_unit,
++			       IP64_USB_VENDOR(pinvent->inv_state),
++			       IP64_USB_PRODUCT(pinvent->inv_state),
++			       usb_class_name(r), usb_speed_name(r));
++			if (IP64_USB_HUB(r))
++				printf("hub %u ", IP64_USB_HUB(r));
++			printf("port %u\n", IP64_USB_PORT(r));
++			break;
++		}
 +		case INV_IP64_CART_IO: {
 +			unsigned caps = pinvent->inv_state;
 +			printf("N64cart capabilities:");
@@ -176,7 +190,7 @@
  
  		case INV_MISC_EPC_EINT:
  			printf("EPC external interrupts\n");
-@@ -2736,6 +2828,13 @@
+@@ -2736,6 +2842,13 @@
  int 
  inv_store_func(inventory_t *pinvent, struct search_args *sa)
  {
@@ -190,7 +204,7 @@
  	if (pinvent->inv_class == INV_FCNODE) {
  		fc_save_node = ((uint64_t) pinvent->inv_type << 32) |
  				(uint32_t) pinvent->inv_controller;
-@@ -2984,6 +3083,11 @@
+@@ -2984,6 +3097,11 @@
  	sa.unit = ALL;
  
  	argv0 = argv[0];
@@ -202,7 +216,7 @@
  
  #ifdef	SGAUX_GETNGFXBDS
  	/* 
-@@ -3165,6 +3269,7 @@
+@@ -3165,6 +3283,7 @@
  	{ "MIPS R4600 Processor Chip",	C0_MAKE_REVID(C0_IMP_R4600,0,0) },
  	{ "MIPS R8000 Processor Chip",	C0_MAKE_REVID(C0_IMP_R8000,0,0) },
  	{ "MIPS R12000 Processor Chip",	C0_MAKE_REVID(C0_IMP_R12000,0,0) },
@@ -210,7 +224,7 @@
  	{ "MIPS R10000 Processor Chip",	C0_MAKE_REVID(C0_IMP_R10000,0,0) },
  	{ "MIPS R6000A Processor Chip",	C0_MAKE_REVID(C0_IMP_R6000A,0,0) },
  	{ "MIPS R4400 Processor Chip",	C0_MAKE_REVID(C0_IMP_R4400,C0_MAJREVMIN_R4400,0) },
-@@ -3189,6 +3294,7 @@
+@@ -3189,6 +3308,7 @@
  	{ "MIPS R4600 Floating Point Coprocessor",  C0_MAKE_REVID(C0_IMP_R4600,0,0) },
  	{ "MIPS R8010 Floating Point Chip",	    C0_MAKE_REVID(0x10,0,0) },
  	{ "MIPS R12010 Floating Point Chip",	    C0_MAKE_REVID(C0_IMP_R12000,0,0) },

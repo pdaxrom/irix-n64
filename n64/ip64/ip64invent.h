@@ -15,6 +15,19 @@
 #define INV_IP64_VAR       0x640a  /* INV_DISK, logical KiB */
 #define INV_IP64_ZRAM      0x640b  /* INV_DISK, logical KiB */
 #define INV_IP64_CART_IO   0x640c  /* INV_MISC, cartridge feature bits */
+#define INV_IP64_USB       0x640d  /* INV_MISC, USB address, VID:PID */
+
+/* USB units are device addresses. The controller word describes the
+ * route from the root port, including speed and descriptor class. */
+#define IP64_USB_ROUTE(bus,hub,port,speed,cls) \
+    (((unsigned)(bus) << 28) | ((speed) << 24) | ((hub) << 16) | ((port) << 8) | (cls))
+#define IP64_USB_BUS(r)    ((unsigned)(r) >> 28)
+#define IP64_USB_SPEED(r)  (((r) >> 24) & 15)
+#define IP64_USB_HUB(r)    (((r) >> 16) & 255)
+#define IP64_USB_PORT(r)   (((r) >> 8) & 255)
+#define IP64_USB_CLASS(r)  ((r) & 255)
+#define IP64_USB_VENDOR(v) ((unsigned)(v) >> 16)
+#define IP64_USB_PRODUCT(v) ((unsigned)(v) & 65535)
 
 /* Ethernet uses the controller field to distinguish drivers. */
 #define INV_ETHER_USBN     0x64

@@ -142,7 +142,7 @@
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -40,6 +153,72 @@
+@@ -40,6 +153,73 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
@@ -209,13 +209,14 @@
 +        df ---755 0 0 df
 +        du ---755 0 0 du
 +        hinv ---755 0 0 hinv
++        lsusb ---755 0 0 lsusb
 +        top ---755 0 0 top
 +        kill ---755 0 0 kill
 +        killall ---755 0 3 killall
          init ---755 0 0 init
          sh ---755 0 0 /sbin/sh
          sulogin ---755 0 0 /sbin/sulogin
-@@ -63,8 +242,7 @@
+@@ -63,8 +243,7 @@
      bin l--777 0 0 sbin
      romfs d--755 0 0
      $

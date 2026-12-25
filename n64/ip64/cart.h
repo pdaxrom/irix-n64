@@ -26,6 +26,7 @@
 #define USB_ACTIVE 0x8010u
 extern unsigned n64_caps, n64_irq_mask;
 extern void n64_uart_control(unsigned value);
+extern void n64_uart_drain(void);
 extern void n64_cart_init(void), n64_cart_arm(void);
 extern unsigned n64_write(const char *, unsigned);
 extern void ipcu_rx_ready(void);

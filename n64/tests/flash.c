@@ -17,7 +17,14 @@ int n64_usb_active;
 static unsigned sys = 0x411, irq, owned, masks, rearms, commands;
 static unsigned pos, addr, cmd, ready, samples, sample_count;
 static unsigned faults[4], lose_byte, failures, recovered, reports;
+static unsigned since_rx, wel, busy;
 static const unsigned base = 0x0561f700;
+
+void n64_uart_drain(void)
+{
+    assert(owned && !ready && !irq);
+    since_rx = 0;
+}
 
 int n64pi_bus_enter(char *owner)
 {
@@ -30,6 +37,7 @@ void n64pi_bus_leave(char *owner)
 {
     assert(owned && owner == &flash_owner && sys == 0x411);
     assert(irq == (n64_usb_active ? USB_IRQ_ENABLE : 0));
+    since_rx = 0;
     owned = 0;
 }
 
@@ -63,6 +71,15 @@ static unsigned read_reg(unsigned reg)
     if (reg == SSI_SR) return ready ? 3 : 1;
     assert(reg == SSI_DR && ready);
     ready = 0;
+    /* At one UART byte per seven SSI bytes, an uninterrupted page
+     * transfer would overrun the PL011 before PI is released. */
+    ++since_rx;
+    assert(since_rx < 33 * 7);
+    if (cmd == 5 && pos == 2) {
+        if (busy) { --busy; return 1; }
+        return wel;
+    }
+    if (cmd == 0x12 || cmd == 0x21) return 0;
     if (cmd == 0x9f) return id[pos - 1];
     if (pos <= 6) return 0;
     if (lose_byte && pos == 6 + 74) {
@@ -93,7 +110,12 @@ static void write_reg(unsigned reg, unsigned value)
     ready = 1;
     if (!pos) {
         cmd = value;
-        assert(cmd == 0x0c || cmd == 0x9f);
+        if (cmd == 6) wel = 2;
+        else if (cmd == 0x12 || cmd == 0x21) {
+            assert(wel && !busy);
+            wel = 0;
+            busy = cmd == 0x21 ? 200 : 2;
+        } else assert(cmd == 0x0c || cmd == 0x9f || cmd == 5);
         addr = 0;
         commands++;
     } else if (pos <= 4) addr = addr << 8 | value;
@@ -137,5 +159,8 @@ int main(void)
     sample_count = 1;
     assert(ip64_flash_read(base, buf, 1));
     assert(reports == 1 && samples == 1 && masks == rearms);
-    puts("PASS flash control samples, save settings, USB IRQ rearm and partial read restart");
+    assert(change(base, buf) && !busy && !wel);
+    assert(change(base & ~4095u, NULL) && !busy && !wel);
+    assert(masks == rearms);
+    puts("PASS flash control, save settings, USB IRQ, read restart and UART during read/program/erase");
 }

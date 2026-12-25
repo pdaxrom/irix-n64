@@ -162,7 +162,7 @@ usbn.o: $(CFG)/usbn.c $(CFG)/cart.h $(CFG)/ip64invent.h $(RULES)
 
 USBH=$(BASE)/../out/usbh
 USBH_DEPS=$(USBH)/.stage $(RULES)
-usbhost.o: $(CFG)/usbhost.c $(CFG)/cart.h $(USBH_DEPS)
+usbhost.o: $(CFG)/usbhost.c $(CFG)/cart.h $(CFG)/ip64invent.h $(USBH_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/usbhost.c -o $@
 
 usb_subr.o: $(USBH)/usb/usb_subr.c $(USBH_DEPS)

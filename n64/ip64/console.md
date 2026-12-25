@@ -383,9 +383,14 @@ hinv
 hinv -c disk
 hinv -c graphics
 hinv -d usbn
+hinv -t usb
 hinv -t joybus
 hinv -t joybus -u 4
 ```
+
+In host mode, `lsusb` and `hinv -t usb` list the currently enumerated
+devices. See [USB inventory](usb-storage.md#usb-inventory) for port
+numbers, link speed and the address filter.
 
 The inventory includes the VR4300 and FPU, caches, memory, RCP revisions,
 PI and SI, VI timing and framebuffer, and the onboard audio interface.
@@ -495,6 +500,28 @@ recorded the client address. As root, `ping -n -c 3 192.168.2.1` and
 `ping -c 3 ya.ru` received all three replies each, at 8 ms and
 47–48 ms respectively. After logout the listener remained and the
 per-connection processes exited.
+
+### UART input during cartridge reads
+
+On an 8 MiB N64 with firmware 1.13, `usbmode=host` and the 48 MiB
+SDK root, run `cat /romfs/irix-sdk.z64 >/dev/null &` followed by
+`cat` on UART. Send one printable line per write at 115200 8N1,
+terminated with CR. Compare the echo and the line returned by `cat`
+before sending the next line. Repeat with `stty -echo` and restore
+`stty echo` after EOF. Count a late response separately from a mismatch.
+
+Before the fix, 420 lines passed with no background read. Under load,
+101 of 128 lines lost bytes and six more exceeded the 140 ms read
+timeout. The 32-byte PL011 RX FIFO can fill while PI interrupts are
+masked. The `overlap` test in `make ares-io` reproduces that overrun
+when the shell loads `ls` from EFS.
+
+With [periodic RX service during SPI](flash.c), all 256 direct writes
+(63, 95, 127 and 191 characters, echo on and off) matched. Six gaps
+between reads exceeded 140 ms, with a maximum of 499 ms. Allow time
+for the IRIX reader to run before retrying a command. Another 160 lines
+through picocom matched during a ROM read. During 80 more lines,
+`cksum /romfs/irix-sdk.z64` on IRIX matched the host checksum.
 
 ### FTP, home directories and RAM disk inodes
 

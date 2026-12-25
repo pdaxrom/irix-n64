@@ -6,6 +6,8 @@ multi && /^IP64 SRAM videodepth=(16|32)$/ { depth = 1 }
 multi && /^WARNING: .*Kernname/ { bad = 1 }
 multi && FILENAME ~ /\.log$/ && /tvonly|IRIX TV login/ { bad = 1 }
 multi && /^uartonly$/ { uartSession = 1 }
+multi && /^LSUSB-OK$/ { lsusb = 1 }
+multi && /^Bus [0-9][0-9][0-9]/ { unexpectedHost = 1 }
 multi && FILENAME ~ /\.log$/ && /^IRIS$/ { hostnames++ }
 multi && FILENAME ~ /\.log$/ && /^intr = \^C;/ { uartIntr++ }
 multi && /^UART-SIGNAL-130$/ { uartSignal = 1 }
@@ -114,6 +116,7 @@ first && /^# / { first = 0 }
 /^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
 END {
     if (multi) {
+        if (!lsusb || unexpectedHost) { print "Expected an empty lsusb in USB device mode"; exit 1 }
         if (hostnames != 2) { print "Expected IRIS from hostname and hostname -s"; exit 1 }
         if (inetd != 1 || !telnet) { print "Missing inetd or Telnet session"; exit 1 }
         if (syslogd != 1 || !logDevice || !kernelDevice || inLog || !logStarted ||

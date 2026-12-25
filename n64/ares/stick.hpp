@@ -100,6 +100,7 @@ struct USBStick {
     }
     static const bool legacy = std::getenv("IP64_LEGACY_TOOLS") != nullptr;
     static const char* commands[] = {
+      "su user -c 'lsusb && lsusb -t && hinv -t usb'",
       "mkdir /var/a /var/b /var/c",
       "mount -t fat /hw/disk/usb0p1 /var/a && mount -t fat -o uid=100,gid=100,umask=077 /hw/disk/usb0p4 /var/b",
       "mount -t efs /hw/disk/usb0p2 /var/c && df -k",
@@ -122,7 +123,10 @@ struct USBStick {
       // The 6.2 binary expects SGI /dev/rdsk for its overlap check.
       legacy ? "swap -a -i -p 1 /hw/disk/usb0p3" : "swap -a -p 1 /hw/disk/usb0p3",
       "swap -l && swap -d /hw/disk/usb0p3",
+      "echo UMASS-REPLUG && sleep 1",
+      "lsusb && hinv -t usb && if hinv -s -t usb -u 2; then false; else test $? = 1; fi",
       "echo UMASS-REPLUG && sleep 2",
+      "lsusb && hinv -t usb -u 2",
       "mount -r -t fat /hw/disk/usb0p1 /var/a && mount -r -t fat /hw/disk/usb0p4 /var/b",
       "mount -r -t efs /hw/disk/usb0p2 /var/c",
       "cmp /etc/sys_id '/var/a/upload/IRIX data.bin' && cmp /etc/sys_id '/var/b/tree/IRIX data.bin' && echo FAT-CP-OK",
@@ -154,6 +158,8 @@ struct USBStick {
         if (medium.dirty || (medium.directory ? !medium.flushes : medium.flushes != 2))
           fail("Write returned before flush");
         medium.changed = true;
+        // Keep the stick detached until the shell checks the inventory.
+        if (scenario == "shell") cycle = false;
       }
     } else if (scenario != "hubplug" || notifications == 3) return;
     if (change || (inserted && child.step != 6)) fail("Unfinished hub scan");

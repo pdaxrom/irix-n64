@@ -116,8 +116,10 @@ change acknowledgements, reset, address allocation and SET_CONFIGURATION.
 * `hubrw` boots a dedicated test EFS. The [IRIX test](../tests/umass.c)
   verifies the initial contents and raw alignment and capacity checks.
   It writes three sectors at LBA 273 through `/hw/rdisk/usb0` and eight
-  sectors at LBA 1024 through `/hw/disk/usb0` with `O_SYNC`. After a
-  hub unplug and replug of the drive, the original descriptor must fail
+  sectors at LBA 1024 through `/hw/disk/usb0` with `O_SYNC`. Opening
+  the overlapping raw writer and block device together must give `EBUSY`
+  in either order. After a hub unplug and replug, a raw reader kept
+  open across the disconnect must fail
   with `ENXIO`. Fresh descriptors read both patterns back through the
   opposite interfaces. A further 129 KiB raw read ends at the last
   sector. The model checks the split into 256 and 2 sectors, and the
@@ -200,7 +202,11 @@ The host checks both exported FAT volumes with `fsck.fat -n` and reads
 `out/ip64-ares/<image>-usbh-{mbr,gpt,gptbackup}.{log,trace}` and
 `out/ip64-ares/volumes/`.
 
-The second target logs into the multiuser SDK image over UART. It uses
+The second target logs into the multiuser SDK image over UART. As
+`user` it runs `lsusb`, `lsusb -t` and `hinv -t usb` and checks that
+the drive is on port 3 of the hub. The hub keeps the port empty until
+both inventory commands show the removal. After reinsertion the test
+checks the current drive address with `hinv -t usb -u 2`. It uses
 the [default and private mounts](../ip64/usb-storage.md#fat-permissions-and-rename)
 on GPT. As `user` it runs `mkdir`, `mv`, `cp` to FAT32 and `cp -r` from
 FAT32 to FAT16. It rejects mode warnings even when `cp` exits successfully
@@ -429,7 +435,7 @@ The replay case uses the EFS block numbers and low 12 bits of the failing physic
 | `replay` | Return `0x4`, `0x100c0000` and `0x4` at EFS blocks `0x125e`, `0x1009` and `0x178`. Require one recovery report, a working init and the full shell workload. |
 | `ctrl` | Return `0x4`, `0x100c0000` and `0x411`. The last value would change SRAM size. Accept the fourth sample, preserve the original `0x11` and run the shell workload. |
 | `stuck` | Reject four bad control samples. Check the EIO and PID 1 SIGBUS without another attempt. |
-| `overlap` | A USB broadcast arrives during the SPI command with the cartridge USB interrupt gated. Require deferred interrupt delivery, endpoint completion after quad mode returns and a working shell. |
+| `overlap` | A USB broadcast arrives during SPI with the cartridge USB interrupt gated. Require deferred interrupt delivery and endpoint completion after quad mode returns. While the first `ls` reads EFS, send the next command at 115200 baud. Require a UART drain during SPI and the complete marker from the shell. |
 | `once` | SSI receive-ready stays low until chip select is released. One complete command retry succeeds and the shell tests pass. |
 | `persistent` | Both attempts time out at the same byte. The block driver reports EIO and PID 1 dies with SIGBUS. The test checks the exception frame against the P17 hardware log. |
 

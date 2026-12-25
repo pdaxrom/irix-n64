@@ -5,6 +5,34 @@ Use the TV or UART console. The default `device` mode provides USB
 Ethernet. The boot EFS stays in cartridge ROMFS in both modes. The
 `rootrw` setting applies only to that boot image.
 
+## USB inventory
+
+On a multiuser image, run these commands as either user. They use the
+IRIX hardware inventory and the descriptors the ReBSD USB stack already
+read during enumeration. They do not reset the bus or open the disk.
+
+```sh
+lsusb
+lsusb -t
+hinv -t usb
+hinv -t usb -u 2
+```
+
+`lsusb` prints the bus, device address, vendor and product IDs and USB
+class. `lsusb -t` shows the parent hub, port and negotiated speed. For
+example, the ares test connects a flash drive to port 3 of a hub.
+
+```text
+Bus 001
+  Port 1: Device 001, Hub, 12M
+    Port 3: Device 002, Mass Storage, 12M
+```
+
+The `hinv -u` filter uses the current USB address. Addresses can change
+on reconnect. A class label comes from the device descriptor or a common
+interface class and does not imply that a driver attached. In device
+mode the host inventory is empty. Use `hinv -d usbn` for USB Ethernet.
+
 ## Device names
 
 The [disk driver](usbdisk.c) supports one full-speed SCSI Bulk-Only drive

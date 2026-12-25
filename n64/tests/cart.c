@@ -55,6 +55,10 @@ int main(void)
     caps = CAP_USB;
     n64_cart_init();
     assert(!n64_write("X", 1));
+    pending_rx = 1;
+    n64_uart_drain();
+    assert(pending_rx == 1 && !n64_readable());
+    pending_rx = 0;
     caps = CAP_UART | CAP_TXBUF | CAP_IRQ | CAP_QUIET | CAP_USB;
     n64_cart_mask = ~(CAP_IRQ | CAP_USB);
     n64_cart_init();
@@ -88,6 +92,18 @@ int main(void)
     assert(wakeups == 2 && n64_readable());
     for (int i = 65; i >= 0; i--) assert(n64_getc() == i);
     assert(!n64_readable() && n64_getc() == -1);
+    /* PI is held by SPI. Preserve the CART latch and leave both
+     * STREAMS wakeup and USB handling to the normal interrupt. */
+    unsigned saved = ctrl_writes;
+    usb = USB_ACTIVE;
+    status |= RX_PENDING;
+    pending_rx = 32;
+    n64_uart_drain();
+    assert(!pending_rx && ctrl_writes == saved && wakeups == 2 && polled == 1);
+    assert(n64_cart_irq() && wakeups == 3 && polled == 2);
+    assert(ctrl_writes == saved + 1 && !n64_cart_irq());
+    for (int i = 31; i >= 0; i--) assert(n64_getc() == i);
+    assert(n64_getc() == -1);
     pending_rx = 270;
     status |= RX_PENDING;
     while (pending_rx) assert(n64_cart_irq());

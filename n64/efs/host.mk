@@ -92,7 +92,7 @@ MULTI_INPUTS += efs-eoe-files
 endif
 TERMINFO_FILES = $(addprefix $(EOE_ROOT)/,$(MONITOR_TERMS))
 MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login su suattr n64input ps kill killall mount mntproc \
-    hostname syslogd logger mknod ntpdate inetd telnetd hinv top w netstat) \
+    hostname syslogd logger mknod ntpdate inetd telnetd hinv lsusb top w netstat) \
     $(EOE_ROOT)/sbin/df $(EOE_ROOT)/usr/bin/du
 MULTI_GEOMETRY = 26624 256 1 32 511 1 1
 MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))

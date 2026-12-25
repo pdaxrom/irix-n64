@@ -15,7 +15,11 @@ $(HINV)/hinv.c: orig/irix/cmd/hinv/hinv.c n64/user/hinv.patch
 	git apply --directory=$(HINV) --whitespace=error n64/user/hinv.patch
 
 $(D)/hinv.o: $(HINV)/hinv.c $(HINV)/sys/sbd.h n64/ip64/ip64invent.h n64/ip64/cart.h out/input/.stage
-$(D)/hinv.o: EXTRA := -I$(HINV) -In64/ip64 -Iout/input -Olimit 1600
+$(D)/hinv.o: EXTRA := -I$(HINV) -In64/ip64 -In64/user -Iout/input -Olimit 1600
+$(D)/hinv.o $(D)/lsusb.o: n64/user/usbinfo.h n64/ip64/ip64invent.h
+$(D)/lsusb.o: n64/user/lsusb.c
+$(D)/lsusb.o: EXTRA := -In64/ip64
+$(D)/lsusb.elf: $(D)/lsusb.o
 $(D)/devname.o: $(LIBC)/src/gen/devname.c $(LIBC)/inc/synonyms.h
 $(D)/devname.o: EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
 $(D)/hinv.elf: $(D)/hinv.o
@@ -49,5 +53,5 @@ $(D)/w.c: orig/eoe/cmd/bsd/w.c n64/user/w.patch | $(D)
 $(D)/w.o: $(D)/w.c $(D)/compat/sys/procfs.h
 $(D)/w.elf: $(D)/w.o
 
-$(D)/hinv.o $(D)/devname.o $(D)/w.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
+$(D)/hinv.o $(D)/lsusb.o $(D)/devname.o $(D)/w.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
 	$(ICC) $(EXTRA) -I$(D)/compat $(CF) -c $(filter %.c,$^) -o $@

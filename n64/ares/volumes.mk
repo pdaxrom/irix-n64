@@ -79,6 +79,10 @@ usbh-shell: $(VOL)/gpt.img $(VOL)/fsck.fat $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAG
 	    $(B)/ip64 "$(PIF)" $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin U $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -14 $$log.log; tail -4 $$log.trace; exit 1; }; \
 	for line in user FAT-CP-OK FAT-MASK-OK IRIX16 IRIX32 IP64-USB ARES-DONE; do grep -q "^$$line" $$log.log; done; \
+	test "$$(grep -c '^Bus 001 Device 001: ID 1111:2222 Hub' $$log.log)" = 3; \
+	test "$$(grep -c '^Bus 001 Device 002: ID 1234:abcd Mass Storage' $$log.log)" = 2; \
+	grep -q '^    Port 3: Device 002, Mass Storage, 12M' $$log.log; \
+	test "$$(grep -c '^USB bus 1 device 2: 1234:abcd Mass Storage, 12M, hub 1 port 3' $$log.log)" = 2; \
 	if grep -F 'Cannot change target mode' $$log.log; then exit 1; fi; \
 	grep -q '^-rwxr-x--- .* /var/new' $$log.log; \
 	grep -q '^-rw------- .* /var/existing' $$log.log; \

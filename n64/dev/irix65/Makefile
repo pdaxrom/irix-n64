@@ -118,7 +118,7 @@ IDO_ELF := lib/cpp usr/sbin/mipscheck $(addprefix usr/lib/,libexc.so $(IDO_CC) $
 OS_ELF := usr/sbin/makerom usr/sbin/r4300_check $(addprefix usr/lib/PR/,nld rspboot.o gspF3DEX2.fifo.o gspF3DEX2.xbus.o)
 IP64_COMMANDS := lib/iaf/scheme $(addprefix usr/bsd/,w logger hostname) \
     $(addprefix usr/etc/,inetd telnetd ntpdate netstat syslogd route proclaim) \
-    $(addprefix sbin/,getty su suattr n64input mknod mount ps hinv top killall)
+    $(addprefix sbin/,getty su suattr n64input mknod mount ps hinv lsusb top killall)
 SYSTEM_ELF := $(PROGRAMS) $(IP64_COMMANDS) $(LIBS) $(LC) $(LM) rld unix
 SDK_ELF := $(IDO_ELF) $(OS_ELF) showprods crt1.o crtn.o
 

@@ -14,6 +14,10 @@
 #define QUAD 16u
 #define IDLE (CS_HIGH | QUAD)
 #define USB_IRQ_ENABLE 0x10u
+/* A 256-byte SPI transfer can outlast the PL011's 32-byte FIFO
+ * (2.78 ms at 115200 8N1). Sample RX between completed SSI exchanges
+ * without releasing PI, changing chip select or dispatching interrupts. */
+#define RX_INTERVAL 64u
 static char flash_owner;
 static unsigned capacity, idle_ctrl;
 static int reported_resample;
@@ -140,6 +144,7 @@ transfer(unsigned addr, unsigned char *out, unsigned len, int identify)
             goto restore;
         }
         if (i >= skip) *out++ = value;
+        if ((i + 1) % RX_INTERVAL == 0) n64_uart_drain();
     }
     result = COMPLETE;
 restore:
@@ -267,6 +272,7 @@ command(unsigned ctrl, unsigned op, unsigned addr,
         if (!tries || !pi_ready()) return 0;
         v = READ(SSI_DR);
         if (v > 255) return 0;
+        if ((i + 1) % RX_INTERVAL == 0) n64_uart_drain();
     }
     if (sr) *sr = v;
     if (!pi_ready()) return 0;
@@ -292,6 +298,11 @@ change(unsigned addr, const unsigned char *page)
         !command(ctrl, 6, 0, 0, 0) || !command(ctrl, 5, 0, 0, &sr) ||
         (sr & 3) != 2 || !command(ctrl, op, addr, page, 0)) goto restore;
     for (tries = 100000; tries; --tries) {
+        /* Erase can keep the flash busy for many status commands. */
+        if (tries % 16 == 0) {
+            if (!pi_ready()) break;
+            n64_uart_drain();
+        }
         if (!command(ctrl, 5, 0, 0, &sr)) break;
         if (!(sr & 1)) {
             ok = !(sr & 2);

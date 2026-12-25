@@ -110,6 +110,9 @@ struct Cart : n::PIDevice {
   bool intsInjected = false, intsRearmed = false;
   bool checkLease = false;
   bool watchPage = false, faultArmed = false, stall = false, overlap = false;
+  static constexpr auto uartProbe = "UART-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ-abcdefghijklmnopqrstuvwxyz-9876543210";
+  bool typedAhead = false, probeReturned = false;
+  unsigned spiRx = 0;
   unsigned stallLimit = 0, stalls = 0, stallAddress = 0;
   unsigned ctrlLimit = 0, ctrlFaults = 0;
   bool replay = false;
@@ -258,6 +261,8 @@ struct Cart : n::PIDevice {
           line.starts_with("IP64 PID 1 ra=") || line.starts_with("FAULT ") ||
           line.starts_with("IP64 sample failed")) panic = true;
       if (line.starts_with("IRIX 6.5.7m o32 IP64")) ++boots;
+      if (typedAhead && !probeReturned && (line == uartProbe || line == std::string("# ") + uartProbe))
+        probeReturned = true;
       if (power == Power::Reset && !powerRW && line == "RESET-READY" && !resetAt) preNMI();
       if (line == "WARM-PERSISTED" && boots == 2) persisted = true;
       if (line == "IP64 RESET pre-NMI") ++resets;
@@ -376,7 +381,7 @@ struct Cart : n::PIDevice {
           switch (++prompts) {
           case 1: receive("echo uartonly > /dev/tty; stty -a < /dev/tty; hostname; hostname -s; date +%Y\r"); break;
           case 2: receive("n64input list; logger -t ip64check local-message\r"); break;
-          case 3: receive("n64input joypad 0; n64input mouse 1\r"); break;
+          case 3: receive("n64input joypad 0; n64input mouse 1; lsusb && lsusb -t && echo LSUSB-OK\r"); break;
           case 4: receive("n64input kbd-led 3 5; n64input kbd 3; ls -l /var/adm/conslog /dev/klog\r"); break;
           case 5: receive("cat\ruartcat\r"); break;
           case 6: receive("echo UART-SIGNAL-$?; ls -l /hw/tport /hw/ttyd1; ps -ef; ps; echo SYSLOG-BEGIN; cat /var/adm/SYSLOG; echo SYSLOG-END\r"); break;
@@ -401,7 +406,7 @@ struct Cart : n::PIDevice {
       if (line == "# ") {
         switch (++prompts) {
         case 1: receive("ls\r"); break;
-        case 2: receive("/sbin/ls\r"); break;
+        case 2: if (!typedAhead) receive("/sbin/ls\r"); break;
         case 3: receive("/sbin/uname -a\r"); break;
         case 4: receive("/sbin/expr 40 + 2\r"); break;
         case 5: receive(legacy ? "echo ARES-DONE\r" : "ls -l /\r"); break;
@@ -487,6 +492,12 @@ struct Cart : n::PIDevice {
       if (pos <= width) addr = (addr << 8) | byte;
       else if (pos > width + 1) {
         if (addr >= flash.size()) fail("Flash read out of bounds");
+        // Paste the next command while the first ls faults in from EFS.
+        // Use the normal UART clock and require the shell to echo the data.
+        if (overlap && prompts == 1 && !typedAhead) {
+          typedAhead = true;
+          receive((std::string("echo ") + uartProbe + "; /sbin/ls\r").c_str());
+        }
         if (faultArmed && pos == width + 2 + 73) {
           if (!stallLimit && !ctrlLimit && !overlap) {
             if (usb.serviced != CartUSB::enumeration) fail("USB not configured before init");
@@ -538,6 +549,7 @@ struct Cart : n::PIDevice {
                            (rx.empty() ? 0 : RX_AVAIL) | (pending ? RX_PENDING : 0);
     case UART_RXTX: {
       if (rx.empty()) return 0;
+      if (typedAhead && !probeReturned && !(sys & 1)) ++spiRx;
       unsigned c = (unsigned char)rx.front();
       rx.erase(0, 1);
       return c;
@@ -1045,7 +1057,11 @@ int main(int argc, char** argv) {
     if (!cart.faultArmed || cart.sys != 17 || cart.ready || cart.stall ||
         !(cart.usb.ctl & CartUSB::irqEnable))
       fail("Missed page fault or incomplete SPI cleanup");
-    if (cart.overlap && !cart.usb.deferred) fail("USB interrupt was not deferred");
+    if (cart.overlap) {
+      if (!cart.usb.deferred) fail("USB interrupt was not deferred");
+      if (!cart.spiRx || !cart.probeReturned) fail("Lost UART input during SPI");
+      std::fprintf(stderr, "UART bytes drained during SPI: %u\n", cart.spiRx);
+    }
     if (cart.ctrlLimit == ~0u)
       return cart.panic && cart.ctrlFaults == 4 && !cart.done ? 0 : 1;
     if (cart.ctrlFaults != cart.ctrlLimit) fail("Missing SYS_CTRL faults");

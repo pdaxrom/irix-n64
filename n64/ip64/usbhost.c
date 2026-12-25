@@ -7,10 +7,13 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kmem.h>
+#include <sys/hwgraph.h>
+#include <sys/invent.h>
 #include <ksys/sthread.h>
 #include <usb/uhub.h>
 #include <usb/umass.h>
 #include "cart.h"
+#include "ip64invent.h"
 
 /* PI carries numeric 32-bit words with USBCFG.BSWAP32 clear. Within a
  * DPRAM word the first USB byte is the least significant byte. */
@@ -561,6 +564,54 @@ root_event(void *arg, unsigned port, enum usb_root_hub_event event,
                usb_root_hub_event_string(event));
 }
 
+/* Use stable slots as for Joybus. Never unlink an inventory record
+ * while an SGI_INV_READ iterator may be sleeping in copyout. */
+static void
+register_inventory(void)
+{
+    vertex_hdl_t v;
+    unsigned i;
+    if (hwgraph_path_add(hwgraph_root, "usb", &v) != GRAPH_SUCCESS) {
+        printf("usb0: cannot register inventory\n");
+        return;
+    }
+    for (i = 0; i < USB_MAX_DEVICES; ++i)
+        device_inventory_add(vhdl_to_dev(v), INV_MISC, INV_IP64_USB, 0, i, 0);
+    hwgraph_vertex_unref(v);
+}
+
+/* SGI_INV_READ supplies a private copy. Only inspect descriptors already
+ * published by report_devices(), with the single USB worker excluded. */
+int
+ip64_usb_inventory(inventory_t *item)
+{
+    struct usb_device *dev;
+    unsigned hub, cls, i;
+    int s;
+    if (item->inv_type != INV_IP64_USB) return 1;
+    if (item->inv_unit >= USB_MAX_DEVICES) return 0;
+    s = splhi();
+    dev = &host.bus.ub_core->uc_devices[item->inv_unit];
+    if (!dev->ud_connected || dev->ud_hcpriv != &host) {
+        splx(s);
+        return 0;
+    }
+    hub = dev->ud_parent_hub ? dev->ud_parent_hub->ud_address : 0;
+    cls = dev->ud_desc.bDeviceClass;
+    if (cls == UDCLASS_IN_INTERFACE && dev->ud_interface_count) {
+        cls = dev->ud_interfaces[0]->ui_desc.bInterfaceClass;
+        for (i = 1; i < dev->ud_interface_count; ++i)
+            if (dev->ud_interfaces[i]->ui_desc.bInterfaceClass != cls)
+                cls = UDCLASS_IN_INTERFACE;
+    }
+    item->inv_controller = IP64_USB_ROUTE(1, hub, dev->ud_port, dev->ud_speed, cls);
+    item->inv_unit = dev->ud_address;
+    item->inv_state = ((unsigned)UGETW(dev->ud_desc.idVendor) << 16) |
+                      UGETW(dev->ud_desc.idProduct);
+    splx(s);
+    return 1;
+}
+
 static void
 worker(void *arg)
 {
@@ -582,6 +633,7 @@ worker(void *arg)
         sthread_exit();
         return;
     }
+    register_inventory();
     for (;;) {
         usb_task_run_pending();
         report_devices(core);

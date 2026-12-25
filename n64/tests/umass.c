@@ -81,14 +81,21 @@ main(int argc, char **argv)
     CHECK(write(fd, expected, sizeof expected) == sizeof expected);
     CHECK(!verify(fd));
 
+    /* A raw writer excludes the overlapping block cache. Keep a raw
+     * reader open across disconnect to exercise stale descriptors. */
+    CHECK(open(BLOCK, O_RDWR | O_SYNC) == -1 && errno == EBUSY);
+    CHECK(!close(fd));
     block = open(BLOCK, O_RDWR | O_SYNC);
     CHECK(block >= 0 && !fstat(block, &current) && S_ISBLK(current.st_mode));
+    CHECK(open(RAW, O_RDWR) == -1 && errno == EBUSY);
     CHECK(!verify_page(block, 0));
     for (i = 0; i < sizeof page; ++i) page[i] ^= 0x5a;
     CHECK(lseek(block, PAGE_START, SEEK_SET) == PAGE_START);
     CHECK(write(block, page, sizeof page) == sizeof page);
     CHECK(!close(block));
 
+    fd = open(RAW, O_RDONLY);
+    CHECK(fd >= 0 && !fstat(fd, &current) && old.st_rdev == current.st_rdev);
     puts("UMASS-REPLUG");
     fflush(stdout);
     for (i = 0; i < 5; ++i) {

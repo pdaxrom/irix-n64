@@ -62,22 +62,31 @@ n64_cart_arm(void)
     }
 }
 
+/* Called with CART interrupts masked, including from the flash driver.
+ * Only the IRQ handler may acknowledge the latch and wake STREAMS. */
+void
+n64_uart_drain(void)
+{
+    unsigned budget = 64;
+    if (!(n64_caps & CAP_UART)) return;
+    while (budget-- && (READ(UART_CTRL) & RX_AVAIL)) {
+        unsigned next = (head + 1) & 255;
+        unsigned byte = READ(UART_RXTX);
+        if (next == tail)
+            ++n64_rx_drops;
+        else {
+            rx[head] = byte;
+            head = next;
+        }
+    }
+}
+
 int
 n64_cart_irq(void)
 {
     int serviced = 0;
     if ((ctl & RX_IRQ) && (READ(UART_CTRL) & RX_PENDING)) {
-        unsigned budget = 64;
-        while (budget-- && (READ(UART_CTRL) & RX_AVAIL)) {
-            unsigned next = (head + 1) & 255;
-            unsigned byte = READ(UART_RXTX);
-            if (next == tail)
-                ++n64_rx_drops;
-            else {
-                rx[head] = byte;
-                head = next;
-            }
-        }
+        n64_uart_drain();
         if (head != tail) ipcu_rx_ready();
         /* Firmware checks RXFE again when rearming. */
         n64_uart_control(ctl);

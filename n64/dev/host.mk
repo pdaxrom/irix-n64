@@ -251,7 +251,7 @@ image: $(POWER_STAGE) $(INIT_FILES)
 	    for dev in syscon systty; do ln -s console dev/$$dev; done; \
 	    for tool in cp mv; do ln -s ln sbin/$$tool; done; \
 	    for tool in $(TOOLS) cp mv; do ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
-	    $(if $(MULTI_PROTO),for tool in df du hinv top ps kill killall awk chgrp vi view $(CMD_BIN) $(filter-out $(TOOLS),$(CMD_SBIN)); do \
+	    $(if $(MULTI_PROTO),for tool in df du hinv lsusb top ps kill killall awk chgrp vi view $(CMD_BIN) $(filter-out $(TOOLS),$(CMD_SBIN)); do \
 	            ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
 	        for tool in df top gzip gunzip; do ln -s ../../sbin/$$tool usr/sbin/$$tool; done; \
 	        for lib in $(CMD_LIB); do ln -s ../../lib/$$lib usr/lib/$$lib; done;) \
