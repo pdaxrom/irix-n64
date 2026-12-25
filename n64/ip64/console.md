@@ -642,6 +642,53 @@ of 12 transfers each, uploads raised `Ierrs` from 5 to 7 and downloads
 left it unchanged. The first four logged Bulk IN timeouts occurred at
 offsets 896, 896, 1408 and 1472 in the 1536-byte receive buffer.
 
+In those four samples `SIE_STATUS` was `0x205` or `0x209`, with no
+`RX_TIMEOUT` or `DATA_SEQ_ERROR` bit. The driver had reached its own
+deadline. The sequence errors appeared on later IN requests. The
+[RP2040 USB errata, section B.5](https://pip-assets.raspberrypi.com/categories/814-rp2040/documents/RP-008371-DS-2-rp2040-datasheet.pdf#page=606)
+cover buffer selection on periodic endpoints (E3) and EPX (E4). The
+driver already handles both. E15 describes device mode.
+
+[E16](https://pip-assets.raspberrypi.com/categories/814-rp2040/documents/RP-008371-DS-2-rp2040-datasheet.pdf#page=608)
+can lose status events such as `TRANS_COMPLETE` in either mode when
+`clk_sys` is too slow. Raspberry Pi recommends at least 52.8 MHz for
+the 48 MHz USB clock. For the test cartridge's MX66L1G45G (JEDEC
+`c2 20 1b`), N64cart `fw/main.c` at `ea098ef` requests 364 MHz.
+This is a source setting. The test did not measure the actual clock
+or establish a silicon fault.
+
+The [host controller](usbhost.c) now preserves the received prefix
+while it retries an untouched network buffer with the same DATA PID.
+On a late completion it checks BUFF_STATUS and the E4 selector before
+reusing EPX. The 100 ms receive timeout applies to each packet, including
+its retries. The first poll may return empty on NAK. After an error in
+a partial frame the network driver discards the tail through the next
+short packet. A `slow IN` report indicates a completed frame that took
+at least 100 ms. `ticks` and `packet` in a bulk report measure time since
+the start of the transfer and of the affected packet, in 10 ms ticks.
+
+On the same N64, hub and RTL8150, V3 (kernel `12251537`) completed
+the V2 workload with the same 512 KiB file. The first 12 uploads
+alternated with downloads. The remaining batches were four downloads,
+twelve uploads and eight downloads. All 24 downloads matched the Mac
+source. Including FTP setup, uploads averaged 126.9 KiB/s and downloads
+182.4 KiB/s. Input errors fell from seven to zero. Output errors, queue
+drops and adapter resets stayed at zero.
+
+The UART log showed two recovered `DATA_SEQ_ERROR` events at offset
+zero (`SIE_STATUS=0x80000205`). There were no logged Bulk IN timeouts
+or slow frames. TCP retransmitted one 73-byte segment. This run did
+not reproduce the original mid-frame stall, so it cannot distinguish
+the effect of the shorter poll interval from the new retry and timeout
+handling. The ares tests exercise those failure paths separately.
+
+A separate run added four FTP round trips while the Mac sent 155
+ICMP echo requests with 1472-byte payloads at 200 ms intervals.
+All four files matched and all 155 replies arrived. Round-trip time
+averaged 37.3 ms and peaked at 246.9 ms. TCP recorded one additional
+retransmission timeout. The USB driver logged no new recovery events
+and `Ierrs`, `Oerrs` and `drop` stayed at zero.
+
 ### USB Ethernet transmit queue
 
 The original IP64 driver freed each new mbuf chain while EP2 IN was

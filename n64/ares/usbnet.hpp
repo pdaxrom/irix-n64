@@ -2,6 +2,8 @@
 // device-mode tests. The model sees RP2040 transactions, not guest calls.
 struct USBNet {
   bool inject = false;
+  bool rxTest = false, pace = false, drop = false, lateDone = false;
+  unsigned silentPackets = 0, paced = 0, dropPhase = 0;
   enum Stage { Start, Stalled, Resumed, LostAck, Wedged, Reset, OutCleared,
                InCleared, Silent, LateIn } fault = Start;
   bool enabled = false, rtl = false, nak = false, selected = false, ready = false;
@@ -74,6 +76,27 @@ struct USBNet {
       fail("Incorrect USB network endpoint, size or PID");
     auto& peer = usb.peer;
     peer.timeMode = EchoPeer::TimeMode::DNS;
+    if (in && drop && peer.reply.size() == 132 && dropPhase < 5) {
+      // Prepend a 70-byte transfer. Lose all three attempts after
+      // byte 64. Its six-byte tail must not cause a second Ierrs.
+      ++dropPhase;
+      if (dropPhase > 1 && dropPhase < 5) {
+        nak = true;
+        return false;
+      }
+      pid ^= 1;
+      for (unsigned i = 0; i < 64; i += 4) usb.ram[(0x180+i)/4] = 0;
+      buf = (buf & ~1023u) | (dropPhase == 1 ? 64 : 6);
+      return true;
+    }
+    if (rxTest && in && peer.reply.size() == 1518 &&
+        ((!silentPackets && received == 896) || (silentPackets == 1 && received == 1408))) {
+      // Match the two untouched buffers captured on the real adapter.
+      // The next token must request the same bytes with the same PID.
+      ++silentPackets;
+      nak = true;
+      return false;
+    }
     if (inject && !in) {
       // First ICMP frame: STALL before accepting data, then lose a
       // handshake on packet two. Check the retry's PID above.
@@ -144,6 +167,10 @@ struct USBNet {
     return true;
   }
   void check(const EchoPeer& p) const {
+    if (rxTest && (silentPackets != 2 || !lateDone))
+      fail("Missing RTL8150 receive recovery");
+    if (pace && paced != 12) fail("Missing RTL8150 paced receive");
+    if (drop && dropPhase != 5) fail("Missing RTL8150 frame discard");
     if (inject && fault != LateIn) fail("Incomplete RTL8150 recovery");
     std::fprintf(stderr, "USB NIC DHCP=%u ARP=%u ping=%u idle=%u boundary=%u\n",
                  p.dhcp, p.arp, p.echo, empty, boundary);

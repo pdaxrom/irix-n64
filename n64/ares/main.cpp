@@ -370,7 +370,8 @@ struct Cart : n::PIDevice {
             receive("hinv -d usbn && echo NIC-CHANGE && sleep 2\r");
             break;
           case 2:
-            receive("hinv -d usbn && ifconfig usbn0 up && ping -n -c 1 192.0.2.1 && echo ARES-DONE\r");
+            receive("hinv -d usbn && ifconfig usbn0 up && ping -n -c 1 192.0.2.1 && "
+                    "netstat -inq && echo ARES-DONE\r");
             break;
           default: fail("USB network command failed");
           }

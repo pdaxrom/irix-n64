@@ -134,6 +134,19 @@ All three pings must succeed, with no extra hub or port reset.
 These injected faults exercise the driver's recovery paths
 independently of the failure rate on a physical adapter.
 
+Three more RTL8150 cases cover Bulk IN. Each reads the guest's
+`netstat -inq` counters and verifies all three ping replies.
+
+* `rtlrx` holds EPX without a handshake at offsets 896 and 1408,
+  then completes the final IN in the upper half of the buffer control
+  register during STOP. The model checks the PID on each retry.
+* `rtlpace` delays twelve consecutive packets by 10 ms each, with NAK
+  while data is pending. The complete frame exceeds the former 100 ms
+  deadline. Each transaction makes progress within that limit.
+* `rtldrop` inserts a separate 70-byte transfer, then refuses all three
+  attempts at its second packet. IRIX must count one input error,
+  discard the six-byte tail and receive the next frame intact.
+
 Five tests put the drive on port 3 of a four-port full-speed hub.
 The model checks the hub descriptor request, port power, status and
 change acknowledgements, reset, address allocation and SET_CONFIGURATION.

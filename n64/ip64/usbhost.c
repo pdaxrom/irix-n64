@@ -227,7 +227,20 @@ stop_transaction(unsigned sie)
     return 1;
 }
 
-enum packet_mode { NORMAL_PACKET, NIC_POLL_IN, NIC_OUT };
+/* Only call with EPX BUFF_STATUS set. RP2040-E4 applies to EPX even in
+ * single-buffer mode, including a completion racing STOP_TRANS. */
+static usb_error_t
+packet_result(unsigned cmd, unsigned *result)
+{
+    unsigned buf = RD(EPX_BUFFER);
+    if (RD(BUFF_SELECT) & 1) buf >>= 16;
+    if ((buf & BUF_AVAIL) || !!(buf & BUF_FULL) != (cmd == RECEIVE_DATA))
+        return USB_STATUS_IO_ERROR;
+    *result = buf & 0x3ff;
+    return USB_STATUS_NORMAL_COMPLETION;
+}
+
+enum packet_mode { NORMAL_PACKET, NIC_POLL_IN, NIC_DATA };
 
 /* One packet per SIE transaction. Called with PI locked, returns locked.
  * Poll for up to one full-speed frame, releasing PI between samples.
@@ -274,28 +287,20 @@ transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
             if (RD(BUFF_STATUS) & 1) break;
             return USB_STATUS_CANCELLED;
         }
-        /* On real hardware EPX sometimes keeps an untouched OUT buffer
-         * past the next SOF. Give a full frame on either side of SOF,
-         * then let bulk() restart this packet within the original
-         * transfer deadline. A NAK is active flow control. */
-        if (mode == NIC_OUT && !(status & TRANS_CLEAR) &&
-            get_r4k_counter() - start >= 2 * frame) {
-            if ((RD(EPX_BUFFER) & BUF_AVAIL) && !(RD(BUFF_STATUS) & 1))
-                return USB_STATUS_TIMEOUT;
-        }
+        /* On both NIC pipes EPX can retain an untouched buffer across
+         * SOF. Allow two full-speed frames for a response. A NAK is
+         * flow control and must not trigger the silent packet retry. */
+        if (mode != NORMAL_PACKET && !(status & TRANS_CLEAR) &&
+            get_r4k_counter() - start >= 2 * frame &&
+            (RD(EPX_BUFFER) & BUF_AVAIL) && !(RD(BUFF_STATUS) & 1))
+            return USB_STATUS_TIMEOUT;
         if ((int)((unsigned)lbolt - deadline) >= 0) return USB_STATUS_TIMEOUT;
         n64pi_bus_leave(&owner);
         if (get_r4k_counter() - start >= frame &&
-            (mode != NIC_OUT || (status & TRANS_CLEAR))) delay(1);
+            (mode == NORMAL_PACKET || (status & TRANS_CLEAR))) delay(1);
         lock_pi();
     }
-    /* RP2040-E4 applies to EPX even in single-buffer mode. */
-    buf = RD(EPX_BUFFER);
-    if (RD(BUFF_SELECT) & 1) buf >>= 16;
-    if ((buf & BUF_AVAIL) || !!(buf & BUF_FULL) != (cmd == RECEIVE_DATA))
-        return USB_STATUS_IO_ERROR;
-    *result = buf & 0x3ff;
-    return USB_STATUS_NORMAL_COMPLETION;
+    return packet_result(cmd, result);
 }
 
 static void write_packet(const uByte *, unsigned);
@@ -375,11 +380,13 @@ bulk(struct usb_xfer *x)
     unsigned addr = ep->bEndpointAddress, in = UE_GET_DIR(addr);
     unsigned packet = UGETW(ep->wMaxPacketSize), n, want, have = 0;
     int nic = x->ux_pipe == ipnet_tx_pipe || x->ux_pipe == ipnet_rx_pipe;
+    unsigned cmd = in ? RECEIVE_DATA : SEND_DATA;
+    enum packet_mode mode = nic ? NIC_DATA : NORMAL_PACKET;
     unsigned tries, status = 0, buffer = 0, pos = 0, faults = 0, ctrl = 0;
-    static unsigned reports[2][2];
+    static unsigned reports[2][2], slow;
     unsigned started = (unsigned)lbolt, elapsed = 0;
-    unsigned deadline = (unsigned)lbolt +
-        TICKS(x->ux_timeout_ms ? x->ux_timeout_ms : USB_DEFAULT_TIMEOUT_MS);
+    unsigned timeout = TICKS(x->ux_timeout_ms ? x->ux_timeout_ms : USB_DEFAULT_TIMEOUT_MS);
+    unsigned deadline = started + timeout, packet_start, age = 0;
     uByte *p = x->ux_buffer;
     usb_error_t error;
 
@@ -389,27 +396,39 @@ bulk(struct usb_xfer *x)
     do {
         want = x->ux_length - have;
         if (want > packet) want = packet;
+        packet_start = (unsigned)lbolt;
+        /* Once a NIC frame has begun, time out lack of progress.
+         * Never charge a new IN token for time spent waiting for PI
+         * between packets. Retries share the same packet deadline. */
+        if (nic && in && have) deadline = packet_start + timeout;
         for (tries = 1; ; ++tries) {
             if (!in && want) write_packet(p + have, want);
-            error = transaction(host.sie, in ? RECEIVE_DATA : SEND_DATA,
+            error = transaction(host.sie, cmd,
                 *pid | want | (in ? 0 : BUF_FULL), deadline, &n,
-                !nic ? NORMAL_PACKET : !in ? NIC_OUT :
-                !have ? NIC_POLL_IN : NORMAL_PACKET);
+                nic && in && !have ? NIC_POLL_IN : mode);
             if (!error || !nic || error == USB_STATUS_CANCELLED) break;
             status = RD(SIE_STATUS);
             buffer = RD(EPX_BUFFER);
             ctrl = RD(SIE_CTRL);
             elapsed = (unsigned)lbolt - started;
+            age = (unsigned)lbolt - packet_start;
             pos = have;
             ++faults;
-            /* A lost handshake can leave an ACKed prefix in the NIC.
-             * Retry this one packet with the same DATA PID. Never
-             * extend the deadline on a persistently NAKing endpoint. */
-            if (!stop_transaction(host.sie) || tries >= 3 ||
+            if (!stop_transaction(host.sie)) break;
+            /* An IN may have completed after the last status sample.
+             * Consume it exactly once before clearing EPX. */
+            if (in && error == USB_STATUS_TIMEOUT && !(status & TRANS_ERRORS) &&
+                (RD(BUFF_STATUS) & 1)) {
+                error = packet_result(cmd, &n);
+                break;
+            }
+            /* Keep the accepted prefix and the failed packet's PID.
+             * Never extend the deadline for a persistently NAKing NIC. */
+            if (tries >= 3 ||
                 (error != USB_STATUS_TIMEOUT && error != USB_STATUS_IO_ERROR) ||
                 (status & (ACK_REC | TRANS_COMPLETE)) ||
                 (!(status & TRANS_ERRORS) &&
-                 (in || (status & NAK_REC) || !(buffer & BUF_AVAIL))) ||
+                 ((status & NAK_REC) || !(buffer & BUF_AVAIL))) ||
                 (int)((unsigned)lbolt - deadline) >= 0) break;
         }
         if (error) break;
@@ -432,10 +451,16 @@ bulk(struct usb_xfer *x)
     if (faults && error != USB_STATUS_CANCELLED) {
         unsigned count = ++reports[in != 0][error != 0];
         if (count <= 4 || !(count & (count - 1)))
-            printf("usbn0: bulk %s #%u at %u/%u sie=%x buf=%x ctrl=%x ticks=%u %s\n",
+            printf("usbn0: bulk %s #%u at %u/%u sie=%x buf=%x ctrl=%x ticks=%u packet=%u %s\n",
                    in ? "IN" : "OUT", count, pos, (unsigned)x->ux_length,
-                   status, buffer, ctrl, elapsed,
-                   error ? usb_status_string(error) : "retried");
+                   status, buffer, ctrl, elapsed, age,
+                   error ? usb_status_string(error) : "recovered");
+    }
+    if (nic && in && !error && (unsigned)lbolt - started >= timeout) {
+        ++slow;
+        if (slow <= 4 || !(slow & (slow - 1)))
+            printf("usbn0: slow IN #%u bytes=%u ticks=%u\n",
+                   slow, have, (unsigned)lbolt - started);
     }
     usb_xfer_complete(x, error, have);
     return error;

@@ -13,6 +13,7 @@ struct USBStick {
   bool present = false, unplugged = false, hub = false;
   enum { Setup, Data, Status } phase = Setup;
   u64 connectedAt = 0, resetAt = 0, bulkAt = 0;
+  unsigned lateBuffer = 0;
   static constexpr u64 ms = 93750;
   struct Peripheral {
     unsigned address = 0, step = 0;
@@ -50,7 +51,10 @@ struct USBStick {
       medium.partitions();
     rw = scenario == "hubrw" || medium.reject || medium.directory;
     nic.inject = scenario == "rtlfault";
-    if (scenario == "rtl8150" || nic.inject || scenario == "ecm") {
+    nic.rxTest = scenario == "rtlrx";
+    nic.pace = scenario == "rtlpace";
+    nic.drop = scenario == "rtldrop";
+    if (scenario == "rtl8150" || nic.inject || nic.rxTest || nic.pace || nic.drop || scenario == "ecm") {
       nic.enabled = true;
       nic.rtl = scenario != "ecm";
       if (nic.rtl) {
@@ -347,6 +351,16 @@ struct USBStick {
       return;
     }
     if (value & 0x10) {
+      if (lateBuffer) {
+        // The last IN completed as STOP reached EPX. RP2040-E4 can
+        // leave the low half unchanged, including the AVAIL bit.
+        r[0x5c/4] = 1;
+        ram[0x80/4] |= lateBuffer << 16;
+        lateBuffer = 0;
+        r[0x58/4] |= 1;
+        r[0x50/4] |= 0x40000;
+        nic.lateDone = true;
+      }
       if (nic.nak) nic.nak = false;
       else ++aborts;
       r[0x4c/4] &= ~0x10u;
@@ -408,6 +422,14 @@ struct USBStick {
       auto& select = r[0x5c/4];
       select ^= 1;
       unsigned result = (buf & ~0x8400u) | (in ? 0x8000 : 0);
+      if (bulk && in && nic.rxTest && nic.silentPackets == 2 && !nic.lateDone &&
+          nic.received == 0 && (buf & 1023) == 46) {
+        // 1514 bytes including Ethernet header plus the RTL status.
+        lateBuffer = result;
+        ram[0x80/4] = (buf & ~1023u) | 64;
+        nic.nak = true;
+        return;
+      }
       if (bulk && in && nic.fault == USBNet::Silent) {
         // A retry took ownership before STOP. Deliver its completion
         // afterwards and verify the guest consumes the first 64 bytes.
@@ -420,6 +442,15 @@ struct USBStick {
         return;
       }
       ram[0x80/4] = (select & 1) ? (result << 16) | buf : result;
+      if (bulk && in && nic.pace && usb.peer.reply.size() == 1518 &&
+          nic.received > 64 && nic.received <= 13 * 64) {
+        // Each packet progresses inside 100 ms. The frame spans more
+        // than 100 ms and the endpoint NAKs while waiting for data.
+        r[0x50/4] |= 0x10000000;
+        bulkAt = now + 10*ms;
+        ++nic.paced;
+        return;
+      }
       // Hold bulk completion for 60 us. Also exercise the long wait on
       // a flash cache flush in the failure/recovery case.
       if (bulk && rw) {

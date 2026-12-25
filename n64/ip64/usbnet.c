@@ -30,6 +30,7 @@ static unsigned recoveries, retry_at;
 static uByte rtl_mac[6];
 #define RX_BYTES 1536
 static uByte *rxbuf;
+static int discard_rx;
 
 /* The core publishes alternate zero. Keep the selected CDC data pipes
  * private to this driver, without modifying the core's endpoint pool. */
@@ -196,6 +197,7 @@ release_pipes(void)
     ipnet_rx_pipe = ipnet_tx_pipe = 0;
     if (rxbuf) kmem_free(rxbuf, RX_BYTES);
     rxbuf = 0;
+    discard_rx = 0;
     control_if = 0;
 }
 
@@ -277,6 +279,7 @@ rtl_recover(void)
     if (!err && bcmp(rtl_mac, mac, sizeof(mac))) err = USB_STATUS_DISCONNECTED;
     if (!err) err = usb_clear_endpoint_halt(ipnet_tx_pipe);
     if (!err) err = usb_clear_endpoint_halt(ipnet_rx_pipe);
+    if (!err) discard_rx = 0;
     retry_at = (unsigned)lbolt + HZ;
     ++recoveries;
     if (recoveries <= 4 || !(recoveries & (recoveries - 1)))
@@ -328,7 +331,15 @@ ipnet_service(void)
                             USB_XFER_SHORT_OK, 100, &n);
     if (err) {
         if (err == USB_STATUS_STALLED) usb_clear_endpoint_halt(ipnet_rx_pipe);
-        if (err != USB_STATUS_CANCELLED) usbn_input_error(0);
+        if (err != USB_STATUS_CANCELLED && !discard_rx) usbn_input_error(0);
+        if (n) discard_rx = 1;
+    } else if (discard_rx || n == RX_BYTES) {
+        /* A failed transfer can leave the tail of a frame in the NIC.
+         * Drop through the next short packet, including a terminating
+         * ZLP. Never deliver that tail as a new Ethernet header. */
+        if (!discard_rx) usbn_input_error(0);
+        discard_rx = n == RX_BYTES;
+        more = 1;
     } else if (n) {
         if (rtl && n < 4) usbn_input_error(0);
         else usbn_input(0, rxbuf, rtl ? n - 4 : n);
