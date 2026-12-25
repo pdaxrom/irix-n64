@@ -121,7 +121,7 @@ IP64_COMMANDS := lib/iaf/scheme $(addprefix usr/bsd/,w logger hostname) \
     $(addprefix usr/etc/,inetd telnetd ntpdate netstat syslogd route proclaim) \
     $(addprefix sbin/,getty su suattr n64input mknod mount ps hinv lsusb top killall)
 SYSTEM_ELF := $(PROGRAMS) $(IP64_COMMANDS) $(LIBS) $(LC) $(LM) rld unix
-SYSTEM_ELF += $(AL) $(if $(AUDIO_TEST),$(AL_PROGRAMS))
+SYSTEM_ELF += $(AL) $(if $(AUDIO_TEST),$(AL_BIN))
 SDK_ELF := $(IDO_ELF) $(OS_ELF) showprods crt1.o crtn.o
 
 # The prototype supplies names only. Read the public headers, startup
@@ -164,7 +164,7 @@ verify:
 	check_file /unix "$(KERNEL)"; \
 	check_file /usr/lib/libaudio.so.1 "$(AL)"; \
 	check_link /usr/lib/libaudio.so libaudio.so.1; check_link /dev/hdsp ../hw/hdsp; \
-	$(if $(AUDIO_TEST),for p in $(AL_PROGRAMS); do check_file /sbin/$$p $(AL_CLIENTS)/$$p; done;) \
+	$(if $(AUDIO_TEST),for p in $(AL_BIN); do check_file /sbin/$${p##*/} $$p; done;) \
 	for p in mkfs fsck; do check_file "/sbin/$$p" "$(P)/disk/$$p"; done; \
 	for p in $(PROGRAMS); do \
 	    case $$p in \

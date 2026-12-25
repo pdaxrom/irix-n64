@@ -109,14 +109,13 @@ alOpenPort(const char *name, const char *direction, ALconfig config)
     hdsp_acquireaudiorb_t ac;
     hdsp_setrbinfo_t info;
     char path[48];
-    int minor_id, error = AL_BAD_DEVICE_ACCESS;
+    int i, minor_id, error = AL_BAD_DEVICE_ACCESS;
     ALport p;
 
     if (!direction || strcmp(direction, "w")) {
         al_failure(AL_BAD_DIRECTION);
         return 0;
     }
-    if (al_control(HDSP_FIND_MINOR, &minor_id) < 0) return 0;
     p = malloc(sizeof(*p));
     if (!p) {
         al_failure(AL_BAD_OUT_OF_MEM);
@@ -128,8 +127,16 @@ alOpenPort(const char *name, const char *direction, ALconfig config)
     p->slots = 2 * (p->config.frames + 1);
     p->bytes = (RBHEADER_SIZE + p->slots) * sizeof(int);
     p->ring = MAP_FAILED;
-    sprintf(path, "/dev/hdsp/hdsp0r%d", minor_id);
-    p->fd = open(path, O_RDWR);
+    /* Another process may claim this minor between discovery and open. */
+    for (i = 0; i < IP64_AUDIO_PORTS; ++i) {
+        if (al_control(HDSP_FIND_MINOR, &minor_id) < 0) {
+            free(p);
+            return 0;
+        }
+        sprintf(path, "/dev/hdsp/hdsp0r%d", minor_id);
+        p->fd = open(path, O_RDWR);
+        if (p->fd >= 0 || errno != EBUSY) break;
+    }
     if (p->fd < 0) {
         if (errno == EBUSY) error = AL_BAD_NO_PORTS;
         goto fail;

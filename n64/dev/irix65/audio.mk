@@ -6,16 +6,24 @@ AL_CLIENTS ?= $(AUDIO)/bin
 AL_SRC := $(AUDIO)/usr/share/src/dmedia/audio
 AL_DEMOS := concert_a printdevs getrate setrate
 AL_PROGRAMS := $(AL_DEMOS) alstereo
+AL_MIX := getgain almix
+AL_BIN := $(addprefix $(AL_CLIENTS)/,$(AL_PROGRAMS)) $(addprefix $(AUDIO)/bin/,$(AL_MIX))
 # stage.mk sets P65 and needs only the paths and installation list above.
 ifndef P65
-AL_FILES := $(addprefix usr/share/src/dmedia/audio/,$(addsuffix .c,$(AL_DEMOS)))
+AL_FILES := $(addprefix usr/share/src/dmedia/audio/,$(addsuffix .c,$(AL_DEMOS) getgain))
 
 AL := $(LIB)/libaudio.so
 AL_INC := n64/ip64/include
 AL_HEADERS := $(AL_INC)/dmedia/audio.h $(AL_INC)/sys/hdsp.h
 AL_OBJS := $(addprefix $(B)/libaudio/,port.o resource.o legacy.o)
 
-all: $(AL)
+PROGRAMS += mixer
+all: $(AL) $(T)/mixer
+$(T)/mixer: $(B)/mixer.o $(AL)
+$(B)/mixer.o: $(P)/mixer.c $(AL_HEADERS) $(P)/audio.mk | setup
+	@mkdir -p $(@D)
+	$(ICC) -I$(AL_INC) $(ICCFLAGS) -c $< -o $@
+
 $(B)/libaudio/%.o: $(P)/libaudio/%.c $(P)/libaudio/internal.h $(AL_HEADERS) $(P)/audio.mk | setup
 	@mkdir -p $(@D)
 	$(ICC) -I$(AL_INC) $(ICCFLAGS) -c $< -o $@
@@ -29,7 +37,7 @@ $(AL): $(AL_OBJS) $(P)/libaudio/exports $(LC) $(OLDLD) $(LIB)/so_locations
 	diff -u $(P)/libaudio/exports $(B)/libaudio/actual
 
 .PHONY: audio
-audio: $(addprefix $(AL_CLIENTS)/,$(AL_PROGRAMS))
+audio: $(AL_BIN)
 
 $(AUDIO)/.examples: out/dev/inst $(DMEDIA_DEV).idb $(DMEDIA_DEV).src $(P)/audio.mk
 	@mkdir -p $(AL_SRC)
@@ -38,14 +46,14 @@ $(AUDIO)/.examples: out/dev/inst $(DMEDIA_DEV).idb $(DMEDIA_DEV).src $(P)/audio.
 	    (cd "$$d"; $(abspath $<) $(abspath $(DMEDIA_DEV)).idb $(abspath $(DMEDIA_DEV)).src $(AL_FILES)); \
 	    for f in $(AL_FILES); do mv "$$d/$$f" $(AUDIO)/$$f; done; touch $@
 
-$(addprefix $(AUDIO)/,$(addsuffix .o,$(AL_DEMOS))): $(AUDIO)/%.o: $(AUDIO)/.examples $(AL_HEADERS) $(AL_INC)/audio.h $(P)/audio.mk | setup
+$(addprefix $(AUDIO)/,$(addsuffix .o,$(AL_DEMOS) getgain)): $(AUDIO)/%.o: $(AUDIO)/.examples $(AL_HEADERS) $(AL_INC)/audio.h $(P)/audio.mk | setup
 	$(ICC) -I$(AL_INC) $(ICCFLAGS) -c $(AL_SRC)/$*.c -o $@
 
-$(AUDIO)/alstereo.o: n64/tests/alstereo.c $(AL_HEADERS) $(P)/audio.mk | setup
+$(AUDIO)/alstereo.o $(AUDIO)/almix.o: $(AUDIO)/%.o: n64/tests/%.c $(AL_HEADERS) $(AL_INC)/audio.h $(P)/audio.mk | setup
 	@mkdir -p $(@D)
 	$(ICC) -I$(AL_INC) $(ICCFLAGS) -c $< -o $@
 
-$(addprefix $(AUDIO)/bin/,$(AL_PROGRAMS)): $(AUDIO)/bin/%: $(AUDIO)/%.o $(AL) $(LM) $(LC) $(START)/crt1.o $(START)/crtn.o $(P)/link.mk
+$(addprefix $(AUDIO)/bin/,$(AL_PROGRAMS) $(AL_MIX)): $(AUDIO)/bin/%: $(AUDIO)/%.o $(AL) $(LM) $(LC) $(START)/crt1.o $(START)/crtn.o $(P)/link.mk
 	@mkdir -p $(@D)
 	$(call link_o32,$@)
 endif

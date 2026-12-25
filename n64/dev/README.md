@@ -62,8 +62,8 @@ to fetch the Open64 math sources.
 
 | Target | EFS | Guest contents |
 | --- | --- | --- |
-| `make rootfs65` | `out/dev/system-irix65/irix.efs` | 16 MiB, 106 o32 ELF files. The kernel, IP64 runtime linker, nine shared libraries and 95 commands all come from source. |
-| `make sdk-rootfs65` | `out/dev/sdk20l-irix65/irix.efs` | 48 MiB by default, 134 o32 ELF files. Adds IDO 7.1, SDK 2.0L, development headers, startup objects and the IP64 `showprods`. |
+| `make rootfs65` | `out/dev/system-irix65/irix.efs` | 16 MiB, 107 o32 ELF files. The kernel, IP64 runtime linker, nine shared libraries and 96 commands all come from source. |
+| `make sdk-rootfs65` | `out/dev/sdk20l-irix65/irix.efs` | 48 MiB by default, 135 o32 ELF files. Adds IDO 7.1, SDK 2.0L, development headers, startup objects and the IP64 `showprods`. |
 
 The standalone image requires no IRIX installation media. The guest
 contains no compiler, SDK or product database. `make ares-rootfs65` runs
@@ -88,7 +88,9 @@ make ares-sdk-multi IRIX65=1 ARES_VIDEO=320x240 ARES_DEPTH=16
 ```
 
 The targets ending in `65` select `IRIX65=1` automatically.
-Both images include [IP64 libaudio](../ip64/audio.md) built from source.
+Both images include [IP64 libaudio](../ip64/audio.md) and the console
+[`mixer`](../ip64/audio.md#mixer) built from source. Up to four playback
+ports share the AI clock, each with independent stereo gain and mute.
 The SDK also installs the public headers and `/sdk/altone.c`.
 Run `make ares-audio` to add the SGI examples to a separate image,
 `out/audio/test.efs`, and verify the sample stream at the emulated DAC.
@@ -119,16 +121,16 @@ make -f n64/dev/irix65/Makefile verify \
 
 ### Where the files come from
 
-* [The IDO build](irix65/Makefile) compiles 73 o32 programs, including
+* [The IDO build](irix65/Makefile) compiles 74 o32 programs, including
   `init`, `sh`, `make`, `df`, `swap`, `ifconfig`, `ping`, `ftp`, `ftpd`,
-  `csh`, `ex` (also `vi` and `view`), `more`, `nawk`, `passwd`, `tput`
-  and `gzip`. The [IP64 utility build](../user/Makefile) compiles 22 more
+  `csh`, `ex` (also `vi` and `view`), `more`, `nawk`, `passwd`, `tput`,
+  `mixer` and `gzip`. The [IP64 utility build](../user/Makefile) compiles 22 more
   in `out/dev/irix65/ip64-user`. Both groups use the [same link
   rule](irix65/link.mk), rebuilt 6.5 startup files and shared o32 libc.
   The 6.5 profile has no dependency on the 6.2 nonshared runtime.
   `login` and `su` also use the rebuilt `libcrypt` and `libgen`.
   `top`, `netstat` and `telnetd` use the rebuilt `libcurses`.
-  The EFS check compares all 95 commands with the build outputs
+  The EFS check compares all 96 commands with the build outputs
   and checks the interpreter on the 22 IP64 utilities.
 * [libc](irix65/libc.mk) and [the startup objects](irix65/startup.mk)
   come from `orig/irix/lib/libc`. The [other o32 libraries](irix65/libraries.mk)

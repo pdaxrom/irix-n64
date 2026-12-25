@@ -19,6 +19,7 @@
 #define HRB_STRLEN 20
 #define RBHEADER_SIZE 4
 #define IP64_RB_BYTES (512 * 1024)
+#define IP64_AUDIO_PORTS 4
 typedef struct { int head, tail, intreq, fillpt; } rbheader_t;
 typedef struct { char name[HRB_STRLEN]; int version; } hdsp_setrbinfo_t;
 typedef struct { int nlocs; char direction; } hdsp_acquireaudiorb_t;

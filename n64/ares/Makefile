@@ -200,7 +200,11 @@ audio: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	grep -q "Interface name 'LineOut' label 'AV Out'" $$log.log; \
 	grep -q '^44100\.000000 Hz .*48681818\.000000 Hz .*1/1104' $$log.log; \
 	grep -q '^TONE-0' $$log.log; grep -q '^rate is now 48000\.000000' $$log.log; \
-	grep -q '^STEREO-OK' $$log.log
+	grep -q '^STEREO-OK' $$log.log; \
+	grep -q '^master N64AI on -6\.00 -12\.00 dB' $$log.log; \
+	grep -q -- '-6\.000000 dB -12\.000000 dB' $$log.log; \
+	grep -Eq '^port [0-9]+ child muted -inf 0\.00 dB' $$log.log; \
+	grep -q '^MIX-OK' $$log.log
 
 # Exercise the interface check at multiuser startup in both topologies.
 USB_EFS ?= out/macos-efs/usb-test.efs

@@ -24,6 +24,7 @@
 #define AL_PORT_COUNT (AL_PARAM_BIT | 5)
 #define AL_MAX_PORTS (AL_PARAM_BIT | 6)
 #define AL_UNUSED_PORTS (AL_PARAM_BIT | 7)
+#define AL_MAX_SETSIZE (AL_PARAM_BIT | 8)
 #define AL_DEVICES (AL_PARAM_BIT | 12)
 #define AL_RATE (AL_PARAM_BIT | 13)
 #define AL_RATE_FRACTION_N (AL_PARAM_BIT | 14)
@@ -31,7 +32,17 @@
 #define AL_MASTER_CLOCK (AL_PARAM_BIT | 17)
 #define AL_TYPE (AL_PARAM_BIT | 18)
 #define AL_NAME (AL_PARAM_BIT | 19)
+#define AL_GAIN (AL_PARAM_BIT | 25)
+#define AL_PORTS (AL_PARAM_BIT | 26)
+#define AL_GAIN_REF (AL_PARAM_BIT | 27)
+#define AL_WORDSIZE (AL_PARAM_BIT | 28)
+#define AL_MUTE (AL_PARAM_BIT | 29)
 #define AL_LABEL (AL_PARAM_BIT | 31)
+#define AL_REF_NONE 0
+#define AL_NO_CHANGE (-1LL)
+#define AL_NEG_INFINITY (-0x7fffffffffffffffLL - 1)
+#define AL_NO_CHANGE_BIT 1
+#define AL_NEG_INFINITY_BIT 2
 
 #define AL_TYPE_BIT 0x20000000
 #define AL_RESOURCE_TYPE (AL_TYPE_BIT | 0)
@@ -53,6 +64,7 @@
 #define AL_RESOURCE_ELEM 0x11
 #define AL_FIXED_ELEM 0x21
 #define AL_CHAR_ELEM 0x80
+#define AL_VECTOR_VAL 1
 #define AL_SCALAR_VAL 2
 #define AL_SET_VAL 3
 #define AL_STRING_VAL 4
@@ -165,8 +177,13 @@ int alZeroFrames(ALport, int);
 #define AL_RATE_44100 44100
 #define AL_RATE_48000 48000
 #define AL_OUTPUT_RATE 4
+#define AL_LEFT_SPEAKER_GAIN 5
+#define AL_RIGHT_SPEAKER_GAIN 6
 #define AL_OUTPUT_COUNT 8
 #define AL_UNUSED_COUNT 9
+#define AL_SPEAKER_MUTE_CTL 16
+#define AL_SPEAKER_MUTE_OFF 0
+#define AL_SPEAKER_MUTE_ON 1
 ALconfig ALnewconfig(void);
 int ALfreeconfig(ALconfig);
 ALconfig ALgetconfig(ALport);

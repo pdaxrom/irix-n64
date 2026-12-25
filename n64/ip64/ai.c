@@ -91,19 +91,16 @@ ai_start(unsigned rate)
     return 0;
 }
 
-static unsigned
-ai_submit(const volatile int *data, unsigned size, unsigned pos, unsigned frames)
+static unsigned *
+ai_buffer(void)
 {
-    unsigned i, *buf = page[next];
-    if (frames > BLOCK_FRAMES) frames = BLOCK_FRAMES;
-    for (i = 0; i < frames; ++i) {
-        /* SGI AL stores signed, right-justified 24-bit samples. */
-        unsigned left = (unsigned)data[pos] >> 8;
-        unsigned right = ((unsigned)data[pos+1] >> 8) & 0xffff;
-        buf[i] = (left << 16) | right;
-        pos += 2;
-        if (pos == size) pos = 0;
-    }
+    return page[next];
+}
+
+static void
+ai_submit(unsigned frames)
+{
+    unsigned *buf = page[next];
     if (frames & 1) buf[frames] = 0;
     n64_pi_sync();
     AI[0] = (unsigned)buf & 0x1fffffff;
@@ -111,10 +108,9 @@ ai_submit(const volatile int *data, unsigned size, unsigned pos, unsigned frames
     AI[1] = ((frames + 1) & ~1u) * 4;
     n64_pi_sync();
     next ^= 1;
-    return frames;
 }
 
 const struct kdsp_output ip64_ai = {
     "N64AI", "Nintendo 64 Audio", "AV Out", 2,
-    ai_rates, 44100, BLOCK_FRAMES, ai_clock, ai_start, ai_queued, ai_submit, ai_stop
+    ai_rates, 44100, BLOCK_FRAMES, ai_clock, ai_start, ai_queued, ai_buffer, ai_submit, ai_stop
 };

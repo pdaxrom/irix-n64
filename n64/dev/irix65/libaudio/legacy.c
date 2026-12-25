@@ -67,6 +67,39 @@ ALwritesamps(ALport p, void *samples, long n)
     return alWriteFrames(p, samples, n / p->config.channels);
 }
 
+/* Map all 255 nonzero positions to the finite range reported by KDSP.
+ * The old speaker controls also lift the global mute when adjusted. */
+static int
+speaker(int channel, long *value, int set)
+{
+    ALpv pv[2];
+    ALfixed gain[2];
+    ALparamInfo info;
+    int rc;
+    if (alGetParamInfo(AL_DEFAULT_OUTPUT, AL_GAIN, &info) < 0) return -1;
+    pv[0].param = AL_GAIN;
+    pv[0].sizeIn = 2;
+    pv[0].value.ptr = gain;
+    if (set) {
+        if (*value < 0 || *value > 255) return al_failure(AL_BAD_PARAM);
+        gain[1-channel] = AL_NO_CHANGE;
+        gain[channel] = *value ? info.min.ll + (*value - 1) * info.minDelta.ll :
+                                AL_NEG_INFINITY;
+        pv[1].param = AL_MUTE;
+        pv[1].value.i = 0;
+        rc = alSetParams(AL_DEFAULT_OUTPUT, pv, 2);
+        if (rc == 2) return 0;
+    } else {
+        rc = alGetParams(AL_DEFAULT_OUTPUT, pv, 1);
+        if (rc == 1 && pv[0].sizeOut == 2 && info.minDelta.ll > 0) {
+            *value = gain[channel] == AL_NEG_INFINITY ? 0 :
+                     1 + (gain[channel] - info.min.ll) / info.minDelta.ll;
+            return 0;
+        }
+    }
+    return rc < 0 ? -1 : al_failure(AL_BAD_PARAM);
+}
+
 static int
 legacy_params(long device, long *values, long n, int set)
 {
@@ -78,14 +111,21 @@ legacy_params(long device, long *values, long n, int set)
     if (n && !values) return al_failure(AL_BAD_PVBUFFER);
     for (; n; n -= 2, values += 2) {
         switch (values[0]) {
+        case AL_LEFT_SPEAKER_GAIN:
+        case AL_RIGHT_SPEAKER_GAIN:
+            if (speaker(values[0] == AL_RIGHT_SPEAKER_GAIN, values+1, set) < 0)
+                return -1;
+            continue;
+        case AL_SPEAKER_MUTE_CTL: pv.param = AL_MUTE; break;
         case AL_OUTPUT_RATE: pv.param = AL_RATE; break;
         case AL_OUTPUT_COUNT: pv.param = AL_PORT_COUNT; break;
         case AL_UNUSED_COUNT: pv.param = AL_UNUSED_PORTS; break;
         default: return al_failure(AL_BAD_PARAM);
         }
         if (set) {
-            if (pv.param != AL_RATE) return al_failure(AL_BAD_PARAM);
-            pv.value.ll = alIntToFixed(values[1]);
+            if (pv.param == AL_RATE) pv.value.ll = alIntToFixed(values[1]);
+            else if (pv.param == AL_MUTE) pv.value.i = values[1];
+            else return al_failure(AL_BAD_PARAM);
             rc = alSetParams(AL_DEFAULT_OUTPUT, &pv, 1);
             if (!rc) return al_failure(AL_BAD_RATE);
         } else {

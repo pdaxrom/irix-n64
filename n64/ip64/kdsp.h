@@ -11,8 +11,9 @@ struct kdsp_output {
     unsigned (*clock)(void);
     int (*start)(unsigned rate);
     unsigned (*queued)(void);
-    unsigned (*submit)(const volatile int *data, unsigned size, unsigned pos,
-                       unsigned frames);
+    /* Reserve a DMA slot for packed stereo s16 frames, left in bits 31..16. */
+    unsigned *(*buffer)(void);
+    void (*submit)(unsigned frames);
     void (*stop)(void);
 };
 extern const struct kdsp_output ip64_ai;

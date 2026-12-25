@@ -6,13 +6,56 @@ subset of the IRIX o32 AL interface. Both `make rootfs65` and
 and the `libaudio.so` link. Its only dynamic dependency is `libc.so.1`.
 Neither image requires the SGI Digital Media runtime or the example package.
 
-One application at a time can play PCM on the N64 Audio Interface (AI)
-through the analog AV output. The library accepts mono and stereo data
-and duplicates mono to both channels. It converts signed 8-, 16- and
-24-bit samples, floats and doubles into the KDSP ring format. The
-hardware output is signed 16-bit stereo. The current scope excludes
-recording, mixing, gain control, events, sample timestamps, USB audio
-and Bluetooth.
+Up to four playback ports can share the N64 Audio Interface (AI) through
+the analog AV output. Applications may open several ports or run in
+separate processes. The library duplicates mono to both channels and
+converts signed 8-, 16- and 24-bit samples, floats and doubles into the
+KDSP ring format. The hardware output is signed 16-bit stereo.
+Recording, events, sample timestamps, USB audio and Bluetooth are outside
+the current playback implementation.
+
+## Mixer
+
+Both images include [`/sbin/mixer`](../dev/irix65/mixer.c). Run `mixer`
+on either console to see the master level and the names, resource IDs,
+mute states and stereo gains of all active ports. Use an ID from that
+list in place of `259` below. A reopened port gets a new ID.
+
+```sh
+mixer
+mixer -13             # set both master channels to -13 dB
+mixer -6 -12          # set left and right separately
+mixer -p 259 -inf 0   # silence the left channel of one port
+mixer -p 259 0        # restore both port channels to unity
+mixer -p 259 mute
+mixer -p 259 unmute
+mixer mute
+mixer unmute
+mixer 0
+```
+
+All local users with access to `/dev/hdsp` can adjust the mix. Master
+settings last until reboot. Each port starts unmuted at 0 dB. KDSP adds
+the signals at their selected levels and clips the final sum. For four
+simultaneous full-scale signals, start with the master at −13 dB to
+leave headroom. Mute keeps the queues moving and preserves their gains.
+Changes take effect on the next block mixed. Audio already queued in
+the hardware FIFO plays at the old settings.
+
+AL 2 clients can enumerate `AL_PORTS` on `AL_SYSTEM` or the output device
+with `alQueryValues`. Use `alGetResource(port)` to identify your own port.
+`AL_GAIN` takes two 32.32 fixed-point dB values in left, right order.
+KDSP rounds down to a 0.25 dB step between −63.50 and 0 dB. Use
+`AL_NO_CHANGE` to preserve a channel or `AL_NEG_INFINITY` to silence it.
+`AL_MUTE` controls both channels together. The device and `LineOut` share
+the master settings. IP64 also exposes these controls on each port.
+AL 1 clients can use `AL_LEFT_SPEAKER_GAIN`, `AL_RIGHT_SPEAKER_GAIN`
+and `AL_SPEAKER_MUTE_CTL`. Speaker levels run from 0 (silent) to 255
+(unity). Adjusting a legacy speaker level clears the master mute.
+
+All ports share one sample rate. Set `AL_RATE` before opening the first
+port. A different rate is rejected until the last port closes. A fifth
+open fails with `AL_BAD_NO_PORTS`.
 
 ## Build a native application
 
@@ -68,9 +111,10 @@ source-built libraries. All three image targets compare the installed
 library with the local build byte for byte.
 
 To check binary compatibility, pass `AL_CLIENTS=/absolute/path/to/bin`
-to `make ares-audio`. Supply all five previously linked o32 executables
-in that directory. Only the clients come from this path. The EFS still
-uses the current library and kernel.
+to `make ares-audio`. Supply previously linked o32 copies of `printdevs`,
+`getrate`, `concert_a`, `setrate` and `alstereo` in that directory.
+The build still compiles `getgain` from the SGI examples and `almix`
+from this tree. The EFS uses the current library and kernel.
 
 The test logs in over the emulated UART on an 8 MiB NTSC N64 and runs
 the following commands in order.
@@ -81,6 +125,10 @@ getrate N64AI
 concert_a
 setrate N64AI 48000
 alstereo
+mixer -6 -12
+getgain N64AI
+mixer 0
+almix
 ```
 
 * `printdevs` enumerates `N64AI` and its `LineOut` interface. `getrate`
@@ -93,8 +141,14 @@ alstereo
   and sends 8,192 distinct stereo frames through a 4,096-frame queue.
   The test checks left and right samples independently across AL 1,
   AL 2, strided buffers, 16- and 24-bit PCM, float and double writes.
-  It also checks a rejected rate, port exclusivity, fill points and
+  It also checks a rejected rate, port discovery, fill points and
   a short first write followed by a one-tick pause.
+* SGI's `getgain` reads both levels set by `mixer`. The project probe
+  [almix](../tests/almix.c) checks 11,264 frames at nominal 32 kHz,
+  covering four overlapping ports, cancellation, clipping, gain and
+  mute, port reuse during DMA and control from a different process.
+  Four stereo ramps then exercise 16,384 frames at nominal 48 kHz
+  with both port and master attenuation.
 
 The [ares observer](../ares/audio.hpp) reads the DAC values after DMA
 and before host resampling. It checks for silent gaps between transfers.
@@ -108,18 +162,19 @@ keeps switching fields during playback.
 
 [KDSP](kdsp.c) implements the subset of the HDSP ioctl, mapping and
 poll interfaces used by these clients. The `/dev/hdsp` link points to
-`/hw/hdsp`. The master endpoint is `hdsp0master` and the playback
-endpoint is `hdsp0r1`. AL negotiates a two-channel ring even for mono
+`/hw/hdsp`. The master endpoint is `hdsp0master`. Each playback endpoint
+from `hdsp0r1` through `hdsp0r4` has an independent ring and poll queue.
+AL negotiates a two-channel ring even for mono
 clients and handles the conversion to interleaved 24-bit samples in
 32-bit words. The driver maps zeroed pages with the same D-cache color
-as the user mapping. The 512 KiB limit includes the 16-byte header.
+as the user mapping. The 512 KiB limit per port includes the 16-byte header.
 The queue used by `concert_a` occupies 87 pages, allocated on demand.
 
 The producer advances its tail in shared memory. A one-tick IRIX callout
 checks for data, tracks submitted buffers, publishes the consumer head
 only as DMA retires and wakes writers waiting in `poll` or `select`.
 Long writes publish up to 4,096 frames at once. When idle, KDSP waits
-for enough frames to fill both DMA slots or for the ring to fill.
+for one port to supply enough frames to fill both DMA slots or fill its ring.
 The wait is bounded by one block of audio rounded up to the next tick
 (three ticks at 44.1 and 48 kHz). This also lets short clips play
 without requiring a second write. A running stream drains immediately.
@@ -128,12 +183,16 @@ the sample conversion to the callout. The final block can drain without
 a further interrupt.
 
 The [output operations](kdsp.h) separate port management from [AI](ai.c).
-AI uses two uncached 4 KiB pages and converts the samples to big-endian
-signed 16-bit stereo. A transfer contains up to 1,022 frames to avoid
+KDSP applies fixed-point gains to the 24-bit samples, adds them in
+32-bit accumulators and writes saturated 16-bit stereo pairs directly
+into two uncached 4 KiB AI pages. A single source at unity gain uses a
+direct conversion path. Short or idle ports contribute silence. Each
+port advances only by the number of its own frames in a completed DMA.
+A transfer contains up to 1,022 frames to avoid
 ending on an 8 KiB boundary. DMA lengths must be multiples of eight
 bytes, so an odd final frame needs one frame of silence for alignment.
-Closing the port discards unsubmitted data. Wait for `alGetFilled` to
-reach zero when the full tail matters.
+Closing a port discards its unsubmitted data and leaves other writers
+running. Wait for `alGetFilled` to reach zero when the full tail matters.
 
 AI accepts nominal rates of 22,050, 32,000, 44,100 and 48,000 Hz.
 The board selects the nearest integer divisor of its TV clock. On NTSC

@@ -60,7 +60,8 @@ main(void)
     CHECK(alGetQueueSize(config) == 4096 && alSetDevice(config, device) == 0);
     port = ALopenport("IP64 stereo", "w", config);
     CHECK(port && ALgetfd(port) >= 0 && ALgetfillable(port) == 8192);
-    CHECK(!alOpenPort("second", "w", 0) && oserror() == AL_BAD_NO_PORTS);
+    CHECK(alQueryValues(AL_SYSTEM, AL_PORTS, &value, 1, 0, 0) == 1);
+    CHECK(value.i == alGetResource(port));
     CHECK(alIsSubtype(AL_OUTPUT_PORT_TYPE, alGetResource(port)));
     CHECK(ALgetparams(AL_DEFAULT_DEVICE, query, 4) == 0);
     CHECK(query[1] == 48000 && query[3] == 1);

@@ -166,21 +166,23 @@ alQueryValues(int resource, int param, ALvalue *list, int capacity,
               ALpv *filter, int count)
 {
     hdsp_queryset_t q;
-    ALvalue item;
-    int rc;
+    ALvalue items[IP64_AUDIO_PORTS];
+    int i, rc, matches = 0;
     if (capacity < 0) return al_failure(AL_BAD_BUFFERLENGTH_NEG);
     if (count < 0 || count > 1 || (count && (!filter || filter->param != AL_TYPE)))
         return al_failure(AL_BAD_PVBUFFER);
-    /* On IP64 each set contains at most one member. Fetch it even for
-     * a length query so the type restriction also applies to that case. */
     memset(&q, 0, sizeof(q));
-    q.set.ptr = &item;
-    q.setsize = 1;
+    q.set.ptr = count ? items : list;
+    q.setsize = count ? IP64_AUDIO_PORTS : (list ? capacity : 0);
     q.res = resource;
     q.param = param;
     rc = al_control(HDSP_QUERY_VALUES, &q);
-    if (rc <= 0) return rc;
-    if (count && !alIsSubtype(filter->value.i, item.i)) return 0;
-    if (capacity && list) *list = item;
-    return 1;
+    if (!count || rc <= 0) return rc;
+    if (rc > IP64_AUDIO_PORTS) return al_failure(AL_BAD_BUFFERLENGTH);
+    for (i = 0; i < rc; ++i) {
+        if (!alIsSubtype(filter->value.i, items[i].i)) continue;
+        if (list && matches < capacity) list[matches] = items[i];
+        ++matches;
+    }
+    return matches;
 }

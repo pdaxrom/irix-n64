@@ -6,7 +6,7 @@ LIB65 := $(BUILD65)/lib
 CMD65 := $(CURDIR)/orig/eoe/cmd
 INIT_FILES += $(P65)/inittab
 image: $(P65)/disk/mkfs $(P65)/disk/fsck
-TOOLS += fdisk gpt fstyp mkfs.fat fsck.fat mkfs_efs fsck_efs
+TOOLS += fdisk gpt fstyp mkfs.fat fsck.fat mkfs_efs fsck_efs mixer
 SHARED_TOOLS :=
 REPLACED_TOOLS := df du vt100 xterm ansi dumb
 LIBDIRS := lib
@@ -68,7 +68,7 @@ endif
 ifeq ($(AUDIO_TEST),1)
 include $(P65)/audio.mk
 define install_audio
-cp $(addprefix $(abspath $(AL_CLIENTS))/,$(AL_PROGRAMS)) sbin/;
+cp $(abspath $(AL_BIN)) sbin/;
 endef
 endif
 
