@@ -591,8 +591,8 @@
 -	}
 +    {
 +        vertex_hdl_t block, console, tty;
-+        extern void ip64_input_register(void);
-+        ip64_input_register();
++        extern void ip64_devices_register(void);
++        ip64_devices_register();
 +        if (hwgraph_char_device_add(hwgraph_root,
 +                "console", "cn", &console) != GRAPH_SUCCESS)
 +            panic("IP64 cannot register console");

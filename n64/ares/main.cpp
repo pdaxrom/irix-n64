@@ -1,5 +1,6 @@
 // Headless ares frontend. The guest sees a PI device, never host file calls.
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -17,6 +18,8 @@ static void fail(const char* message) {
   std::fprintf(stderr, "%s\n", message);
   std::exit(2);
 }
+
+#include "audio.hpp"
 
 static u32 readPixel(unsigned addr, unsigned bytes) {
   if (bytes == 2) return n::rdram.ram.read<n::Half>(addr, n::RBusDevice::ARES_DEBUGGER);
@@ -356,6 +359,15 @@ struct Cart : n::PIDevice {
         if (line == "IRIS console login: ") receive("root\r");
         if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
           receive((consoles.root + "\r").c_str());
+        if (audio.path && line == "# ") {
+          switch (prompts++) {
+          case 0: receive("printdevs; getrate N64AI; echo\r"); break;
+          case 1: receive("concert_a; echo TONE-$?\r"); break;
+          case 2: receive("setrate N64AI 48000; alstereo; echo ARES-DONE\r"); break;
+          default: fail("Unexpected audio shell prompt");
+          }
+          return;
+        }
         if (readers && line == "# ") {
           if (prompts++ < unsigned(std::atoi(readers)))
             receive("cat /romfs/irix.efs >/dev/null &\r");
@@ -1043,6 +1055,10 @@ int main(int argc, char** argv) {
     }
   }
   memory.report();
+  if (audio.path) {
+    if (!cart.consoles.text().ends_with("IRIS login:\n")) fail("Missing TV login after playback");
+    audio.verify(cart.consoles.hires);
+  }
   if (cart.sdk.failed) fail("Guest SDK build failed");
   if (cart.power != Cart::Power::None) {
     bool reboot = cart.power == Cart::Power::Reboot;

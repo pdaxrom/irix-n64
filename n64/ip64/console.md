@@ -394,7 +394,7 @@ numbers, link speed and the address filter.
 
 The inventory includes the VR4300 and FPU, caches, memory, RCP revisions,
 PI and SI, VI timing and framebuffer, and the onboard audio interface.
-The audio interface has no driver. The N64cart entry identifies the
+The [KDSP and AI drivers](audio.md) provide stereo PCM output. The N64cart entry identifies the
 board and firmware size. The capabilities line lists features advertised
 by the firmware. The UART reports its selected mode and `usbn0` appears
 only when the USB Ethernet driver attaches. The disk class includes the

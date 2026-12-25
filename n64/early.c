@@ -138,6 +138,8 @@ ip64_prepare(char *begin, char *end)
     if (n64_caps) ip64_read_bootenv();
 }
 
+unsigned ip64_rcp_revision;
+
 unsigned
 n64_early(char *begin, char *end)
 {
@@ -147,7 +149,14 @@ n64_early(char *begin, char *end)
     volatile unsigned *pda;
     unsigned i, capacity = ram_limit(), lo, handler = (unsigned)n64_exception;
     struct n64_map *map = &n64_memory;
-    if (capacity == REQUIRED_RAM) ip64_video_init(arg_videotiming, arg_videodepth);
+    if (capacity == REQUIRED_RAM) {
+        ip64_video_init(arg_videotiming, arg_videodepth);
+        /* Enable the shared CPU line for AI even in progressive mode.
+         * MI_VERSION is zero on the CPU-only Malta test machine, where
+         * IP2 belongs to the PC interrupt controller. */
+        ip64_rcp_revision = *(volatile unsigned *)0xa4300004u;
+        if (ip64_rcp_revision) n64_irq_mask |= 0x0401;
+    }
     uart_puts("IRIX 6.5.7m o32 IP64 (N64): mlsetup\r\n");
     if (n64_caps & CAP_TXBUF)
         uart_puts("N64cart UART firmware TX buffer\r\n");

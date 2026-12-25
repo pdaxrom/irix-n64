@@ -20,9 +20,11 @@ int maxcpus = 1;
 pdaindr_t pdaindr[1];
 struct kmem_ioaddr kmem_ioaddr[] = { { 0, 0 } };
 extern unsigned n64_ram_pages;
+extern unsigned ip64_rcp_revision;
 extern unsigned get_r4k_counter(void);
 extern unsigned timer_freq, timer_unit, timer_high_unit, timer_maxsec;
 #include "video.h"
+#include "kdsp.h"
 
 int cpu_isvalid(int n) { return n == 0; }
 int cpuboard(void) { return CPU_IP64; }
@@ -122,6 +124,14 @@ void debug_stop_all_cpus(void *mask) {}
 void da_flush_tlb(void) {}
 void allowboot(void) {}
 void enable_ithreads(void) {}
+
+void ip64_devices_register(void)
+{
+    extern void ip64_input_register(void);
+    ip64_input_register();
+    if (ip64_rcp_revision) kdsp_register(&ip64_ai);
+}
+
 /* systeminfo(_MIPS_SI_PROCESSORS) walks the CPU inventory, including
  * when the native compiler driver determines its default ISA. */
 void add_cpuboard(void)
@@ -133,11 +143,8 @@ void add_cpuboard(void)
 }
 void add_ioboard(void)
 {
-    /* Only the N64 startup path programs the VI. The CPU-only test
-     * harness does not implement the RCP register file. */
-    if (ip64_fb_width) {
-        unsigned revision = *(volatile unsigned *)0xa4300004u;
-        add_to_inventory(INV_IOBD, INV_IP64_RCP, 0, 0, revision);
+    if (ip64_rcp_revision) {
+        add_to_inventory(INV_IOBD, INV_IP64_RCP, 0, 0, ip64_rcp_revision);
         add_to_inventory(INV_BUS, INV_IP64_PI, 0, 0, 0);
         add_to_inventory(INV_VIDEO, INV_IP64_VI, 0, 0, ip64_tv_type());
         add_to_inventory(INV_AUDIO, INV_IP64_AI, 0, 0, 0);
@@ -185,6 +192,7 @@ ip64_stop(int restart)
     (void)spl7();
     /* Mask MI sources before touching VI or handing off to IPL3. */
     *(volatile unsigned *)0xa430000cu = 0x555;
+    if (ip64_rcp_revision) ip64_ai_shutdown();
     /* IRIX mdboot runs here after the final filesystem sync. The IPL3
      * handoff uses the same ROM mapping and TV standard as cold boot. */
     if ((n64_usb_active || ip64_usb_host) && !panicstr) {
@@ -284,8 +292,13 @@ int intr(struct eframe_s *ep, uint code, uint sr, uint cause)
             check_kp = 1;
         }
     }
-    if (pending & CAUSE_IP3)
-        ip64_video_field();
+    if (pending & CAUSE_IP3) {
+        /* The RCP line is shared. Ignore masked sources such as SI. */
+        unsigned mi = *(volatile unsigned *)0xa4300008u &
+                      *(volatile unsigned *)0xa430000cu;
+        if (mi & 4) ip64_ai_intr();
+        if (mi & 8) ip64_video_field();
+    }
     if (pending & CAUSE_IP4) {
         if (!n64_cart_irq())
             panic("IP64 unclaimed cartridge interrupt");

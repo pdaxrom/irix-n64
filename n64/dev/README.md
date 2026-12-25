@@ -62,8 +62,8 @@ to fetch the Open64 math sources.
 
 | Target | EFS | Guest contents |
 | --- | --- | --- |
-| `make rootfs65` | `out/dev/system-irix65/irix.efs` | 16 MiB, 97 o32 ELF files. The kernel, IP64 runtime linker, eight shared libraries and 87 commands all come from source. |
-| `make sdk-rootfs65` | `out/dev/sdk20l-irix65/irix.efs` | 48 MiB by default, 125 o32 ELF files. Adds IDO 7.1, SDK 2.0L, development headers, startup objects and the IP64 `showprods`. |
+| `make rootfs65` | `out/dev/system-irix65/irix.efs` | 16 MiB, 106 o32 ELF files. The kernel, IP64 runtime linker, nine shared libraries and 95 commands all come from source. |
+| `make sdk-rootfs65` | `out/dev/sdk20l-irix65/irix.efs` | 48 MiB by default, 134 o32 ELF files. Adds IDO 7.1, SDK 2.0L, development headers, startup objects and the IP64 `showprods`. |
 
 The standalone image requires no IRIX installation media. The guest
 contains no compiler, SDK or product database. `make ares-rootfs65` runs
@@ -88,6 +88,11 @@ make ares-sdk-multi IRIX65=1 ARES_VIDEO=320x240 ARES_DEPTH=16
 ```
 
 The targets ending in `65` select `IRIX65=1` automatically.
+Both images include [IP64 libaudio](../ip64/audio.md) built from source.
+The SDK also installs the public headers and `/sdk/altone.c`.
+Run `make ares-audio` to add the SGI examples to a separate image,
+`out/audio/test.efs`, and verify the sample stream at the emulated DAC.
+
 Both source-built 6.5 images include the [USB disk utilities](../ip64/usb-storage.md#disk-utilities).
 With `usbmode=host`, use `fdisk -l /hw/rdisk/usb0` to list an attached
 drive. Partition editing and filesystem creation require an idle drive.
@@ -114,25 +119,26 @@ make -f n64/dev/irix65/Makefile verify \
 
 ### Where the files come from
 
-* [The IDO build](irix65/Makefile) compiles 66 o32 programs, including
+* [The IDO build](irix65/Makefile) compiles 73 o32 programs, including
   `init`, `sh`, `make`, `df`, `swap`, `ifconfig`, `ping`, `ftp`, `ftpd`,
   `csh`, `ex` (also `vi` and `view`), `more`, `nawk`, `passwd`, `tput`
-  and `gzip`. The [IP64 utility build](../user/Makefile) compiles 21 more
+  and `gzip`. The [IP64 utility build](../user/Makefile) compiles 22 more
   in `out/dev/irix65/ip64-user`. Both groups use the [same link
   rule](irix65/link.mk), rebuilt 6.5 startup files and shared o32 libc.
   The 6.5 profile has no dependency on the 6.2 nonshared runtime.
   `login` and `su` also use the rebuilt `libcrypt` and `libgen`.
   `top`, `netstat` and `telnetd` use the rebuilt `libcurses`.
-  The EFS check compares all 87 commands with the build outputs
-  and checks the interpreter on the 21 IP64 utilities.
+  The EFS check compares all 95 commands with the build outputs
+  and checks the interpreter on the 22 IP64 utilities.
 * [libc](irix65/libc.mk) and [the startup objects](irix65/startup.mk)
   come from `orig/irix/lib/libc`. The [other o32 libraries](irix65/libraries.mk)
   come from `orig/eoe/lib` and include `libgen`, `libw`, `libmalloc`,
   `libcrypt`, `libdisk` and `libcurses`. The host builds SGI's
   [tic](irix65/terminfo.mk) and compiles the `ansi`, `dumb`, `vt100`
   and `xterm` entries from the original terminfo sources.
-* The [math library](#o32-math-library) brings the total to eight shared
-  libraries built from source. The image check compares the programs,
+* The [math library](#o32-math-library) and [Audio Library](irix65/libaudio)
+  bring the total to nine shared libraries built from source.
+  The image check compares the programs,
   libraries, math headers and tests, `crt1.o`, `crtn.o`, terminal entries,
   `/unix`, `/lib/rld`, IDO tools and `libexc.so` with the build outputs
   and installation packages.
@@ -182,7 +188,8 @@ image. The 6.2 IDO and MIPSpro profiles retain their original launchers.
 Run `make ares-dev65` to check the headers and boot the SDK image.
 The guest runs `/sbin/sh /sdk/irix` to build and run `hello` at `-O0`,
 `-O1` and `-O2`, then compiles and runs the SGI `echo` source from
-`orig/eoe/cmd/echo/echo.c`. The test then builds and runs `hello` at
+`orig/eoe/cmd/echo/echo.c`. The SDK script also links [altone](irix65/altone.c)
+with `-laudio -lm` and plays a one-second tone. The test then builds and runs `hello` at
 `-O3` and checks the verbose trace for `ujoin`, `usplit`, `umerge` and
 `uopt`. The log is
 `out/dev/sdk20l-irix65/irix.log`. The host still configures and links the
@@ -266,8 +273,8 @@ The [swap patch](irix65/swap.patch) keeps the block count passed to
 
 The [header set](irix65/headers.mk) includes terminal, socket, IPC,
 procfs, network statistics and IP64 device interfaces under
-`/usr/include`. The 48 MiB image has 389 regular `.h` files, including
-152 under `sys/` and 68 from the Nintendo SDK. The selection omits some
+`/usr/include`. The 48 MiB image has 392 regular `.h` files, including
+153 under `sys/` and 68 from the Nintendo SDK. The selection omits some
 interfaces, including the top-level `pthread.h` and `stdint.h`.
 
 `make check-sdk-headers65` extracts headers, startup objects, libc and

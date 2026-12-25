@@ -8,6 +8,7 @@ d--755 0 0
         syscon l--777 0 0 console
         systty l--777 0 0 console
         tty l--777 0 0 ../hw/tty
+        hdsp l--777 0 0 ../hw/hdsp
         null l--777 0 0 ../hw/null
         zero l--777 0 0 ../hw/zero
     $

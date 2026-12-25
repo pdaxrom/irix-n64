@@ -101,15 +101,25 @@ DEV_INPUTS = $(if $(DEV_SUFFIX),$(MULTI_CONFIG_INPUTS) $(PROCLAIM_SRC)/.stage $(
 DEV_TOOLS = $(NET_TOOLS) $(MULTI_TOOLS) $(TERMINFO_FILES)
 DEV_USER_TOOLS = $(if $(DEV_SUFFIX),$(patsubst $(OUT)/ip64-user/%,$(OUT)/dev/irix65/ip64-user/%,$(DEV_TOOLS)),$(DEV_TOOLS))
 DEV65_GOALS := rootfs65 ares-rootfs65 sdk-rootfs65 sdk-cart-kit65 check-sdk-headers65 ares-sdk65 ares-dev65 ares-libm65
+DEV65_GOALS += audio-test-rootfs ares-audio
 .PHONY: $(DEV65_GOALS)
 ifeq ($(IRIX65),1)
 DEV_IMAGES += rootfs65
-DEV_TEST_IMAGES += rootfs-test65
+DEV_TEST_IMAGES += rootfs-test65 audio-test-rootfs
 .PHONY: rootfs-test65 irix65-tools
 irix65-tools: $(DEV_INPUTS) ido-setup
 	$(MAKE) -f n64/dev/irix65/Makefile all
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): irix65-tools $(EFSCAT)
-rootfs65 rootfs-test65: SYSTEM_ONLY = 1
+rootfs65 rootfs-test65 audio-test-rootfs: SYSTEM_ONLY = 1
+audio-test-rootfs: SYSTEM65_DIR = out/audio
+audio-test-rootfs: audio-examples
+.PHONY: audio-examples
+audio-examples: irix65-tools
+	$(MAKE) -f n64/dev/host.mk SYSTEM_ONLY=1 out/dev/inst
+	$(MAKE) -f n64/dev/irix65/Makefile audio
+ares-audio: audio-test-rootfs ares-tools
+	$(MAKE) -f n64/ares/Makefile audio ARES_IMAGE=$(DEV_IMAGE) \
+	    EFS=out/audio/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 DEV65_DIR = $(if $(SYSTEM_ONLY),$(SYSTEM65_DIR),$(SDK_DIR))
 ares-rootfs65: rootfs-test65 ares-tools
 	$(MAKE) -f n64/ares/Makefile commands ARES_IMAGE=$(DEV_IMAGE) \
@@ -137,6 +147,7 @@ $(DEV_TEST_IMAGES): $(EFS_DIR)/test-accounts/shadow
 sdk-rootfs sdk-test-rootfs: $(EFSCAT)
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(DEV_INPUTS) dev-rom
 	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-%,$@),1,0) MKFS_EFS=$(MKFS_EFS) \
+	    $(if $(filter audio-test-rootfs,$@),AUDIO_TEST=1 SYSTEM65_DIR=$(SYSTEM65_DIR)) \
 	    $(if $(SYSTEM_ONLY),SYSTEM_ONLY=1) \
 	    ZRAM_TEST=$(if $(filter zram-%,$@),1,0) \
 	    RSS_TEST=$(if $(filter cc-rss-test-rootfs,$@),$(CC_SAMPLE)) \
@@ -146,7 +157,7 @@ $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(DEV_INPUTS) dev-r
 	$(if $(filter sdk-% rootfs65 rootfs-test65,$@),$(EFSCAT) --space $(or $(DEV65_DIR),$(SDK_DIR))/$(DEV_DISK).efs)
 ifeq ($(IRIX65),1)
 	$(MAKE) -f n64/dev/irix65/Makefile verify EFS=$(DEV65_DIR)/$(DEV_DISK).efs SYSTEM_ONLY=$(SYSTEM_ONLY) \
-	    EFSCAT=$(EFSCAT) KERNEL=$(OUT)/$(DEV_IMAGE).unix
+	    EFSCAT=$(EFSCAT) KERNEL=$(OUT)/$(DEV_IMAGE).unix $(if $(filter audio-test-rootfs,$@),AUDIO_TEST=1)
 endif
 	@echo 'Login passwords in $(dir $(filter %/shadow,$^))passwords'
 

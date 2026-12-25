@@ -463,10 +463,11 @@ The [startup patch](ip64/board.patch) replaces PROM and chipset discovery. The f
 | VR4300 line | IRIX name | Service |
 |---|---|---|
 | IP0 | CAUSE_SW1 | `timein()` acknowledges the software interrupt and handles pending callouts. |
+| IP2 | CAUSE_IP3 | The RCP handler checks MI pending and mask bits for [AI playback](ip64/audio.md) and interlaced VI fields. |
 | IP3 | CAUSE_IP4 | The shared CART handler checks UART and USB. The mask depends on hardware detection. |
 | IP7 | CAUSE_IP8 | `r4kcount_intr()` reprograms Compare. Scheduler ticks call IRIX `clock()`. Fast timeouts install `fastick_maint()` via `setkgvector()`. Both clocks share the counter. |
 
-After `allowintrs()` and `spl0()`, the [checkpoint](ip64/board.patch) records available memory and returns immediately when the cartridge root is present. Only the no-disk test requests a KSEG2 page with `kvpalloc(1, VM_VM | VM_NOSLEEP, 0)`, checks both ends, releases it with `kvpfree()` and requests a software interrupt. It waits up to one Count second for software dispatch and at least two timer interrupts, then reports the free page snapshot and ticks in hexadecimal over UART. The CPU then continues into `postintrinit_tbl`. The [timer tuning patch](ip64/board.patch) checks divisors against the 46,875,000 Hz Count clock and allows the standard 1,000 Hz fast timer. RCP interrupts remain masked.
+After `allowintrs()` and `spl0()`, the [checkpoint](ip64/board.patch) records available memory and returns immediately when the cartridge root is present. Only the no-disk test requests a KSEG2 page with `kvpalloc(1, VM_VM | VM_NOSLEEP, 0)`, checks both ends, releases it with `kvpfree()` and requests a software interrupt. It waits up to one Count second for software dispatch and at least two timer interrupts, then reports the free page snapshot and ticks in hexadecimal over UART. The CPU then continues into `postintrinit_tbl`. The [timer tuning patch](ip64/board.patch) checks divisors against the 46,875,000 Hz Count clock and allows the standard 1,000 Hz fast timer. The MI unmasks VI for interlaced output and AI while a playback port is active. Other RCP sources stay masked.
 
 ## System threads and root mount
 

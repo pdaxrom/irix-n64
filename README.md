@@ -33,8 +33,9 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make sdk-rootfs65`, `make ares-sdk65` | The same system with IDO 7.1, IP64 headers, a source-built product query and N64 SDK 2.0L. The separate EFS defaults to 48 MiB. |
 | `make sdk-cart-kit65` | Stage the verified IRIX 6.5 [cartridge pair](n64/sdk/README.md#prepare-the-cartridge-on-the-mac) and SHA-256 manifest in `out/dev/sdk20l-irix65/n64cart/`. |
 | `make check-sdk-headers65` | Rebuild IP64 `netstat` on the Mac using the installed SDK image headers and libraries, then compare it with the installed command. |
-| `make ares-dev65` | Check the headers, then compile and run `hello` at `-O0` through `-O3` and SGI's `echo` inside the 6.5 SDK image. |
+| `make ares-dev65` | Check the headers, then compile and run `hello` at `-O0` through `-O3`, SGI's `echo` and the [native audio example](n64/dev/irix65/altone.c) inside the 6.5 SDK image. |
 | `make ares-libm65` | Test the [Open64 math library](n64/dev/README.md#o32-math-library) and the o32 assembler, archive and object tools in ares. |
+| `make ares-audio` | Run SGI examples against [IP64 libaudio, KDSP and N64 AI](n64/ip64/audio.md). Capture and verify the DAC samples in ares. |
 | `make dev-rootfs COMPILER=mipspro73` | [MIPSpro 7.30 for IRIX 6.2](n64/dev/README.md#choose-the-guest-compiler). Use `make sdk-rootfs COMPILER=mipspro73` to include N64 SDK 2.0L. Both include `sysinfo`. Add `MIPSPRO_LMUTIL=1` for the [FLEXlm utilities](n64/dev/README.md#mipspro-system-id-and-optional-flexlm-utilities). |
 | `make ares-initstate ares-sdk-initstate` | Boot both profiles with the default, single-user and explicit multiuser settings |
 | `make ares-commands ares-sdk-commands` | Change a test user's password, run [console commands](n64/ip64/console.md#console-commands) and verify login after a read-only restart |

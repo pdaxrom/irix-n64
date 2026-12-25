@@ -27,6 +27,7 @@ $(B)/ip64: $(OBJ) $(B)/main.o
 .DELETE_ON_ERROR:
 PATCHED = $(B)/n64/accuracy.hpp $(B)/n64/system/system.cpp $(B)/n64/pi/bus.hpp $(B)/ares/ares.cpp.in
 PATCHED += $(B)/n64/rdp/rdp.cpp $(B)/n64/rdp/render.cpp
+PATCHED += $(B)/n64/ai/ai.cpp
 $(PATCHED): $(B)/%: $(A)/% n64/ares/headless.patch | $(B)
 	mkdir -p "$(@D)"
 	cp "$<" "$@"
@@ -38,7 +39,7 @@ $(B)/core.cpp: $(B)/ares/ares.cpp.in
 	cp $< $@
 $(B)/core.o: $(B)/core.cpp
 $(B)/n64.o: $(A)/n64/n64.cpp $(B)/n64/accuracy.hpp $(B)/n64/system/system.cpp \
-            $(B)/n64/rdp/rdp.cpp $(B)/n64/rdp/render.cpp
+            $(B)/n64/rdp/rdp.cpp $(B)/n64/rdp/render.cpp $(B)/n64/ai/ai.cpp
 $(B)/main.o $(B)/cc-rss.o: CPPFLAGS += -idirafter $(N64_INST)/mips64-elf/include
 $(B)/main.o $(B)/cc-rss.o: n64/ares/main.cpp $(B)/n64/accuracy.hpp
 $(B)/cc-rss.o: CPPFLAGS += -DIP64_RSS_LAYOUT='"$(abspath $(RSS_LAYOUT))"'
@@ -182,6 +183,24 @@ include n64/dev/profile.mk
 DEV = $(if $(filter 1,$(WITH_N64)),$(SDK_DIR),$(DEV_DIR))
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
 LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
+
+.PHONY: audio
+audio: LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_CART_USB=$(CART_USB) \
+                   IP64_VIDEO=$(or $(ARES_VIDEO),320x240) IP64_DEPTH=$(or $(ARES_DEPTH),16)
+audio: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
+	@set -eu; umask 077; log=out/audio/run; \
+	tmp=$$(mktemp -d out/audio/cart.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	$(B)/pack $(EFS) $$tmp/cart.bin; \
+	$(LOGIN_ENV) IP64_AUDIO=out/audio/concert_a.wav IP64_INITSTATE=2 \
+	    $(B)/ip64 "$(PIF)" $(ROM).z64 $$tmp/cart.bin \
+	    $(DEV_MODE) $(PI_CYCLES) >$$log.log 2>$$log.trace || \
+	    { tail -30 $$log.log; tail $$log.trace; exit 1; }; \
+	tail -15 $$log.log; grep '^AI ' $$log.trace; \
+	grep -q "^Device name 'N64AI' label 'Nintendo 64 Audio'" $$log.log; \
+	grep -q "Interface name 'LineOut' label 'AV Out'" $$log.log; \
+	grep -q '^44100\.000000 Hz .*48681818\.000000 Hz .*1/1104' $$log.log; \
+	grep -q '^TONE-0' $$log.log; grep -q '^rate is now 48000\.000000' $$log.log; \
+	grep -q '^STEREO-OK' $$log.log
 
 # Exercise the interface check at multiuser startup in both topologies.
 USB_EFS ?= out/macos-efs/usb-test.efs
@@ -478,6 +497,7 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf $(if $(filter 1,$(ARES_
 	    set -- 0 1 2; \
 	    if test "$(DEV_CHECK)" = irix; then \
 	        set -- "$$@" 3; \
+	        grep '^altone played 44100 frames' $$log.log; \
 	        for pass in ujoin usplit; do grep -q "^/usr/lib/$$pass -v " $$log.log; done; \
 	        for pass in umerge uopt; do grep -q "^/usr/lib/$$pass .* -O3 " $$log.log; done; \
 	    fi; \

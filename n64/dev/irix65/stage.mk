@@ -48,6 +48,10 @@ cp $(CURDIR)/orig/irix/kern/fs/procfs/procfs.h usr/include/sys/; \
 ln -s ../sys/procfs.h usr/include/procfs/procfs.h; \
 cp $(BUILD65)/ip64-user/hinv-src/sys/sbd.h usr/include/sys/; \
 cp $(CURDIR)/n64/ip64/cart.h $(CURDIR)/n64/ip64/ip64invent.h usr/include/; \
+mkdir -p usr/include/dmedia; \
+cp $(CURDIR)/n64/ip64/include/audio.h usr/include/; \
+cp $(CURDIR)/n64/ip64/include/dmedia/audio.h usr/include/dmedia/; \
+cp $(CURDIR)/n64/ip64/include/sys/hdsp.h usr/include/sys/; \
 cp $(CURDIR)/out/input/machine/joybus.h usr/include/machine/; \
 cp $(BUILD65)/include/msgs/uxsgicore.h usr/include/msgs/;
 endef
@@ -56,15 +60,25 @@ define install_dev65
 cp $(BIN65)/showprods usr/sbin/; \
 cp $(addprefix $(BUILD65)/crt/,crt1.o crtn.o) usr/lib/; \
 mkdir -p usr/lib/coff; \
-cp $(addprefix $(CURDIR)/$(P65)/,inspect.c checkmath.c checkcis.s checkmath) sdk/; \
+cp $(addprefix $(CURDIR)/$(P65)/,inspect.c checkmath.c checkcis.s checkmath altone.c) sdk/; \
 $(install_headers65)
+endef
+endif
+
+ifeq ($(AUDIO_TEST),1)
+include $(P65)/audio.mk
+define install_audio
+cp $(addprefix $(abspath $(AL_CLIENTS))/,$(AL_PROGRAMS)) sbin/;
 endef
 endif
 
 define install_base
 $(install_dev65) \
+$(install_audio) \
 cp $(LIB65)/libc.so.1 $(LIB65)/libdisk.so $(BUILD65)/rld/rld lib/; \
 cp $(LIB65)/libm.so usr/lib/; \
+cp $(LIB65)/libaudio.so usr/lib/libaudio.so.1; \
+ln -s libaudio.so.1 usr/lib/libaudio.so; \
 ln -s ../../lib/libdisk.so usr/lib/libdisk.so; \
 ln -s ../../lib/iaf usr/lib/iaf; \
 cp $(CMD65)/bsd/protocols $(CURDIR)/$(P65)/ioctl.syscon etc/; \

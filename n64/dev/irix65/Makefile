@@ -46,6 +46,7 @@ include $(P)/libm.mk
 include $(P)/commands.mk
 include $(P)/terminfo.mk
 include $(P)/link.mk
+include $(P)/audio.mk
 include $(P)/disk/tools.mk
 
 # These programs also serve smaller images that have a different libc.
@@ -120,6 +121,7 @@ IP64_COMMANDS := lib/iaf/scheme $(addprefix usr/bsd/,w logger hostname) \
     $(addprefix usr/etc/,inetd telnetd ntpdate netstat syslogd route proclaim) \
     $(addprefix sbin/,getty su suattr n64input mknod mount ps hinv lsusb top killall)
 SYSTEM_ELF := $(PROGRAMS) $(IP64_COMMANDS) $(LIBS) $(LC) $(LM) rld unix
+SYSTEM_ELF += $(AL) $(if $(AUDIO_TEST),$(AL_PROGRAMS))
 SDK_ELF := $(IDO_ELF) $(OS_ELF) showprods crt1.o crtn.o
 
 # The prototype supplies names only. Read the public headers, startup
@@ -160,6 +162,9 @@ verify:
 	    test "$$("$(EFSCAT)" "$(EFS)" "$$1")" = "$$2" || { echo "Bad link at $$1" >&2; exit 1; }; \
 	}; \
 	check_file /unix "$(KERNEL)"; \
+	check_file /usr/lib/libaudio.so.1 "$(AL)"; \
+	check_link /usr/lib/libaudio.so libaudio.so.1; check_link /dev/hdsp ../hw/hdsp; \
+	$(if $(AUDIO_TEST),for p in $(AL_PROGRAMS); do check_file /sbin/$$p $(AL_CLIENTS)/$$p; done;) \
 	for p in mkfs fsck; do check_file "/sbin/$$p" "$(P)/disk/$$p"; done; \
 	for p in $(PROGRAMS); do \
 	    case $$p in \
@@ -188,7 +193,7 @@ verify:
 	        echo 'The o32 libc must end below the fixed /lib/rld mapping' >&2; exit 1; \
 	    fi; \
 	done; \
-	echo 'Verified $(words $(PROGRAMS) $(IP64_COMMANDS)) commands, $(words $(LIBS) $(LC) $(LM)) source libraries, IP64 rld, terminfo and /unix'; \
+	echo 'Verified $(words $(PROGRAMS) $(IP64_COMMANDS)) commands, $(words $(LIBS) $(LC) $(LM) $(AL)) source libraries, IP64 rld, terminfo and /unix'; \
 	if test "$(SYSTEM_ONLY)" = 1; then \
 	    echo 'Verified standalone system without IDO or SDK'; exit 0; \
 	fi; \
@@ -201,7 +206,9 @@ verify:
 	    $(abspath out/dev/inst) $(IDO_MEDIA)/c_eoe.idb $(IDO_MEDIA)/c_eoe.sw usr/lib/libexc.so; \
 	    $(abspath out/dev/inst) $(IDO_MEDIA)/compiler_dev.idb $(IDO_MEDIA)/compiler_dev.sw $(addprefix usr/lib/,$(IDO_TOOLS)); \
 	    $(abspath out/dev/inst) $(OS_MEDIA)/ultra.idb $(OS_MEDIA)/ultra.dev $(OS_ELF) usr/lib/libultra_rom.a); \
+	for h in audio.h dmedia/audio.h sys/hdsp.h; do check_file /usr/include/$$h n64/ip64/include/$$h; done; \
 	check_file /usr/sbin/showprods "$(T)/showprods"; \
+	check_file /sdk/altone.c "$(P)/altone.c"; \
 	for f in $(IDO_ELF) $(OS_ELF) usr/lib/libultra_rom.a; do check_file "/$$f" "$$tmp/$$f"; done; \
 	for t in cc as ld ar nm size strip; do check_link "/usr/bin/$$t" "../lib/$$t"; done; \
 	for t in cc as; do check_link "/usr/lib/$$t" driver; done; \

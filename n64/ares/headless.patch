@@ -99,3 +99,27 @@
      command.current += 8;
      return op;
    };
+--- a/ares/n64/ai/ai.cpp
++++ b/ares/n64/ai/ai.cpp
+@@ -3,9 +3,10 @@
+ namespace ares::Nintendo64 {
+ 
+ AI ai;
+-#include "io.cpp"
+-#include "debugger.cpp"
+-#include "serialization.cpp"
++#include <n64/ai/io.cpp>
++#include <n64/ai/debugger.cpp>
++#include <n64/ai/serialization.cpp>
++extern "C" void ip64AudioSample(bool active, double l, double r, unsigned hz);
+ 
+ auto AI::load(Node::Object parent) -> void {
+   node = parent->append<Node::Object>("AI");
+@@ -56,6 +57,7 @@
+     }
+   }
+ 
++  ip64AudioSample(active, dac.left, dac.right, dac.frequency);
+   if(!active) {
+     dac.left  *= dac.decayFactor;
+     dac.right *= dac.decayFactor;

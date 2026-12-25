@@ -15,3 +15,8 @@ do
 done
 make -f /sdk/Makefile echo
 ./echo IRIX ECHO OK
+if test -f /sdk/altone.c; then
+    /usr/bin/cc -32 -mips2 -old_ld -O1 -o altone /sdk/altone.c -laudio -lm
+    ./altone
+    rm -f altone
+fi

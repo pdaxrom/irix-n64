@@ -86,7 +86,7 @@
  	case INV_AUDIO:
  		switch(pinvent->inv_type) {
 +		case INV_IP64_AI:
-+			printf("N64 Audio Interface (AI), no audio driver\n");
++			printf("N64 Audio Interface (AI), stereo 16-bit PCM output\n");
 +			break;
  		case INV_AUDIO_HDSP:
  		    printf("Iris Audio Processor: revision %d\n",

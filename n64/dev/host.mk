@@ -247,7 +247,7 @@ image: $(POWER_STAGE) $(INIT_FILES)
 	    load() { pkg="$(abspath $(MEDIA))/$$1"; part=$$2; shift 2; "$(abspath $(D))/inst" "$$pkg.idb" "$$pkg.$$part" "$$@"; }; \
 	    $(install_base) \
 	    ln -s sbin bin; ln -s var tmp; ln -s ../sbin/init etc/init; \
-	    for dev in console null zero tty; do ln -s ../hw/$$dev dev/$$dev; done; \
+	    for dev in console null zero tty hdsp; do ln -s ../hw/$$dev dev/$$dev; done; \
 	    for dev in syscon systty; do ln -s console dev/$$dev; done; \
 	    for tool in cp mv; do ln -s ln sbin/$$tool; done; \
 	    for tool in $(TOOLS) cp mv; do ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
