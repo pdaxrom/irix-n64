@@ -760,6 +760,38 @@ including cancellation and error paths. No delay is added to a
 successful IN. USB storage and subsequent packets of a frame retain
 the previous setting.
 
+#### Checking the NAK interval on hardware
+
+On the same N64, hub and RTL8150, the V7 control build omitted only
+the NAK_POLL accesses in `bulk()`. Before this change, the rebuilt
+stripped ELF matched V7 byte for byte. Each configuration ran two
+sets of 226 passive FTP downloads from the RAM-backed `/var`, using
+ten control connections per set. The Mac compared every 100 KiB file
+with the original. Each set included 1840 concurrent ICMP requests
+using the sizes and pacing above.
+
+| Measurement across both sets | V7, 1000 us on first IN | Control, 16 us |
+| --- | ---: | ---: |
+| Downloads verified | 452 | 452 |
+| IRIX retransmission timeouts | 0 | 5 |
+| IRIX retransmitted payload bytes | 0 | 3042 |
+| Mac control retransmissions during RETR | 0 | 5 |
+| Longest RETR to FTP 150 in ms | 45.5 | 5870.8 |
+| ICMP replies | 3680 | 3680 |
+
+The control retransmitted two 1448-byte segments and two 73-byte
+replies. The fifth timeout coincided with a 5880 ms SYN to ACK gap
+on a data connection. The Mac had requested ECN on the control runs.
+With ECN disabled on the test sockets to match V7's SYN flags, another
+226 downloads on the control build produced three more IRIX timeouts
+and two Mac command retries. IRIX received and answered 1839 of 1840
+echo requests. Interface errors and queue drops stayed at zero.
+
+The [ares rtlseq test](../ares/README.md#usb-host-test) also flagged
+an automatic retry before STOP on the control build and passed on V7.
+This comparison supports keeping the longer initial retry interval.
+It does not locate every lost ACK.
+
 ### USB Ethernet transmit queue
 
 The original IP64 driver freed each new mbuf chain while EP2 IN was
