@@ -354,7 +354,8 @@ ipum_service(int ticks)
     }
     bp = head;
     if (!bp) {
-        if (!ticks) {
+        /* A TX wakeup may have arrived during the NIC's IN poll. */
+        if (!ticks || usbn_host_pending()) {
             mutex_spinunlock(&qlock, s);
             return;
         }

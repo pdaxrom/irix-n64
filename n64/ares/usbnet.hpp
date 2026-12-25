@@ -1,6 +1,9 @@
 // Host-mode test adapters share the isolated Ethernet peer with the
 // device-mode tests. The model sees RP2040 transactions, not guest calls.
 struct USBNet {
+  bool inject = false;
+  enum Stage { Start, Stalled, Resumed, LostAck, Wedged, Reset, OutCleared,
+               InCleared, Silent, LateIn } fault = Start;
   bool enabled = false, rtl = false, nak = false, selected = false, ready = false;
   unsigned init = 0, received = 0, inPID = 0, outPID = 0, empty = 0, boundary = 0;
   static constexpr u8 realtek[] = {
@@ -19,6 +22,16 @@ struct USBNet {
     static constexpr u8 mac[] = {26,3,'0',0,'2',0,'6',0,'4',0,'0',0,'0',0,
                                  '0',0,'0',0,'0',0,'0',0,'1',0,'0',0};
     static constexpr u8 zero = 0;
+    if (inject && req == 0x0102 && !len && ready) {
+      if ((fault == Stalled || fault == Reset) && index == 2) {
+        outPID = 0;
+        fault = fault == Stalled ? Resumed : OutCleared;
+      } else if (fault == OutCleared && index == 0x81) {
+        inPID = 0;
+        fault = InCleared;
+      } else fail("Wrong RTL8150 halt recovery");
+      return nullptr;
+    }
     if (rtl && !index) {
       if (req == 0x012e05c0 && len == 1 && init == 1) return &zero;
       if (req == 0x012005c0 && len == 6 && init == 1) return EchoPeer::guest;
@@ -39,8 +52,14 @@ struct USBNet {
     fail("Unexpected USB NIC request");
     return nullptr;
   }
-  void reg(unsigned offset, unsigned value) {
+  void reg(CartUSB& usb, unsigned offset, unsigned value) {
     static constexpr unsigned writes[] = {0x12e10,0x1309e,0x12fd8,0x12e0c};
+    if (ready && fault == Wedged && usb.peer.packet.size() == 128) {
+      usb.peer.packet.clear();
+      ready = false;
+      init = 0;
+      fault = Reset;
+    }
     if (!rtl || ready || writes[init++] != (offset << 8 | value)) fail("RTL8150 setup");
     ready = init == 4;
   }
@@ -55,6 +74,38 @@ struct USBNet {
       fail("Incorrect USB network endpoint, size or PID");
     auto& peer = usb.peer;
     peer.timeMode = EchoPeer::TimeMode::DNS;
+    if (inject && !in) {
+      // First ICMP frame: STALL before accepting data, then lose a
+      // handshake on packet two. Check the retry's PID above.
+      if (fault == Start && n == 64 && peer.packet.empty() && usb.byte(0x180+23) == 1 &&
+          usb.byte(0x180+12) == 8 && !usb.byte(0x180+13)) {
+        usb.regs[0x50/4] |= 0x20000000;
+        nak = true;
+        fault = Stalled;
+        return false;
+      }
+      if (fault == Resumed && peer.packet.size() == 64) {
+        usb.regs[0x50/4] |= 0x08000000;
+        nak = true;
+        fault = LostAck;
+        return false;
+      }
+      // Hardware trace: the terminal 42-byte packet stays AVAIL|FULL,
+      // with no handshake or TRANS_COMPLETE. A MAC reset would lose it.
+      if (fault == InCleared && peer.packet.size() == 1472 && n == 42) {
+        fault = Silent;
+        nak = true;
+        return false;
+      }
+      // Never accept the third packet of the full-size frame until
+      // a MAC reset discards the prefix. Do not reset the hub.
+      if ((fault == LostAck || fault == Wedged) && peer.packet.size() == 128 && n == 64) {
+        usb.regs[0x50/4] |= 0x10000000;
+        nak = true;
+        fault = Wedged;
+        return false;
+      }
+    }
     if (in && peer.reply.empty()) {
       usb.regs[0x50/4] |= 0x10000000;
       nak = true;
@@ -93,6 +144,7 @@ struct USBNet {
     return true;
   }
   void check(const EchoPeer& p) const {
+    if (inject && fault != LateIn) fail("Incomplete RTL8150 recovery");
     std::fprintf(stderr, "USB NIC DHCP=%u ARP=%u ping=%u idle=%u boundary=%u\n",
                  p.dhcp, p.arp, p.echo, empty, boundary);
     if (!ready || !empty || !boundary || p.dhcp < 2 || !p.arp || p.echo != 3)

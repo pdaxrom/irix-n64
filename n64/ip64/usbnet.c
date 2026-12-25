@@ -23,10 +23,11 @@
 #define CDC_SET_FILTER 0x43
 #define CDC_FILTER 0x0e /* all multicast, directed, broadcast */
 
-struct usb_pipe *ipnet_rx_pipe;
-static struct usb_pipe *txpipe;
+struct usb_pipe *ipnet_rx_pipe, *ipnet_tx_pipe;
 static struct usb_interface *control_if;
 static int rtl;
+static unsigned recoveries, retry_at;
+static uByte rtl_mac[6];
 #define RX_BYTES 1536
 static uByte *rxbuf;
 
@@ -191,8 +192,8 @@ static void
 release_pipes(void)
 {
     usb_close_pipe(ipnet_rx_pipe);
-    usb_close_pipe(txpipe);
-    ipnet_rx_pipe = txpipe = 0;
+    usb_close_pipe(ipnet_tx_pipe);
+    ipnet_rx_pipe = ipnet_tx_pipe = 0;
     if (rxbuf) kmem_free(rxbuf, RX_BYTES);
     rxbuf = 0;
     control_if = 0;
@@ -220,7 +221,7 @@ attach(struct usb_interface *iface)
         !(mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5])))
         err = USB_STATUS_INVALID_DESCRIPTOR;
     if (!err) err = usb_open_pipe(bulk, in, &ipnet_rx_pipe);
-    if (!err) err = usb_open_pipe(bulk, out, &txpipe);
+    if (!err) err = usb_open_pipe(bulk, out, &ipnet_tx_pipe);
     if (!err && !(rxbuf = kmem_alloc(RX_BYTES, KM_NOSLEEP)))
         err = USB_STATUS_NO_MEMORY;
     if (err) {
@@ -230,6 +231,8 @@ attach(struct usb_interface *iface)
     } else {
         static const char hex[] = "0123456789abcdef";
         char text[18];
+        if (rtl) bcopy(mac, rtl_mac, sizeof(rtl_mac));
+        recoveries = retry_at = 0;
         for (i = 0; i < 6; ++i) {
             text[i*3] = hex[mac[i] >> 4];
             text[i*3+1] = hex[mac[i] & 15];
@@ -260,9 +263,32 @@ ipnet_register(struct usb_core *core)
     return usb_driver_register(core, &driver);
 }
 
+/* A wedged RTL8150 can keep receiving while refusing every OUT.
+ * Discard any partial frame and synchronise both bulk toggles through
+ * ReBSD. Never reset the hub or disturb a mounted sibling disk. */
+static usb_error_t
+rtl_recover(void)
+{
+    uByte mac[6];
+    usb_error_t err;
+    if (retry_at && (int)((unsigned)lbolt - retry_at) < 0)
+        return USB_STATUS_TIMEOUT;
+    err = rtl_init(mac);
+    if (!err && bcmp(rtl_mac, mac, sizeof(mac))) err = USB_STATUS_DISCONNECTED;
+    if (!err) err = usb_clear_endpoint_halt(ipnet_tx_pipe);
+    if (!err) err = usb_clear_endpoint_halt(ipnet_rx_pipe);
+    retry_at = (unsigned)lbolt + HZ;
+    ++recoveries;
+    if (recoveries <= 4 || !(recoveries & (recoveries - 1)))
+        printf("usbn0: RTL8150 reset #%u %s\n", recoveries,
+               err ? usb_status_string(err) : "complete");
+    return err;
+}
+
 int
 ipnet_send(unsigned char *buf, unsigned n)
 {
+    struct usb_pipe *txpipe = ipnet_tx_pipe;
     size_t sent;
     unsigned max = UGETW(txpipe->up_endpoint->ue_desc.wMaxPacketSize);
     usb_error_t err;
@@ -270,6 +296,15 @@ ipnet_send(unsigned char *buf, unsigned n)
      * instead of the CDC terminating zero-length packet. */
     if (rtl && !(n % max)) buf[n++] = 0;
     err = usb_bulk_transfer(txpipe, buf, n, 0, 100, &sent);
+    if (err == USB_STATUS_STALLED && !sent && !usb_clear_endpoint_halt(txpipe))
+        err = usb_bulk_transfer(txpipe, buf, n, 0, 100, &sent);
+    if (rtl && (err == USB_STATUS_STALLED || err == USB_STATUS_IO_ERROR ||
+                err == USB_STATUS_TIMEOUT)) {
+        /* Only replay if the failed packet could not have terminated
+         * the frame. Leave uncertain delivery to the network stack. */
+        if (!rtl_recover() && n - sent > max)
+            err = usb_bulk_transfer(txpipe, buf, n, 0, 100, &sent);
+    }
     if (!err && sent != n) err = USB_STATUS_SHORT_XFER;
     if (!err && !rtl && !(n % max))
         err = usb_bulk_transfer(txpipe, buf, 0, 0, 100, &sent);

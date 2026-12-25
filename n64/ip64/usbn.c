@@ -194,6 +194,12 @@ usbn_host_attach(const unsigned char *addr)
     if (!rxq.ifq_maxlen) {
         host_online = 1;
         usbnattach(0);
+        /* The generic 60 KiB TCP window can fill the whole queue before
+         * the USB thread gets a turn. Budget 1 KiB per slot, leaving
+         * room for ACKs and control traffic at Ethernet MSS. Apply once
+         * so ifconfig sspace/rspace survives a reconnect. */
+        ifp->if_sendspace = ifp->if_snd.ifq_maxlen * 1024;
+        ifp->if_recvspace = rxq.ifq_maxlen * 1024;
         return;
     }
     IFNET_LOCK(ifp);
@@ -220,6 +226,12 @@ int
 usbn_host_running(void)
 {
     return host_online && running;
+}
+
+int
+usbn_host_pending(void)
+{
+    return host_len != 0;
 }
 
 int

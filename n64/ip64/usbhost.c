@@ -66,10 +66,11 @@
 #define STALL_REC       0x20000000u
 #define NAK_REC         0x10000000u
 #define RX_TIMEOUT      0x08000000u
+#define ACK_REC         0x40000000u
 
 extern usb_error_t ipnet_register(struct usb_core *);
 extern int ipnet_service(void);
-extern struct usb_pipe *ipnet_rx_pipe;
+extern struct usb_pipe *ipnet_rx_pipe, *ipnet_tx_pipe;
 
 #if USB_MAX_HUBS > 15
 #error RP2040 supports fifteen periodic endpoints
@@ -214,13 +215,27 @@ read_packet(unsigned offset, uByte *dst, unsigned len)
     }
 }
 
+/* STOP self-clears. Give it its own deadline even if the original
+ * transaction has already timed out. Do not reuse EPX while stopping. */
+static int
+stop_transaction(unsigned sie)
+{
+    unsigned start = get_r4k_counter(), frame = findcpufreq_raw() / 1000;
+    WR(SIE_CTRL, sie | STOP_TRANS);
+    while (RD(SIE_CTRL) & STOP_TRANS)
+        if (get_r4k_counter() - start >= frame) return 0;
+    return 1;
+}
+
+enum packet_mode { NORMAL_PACKET, NIC_POLL_IN, NIC_OUT };
+
 /* One packet per SIE transaction. Called with PI locked, returns locked.
  * Poll for up to one full-speed frame, releasing PI between samples.
  * Sleeping a whole IRIX tick per 64 bytes would exceed the ReBSD read
  * deadline on large transfers. Back off for persistent controller NAKs. */
 static usb_error_t
 transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
-            unsigned *result, int poll_in)
+            unsigned *result, enum packet_mode mode)
 {
     unsigned status, start, frame = findcpufreq_raw() / 1000;
     WR(SIE_STATUS, TRANS_CLEAR);
@@ -242,20 +257,36 @@ transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
         if (status & TRANS_COMPLETE) {
             if (cmd == SEND_SETUP) return USB_STATUS_NORMAL_COMPLETION;
             if (RD(BUFF_STATUS) & 1) break;
-        } else if (poll_in && (status & NAK_REC)) {
+        } else if (mode == NIC_POLL_IN && (status & NAK_REC)) {
             /* A bulk NIC can NAK forever. Return EPX to the hub and
              * disk after an empty poll. Honour a packet that won the
              * race with STOP so the pipe toggle stays in sync. */
-            WR(SIE_CTRL, sie | STOP_TRANS);
-            while (RD(SIE_CTRL) & STOP_TRANS)
-                if (get_r4k_counter() - start > frame)
-                    return USB_STATUS_TIMEOUT;
+            if (!stop_transaction(sie)) return USB_STATUS_TIMEOUT;
+            /* An IN retry can be in flight when STOP self-clears.
+             * If the controller has taken the buffer, let it finish. */
+            if (!(RD(EPX_BUFFER) & BUF_AVAIL)) {
+                unsigned stop = get_r4k_counter();
+                while (!(RD(BUFF_STATUS) & 1))
+                    if (get_r4k_counter() - stop >= frame)
+                        return USB_STATUS_TIMEOUT;
+                break;
+            }
             if (RD(BUFF_STATUS) & 1) break;
             return USB_STATUS_CANCELLED;
         }
+        /* On real hardware EPX sometimes keeps an untouched OUT buffer
+         * past the next SOF. Give a full frame on either side of SOF,
+         * then let bulk() restart this packet within the original
+         * transfer deadline. A NAK is active flow control. */
+        if (mode == NIC_OUT && !(status & TRANS_CLEAR) &&
+            get_r4k_counter() - start >= 2 * frame) {
+            if ((RD(EPX_BUFFER) & BUF_AVAIL) && !(RD(BUFF_STATUS) & 1))
+                return USB_STATUS_TIMEOUT;
+        }
         if ((int)((unsigned)lbolt - deadline) >= 0) return USB_STATUS_TIMEOUT;
         n64pi_bus_leave(&owner);
-        if (get_r4k_counter() - start >= frame) delay(1);
+        if (get_r4k_counter() - start >= frame &&
+            (mode != NIC_OUT || (status & TRANS_CLEAR))) delay(1);
         lock_pi();
     }
     /* RP2040-E4 applies to EPX even in single-buffer mode. */
@@ -343,6 +374,10 @@ bulk(struct usb_xfer *x)
     unsigned *pid = &host.bulk_pid[x->ux_pipe - host.bus.ub_core->uc_pipes];
     unsigned addr = ep->bEndpointAddress, in = UE_GET_DIR(addr);
     unsigned packet = UGETW(ep->wMaxPacketSize), n, want, have = 0;
+    int nic = x->ux_pipe == ipnet_tx_pipe || x->ux_pipe == ipnet_rx_pipe;
+    unsigned tries, status = 0, buffer = 0, pos = 0, faults = 0, ctrl = 0;
+    static unsigned reports[2][2];
+    unsigned started = (unsigned)lbolt, elapsed = 0;
     unsigned deadline = (unsigned)lbolt +
         TICKS(x->ux_timeout_ms ? x->ux_timeout_ms : USB_DEFAULT_TIMEOUT_MS);
     uByte *p = x->ux_buffer;
@@ -354,10 +389,29 @@ bulk(struct usb_xfer *x)
     do {
         want = x->ux_length - have;
         if (want > packet) want = packet;
-        if (!in) write_packet(p + have, want);
-        error = transaction(host.sie, in ? RECEIVE_DATA : SEND_DATA,
-            *pid | want | (in ? 0 : BUF_FULL), deadline, &n,
-            !have && x->ux_pipe == ipnet_rx_pipe);
+        for (tries = 1; ; ++tries) {
+            if (!in && want) write_packet(p + have, want);
+            error = transaction(host.sie, in ? RECEIVE_DATA : SEND_DATA,
+                *pid | want | (in ? 0 : BUF_FULL), deadline, &n,
+                !nic ? NORMAL_PACKET : !in ? NIC_OUT :
+                !have ? NIC_POLL_IN : NORMAL_PACKET);
+            if (!error || !nic || error == USB_STATUS_CANCELLED) break;
+            status = RD(SIE_STATUS);
+            buffer = RD(EPX_BUFFER);
+            ctrl = RD(SIE_CTRL);
+            elapsed = (unsigned)lbolt - started;
+            pos = have;
+            ++faults;
+            /* A lost handshake can leave an ACKed prefix in the NIC.
+             * Retry this one packet with the same DATA PID. Never
+             * extend the deadline on a persistently NAKing endpoint. */
+            if (!stop_transaction(host.sie) || tries >= 3 ||
+                (error != USB_STATUS_TIMEOUT && error != USB_STATUS_IO_ERROR) ||
+                (status & (ACK_REC | TRANS_COMPLETE)) ||
+                (!(status & TRANS_ERRORS) &&
+                 (in || (status & NAK_REC) || !(buffer & BUF_AVAIL))) ||
+                (int)((unsigned)lbolt - deadline) >= 0) break;
+        }
         if (error) break;
         *pid ^= BUF_DATA1;
         if (n > want || (!in && n != want)) {
@@ -370,11 +424,19 @@ bulk(struct usb_xfer *x)
         n64pi_bus_leave(&owner);
         lock_pi();
     } while (have < x->ux_length);
-    if (error && error != USB_STATUS_CANCELLED) WR(SIE_CTRL, host.sie | STOP_TRANS);
+    if (!nic && error) WR(SIE_CTRL, host.sie | STOP_TRANS);
     WR(BUFF_STATUS, 1);
     WR(SIE_STATUS, TRANS_CLEAR);
     WR(EPX_CTRL, EPX_TYPE(UE_CONTROL));
     n64pi_bus_leave(&owner);
+    if (faults && error != USB_STATUS_CANCELLED) {
+        unsigned count = ++reports[in != 0][error != 0];
+        if (count <= 4 || !(count & (count - 1)))
+            printf("usbn0: bulk %s #%u at %u/%u sie=%x buf=%x ctrl=%x ticks=%u %s\n",
+                   in ? "IN" : "OUT", count, pos, (unsigned)x->ux_length,
+                   status, buffer, ctrl, elapsed,
+                   error ? usb_status_string(error) : "retried");
+    }
     usb_xfer_complete(x, error, have);
     return error;
 }

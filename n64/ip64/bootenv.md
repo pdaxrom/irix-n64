@@ -119,10 +119,23 @@ the configured interface exists. Check the interface and route with
 ```sh
 lsusb -t
 hinv -d usbn
-ifconfig usbn0
-netstat -in
+ifconfig -v usbn0
+netstat -inq
 netstat -rn
 ```
+
+Host mode starts with 16 KiB of TCP send space and 8 KiB of receive
+space per connection. This keeps a typical TCP burst within the
+16-frame TX queue and the eight-frame RX queue. The IRIX `ifconfig`
+settings `sspace` and `rspace` override those defaults for new connections
+and survive an unplug and replug. Device mode keeps its existing settings.
+
+In `netstat -inq`, `drop` counts packets rejected by the full send queue.
+An adapter transfer can also increment `Oerrs` with an empty queue.
+Check the UART for `usbn0: bulk OUT` messages. They include the number
+of bytes already transferred, total length, RP2040 SIE status and EPX
+buffer control. A successful USB packet retry does not count as a lost
+Ethernet frame. An RTL8150 reset affects only that adapter.
 
 Disconnecting the adapter stops the interface. IRIX keeps the same
 interface across reconnects. For the same adapter and a valid address

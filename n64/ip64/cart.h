@@ -46,7 +46,7 @@ extern void ip64_usbh_attach(void);
 extern void ipum_queue_init(void);
 extern void ipum_service(int), ipum_wake(void);
 extern void usbn_host_attach(const unsigned char *), usbn_host_detach(void);
-extern int usbn_host_running(void), usbn_host_work(void);
+extern int usbn_host_running(void), usbn_host_work(void), usbn_host_pending(void);
 extern int ipnet_send(unsigned char *, unsigned);
 extern void usbn_input(int, const unsigned char *, unsigned);
 extern int usbn_rx_full(void), usbn_hw_rx_resume(void);

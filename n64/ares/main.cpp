@@ -579,7 +579,10 @@ struct Cart : n::PIDevice {
 
   unsigned read() {
     if (reg == USB_CTRL || reg >= CartUSB::ramBase) {
-      if (!stick.scenario.empty() && reg == CartUSB::regBase + CartUSB::status)
+      // An EPX completion can arrive while the host is waiting solely
+      // on BUFF_STATUS after stopping an empty IN poll.
+      if (!stick.scenario.empty() && (reg == CartUSB::regBase + CartUSB::status ||
+          (stick.bulkAt && reg == CartUSB::regBase + CartUSB::buffers)))
         stick.sample(usb);
       auto result = usb.read(reg);
       // Replay the first bad USB_INTS sample seen on physical N64cart.

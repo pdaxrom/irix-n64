@@ -185,7 +185,7 @@ LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CAR
 
 # Exercise the interface check at multiuser startup in both topologies.
 USB_EFS ?= out/macos-efs/usb-test.efs
-USB_CASES = flash hub hubplug hubcycle hubrw hubfail replug empty timeout stall invalid other off device rtl8150 ecm
+USB_CASES = flash hub hubplug hubcycle hubrw hubfail replug empty timeout stall invalid other off device rtl8150 rtlfault ecm
 USB_RUNS = $(addprefix usbh-,$(USB_CASES))
 .PHONY: usbhost umass $(USB_RUNS)
 usbhost: $(USB_RUNS) volumes
@@ -195,7 +195,7 @@ $(B)/$(ARES_IMAGE)-host-multi.bin: $(MULTI_EFS)
 $(B)/$(ARES_IMAGE)-host-umass.bin: $(USB_EFS)
 $(B)/$(ARES_IMAGE)-host-multi.bin $(B)/$(ARES_IMAGE)-host-umass.bin: $(B)/pack
 	umask 077; tmp=$@.$$$$; $(B)/pack $(filter-out $(B)/pack,$^) $$tmp && mv $$tmp $@
-usbh-replug usbh-hubplug usbh-rtl8150 usbh-ecm: $(B)/$(ARES_IMAGE)-host-multi.bin
+usbh-replug usbh-hubplug usbh-rtl8150 usbh-rtlfault usbh-ecm: $(B)/$(ARES_IMAGE)-host-multi.bin
 usbh-hubrw usbh-hubfail: $(B)/$(ARES_IMAGE)-host-umass.bin
 .PHONY: uart-0 uart-1 uart-2
 uart-0 uart-1 uart-2: $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin
@@ -210,7 +210,7 @@ $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	case $$testname in \
 	    off|device) role=$$testname;; \
 	    hubrw|hubfail) cart=$(B)/$(ARES_IMAGE)-host-umass.bin;; \
-	    replug|hubplug|rtl8150|ecm) cart=$(B)/$(ARES_IMAGE)-host-multi.bin; export $(LOGIN_ENV) IP64_INITSTATE=2;; \
+	    replug|hubplug|rtl8150|rtlfault|ecm) cart=$(B)/$(ARES_IMAGE)-host-multi.bin; export $(LOGIN_ENV) IP64_INITSTATE=2;; \
 	esac; \
 	IP64_USBMODE=$$role IP64_STICK=$$testname $(B)/ip64 "$(PIF)" $(ROM).z64 \
 	    $$cart U $(PI_CYCLES) >$$log.log 2>$$log.trace || \
@@ -219,7 +219,7 @@ $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	if test "$$cart" = "$(B)/$(ARES_IMAGE)-host-multi.bin"; then \
 	    grep -q '^IRIS console login: root' $$log.log; \
 	    case $$testname in \
-	        rtl8150|ecm) grep -q '^usbn0: .* MAC=02:64:00:00:00:10' $$log.log; \
+	        rtl8150|rtlfault|ecm) grep -q '^usbn0: .* MAC=02:64:00:00:00:10' $$log.log; \
 	            model=RTL8150; if test $$testname = ecm; then model="CDC ECM host"; fi; \
 	            test "$$(grep -c "^N64cart USB Ethernet: usbn0, $$model" $$log.log)" = 2; \
 	            grep -q '^N64cart USB Ethernet: usbn0, disconnected' $$log.log; \

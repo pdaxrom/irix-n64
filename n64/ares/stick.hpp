@@ -49,9 +49,10 @@ struct USBStick {
         scenario == "shell" || medium.admin || scenario.starts_with("fsinfo-"))
       medium.partitions();
     rw = scenario == "hubrw" || medium.reject || medium.directory;
-    if (scenario == "rtl8150" || scenario == "ecm") {
+    nic.inject = scenario == "rtlfault";
+    if (scenario == "rtl8150" || nic.inject || scenario == "ecm") {
       nic.enabled = true;
-      nic.rtl = scenario == "rtl8150";
+      nic.rtl = scenario != "ecm";
       if (nic.rtl) {
         device[8] = 0xda; device[9] = 0x0b; device[10] = 0x50; device[11] = 0x81;
       }
@@ -386,7 +387,7 @@ struct USBStick {
       if (phase == Data) {
         if (!in) {
           if (!nic.enabled || n != 1) fail("Unexpected control OUT data");
-          nic.reg(ram[0] >> 16, usb.byte(0x180));
+          nic.reg(usb, ram[0] >> 16, usb.byte(0x180));
           ++offset;
         } else if (!payload) fail("Missing descriptor data");
         for (unsigned i = 0; in && i < n; ++i) {
@@ -407,6 +408,17 @@ struct USBStick {
       auto& select = r[0x5c/4];
       select ^= 1;
       unsigned result = (buf & ~0x8400u) | (in ? 0x8000 : 0);
+      if (bulk && in && nic.fault == USBNet::Silent) {
+        // A retry took ownership before STOP. Deliver its completion
+        // afterwards and verify the guest consumes the first 64 bytes.
+        nic.fault = USBNet::LateIn;
+        select = 0;
+        ram[0x80/4] = result;
+        r[0x50/4] |= 0x10000000;
+        nic.nak = true;
+        bulkAt = now + 60*ms/1000;
+        return;
+      }
       ram[0x80/4] = (select & 1) ? (result << 16) | buf : result;
       // Hold bulk completion for 60 us. Also exercise the long wait on
       // a flash cache flush in the failure/recovery case.

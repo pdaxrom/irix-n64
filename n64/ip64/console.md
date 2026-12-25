@@ -610,6 +610,38 @@ received six replies to six 1472-byte pings during the UART test.
 Older SDK images have a fixed CDC ECM label in `hinv -d usbn`. Check
 the driver banner and `lsusb` on those images.
 
+#### RTL8150 under FTP load
+
+Use a file in `/var/tmp` to keep flash writes out of the timings. On
+the 1 MiB SDK RAM disk the test used a 512 KiB binary, passive FTP,
+one connection per transfer, and a byte comparison after each round
+trip. Record `ifconfig -v usbn0`, `netstat -inq`, and `netstat -s -p tcp`
+before and after each batch.
+
+With the original host driver a stalled download stopped after 35,664
+bytes even with `ifconfig usbn0 sspace 16384 rspace 8192`. The queue was
+empty and `drop` stayed at 13 while `Oerrs` rose from 59 to 99. The
+smaller socket buffers prevented the single-stream queue overflow but
+could not recover Bulk OUT.
+
+After adding MAC recovery, all 12 round trips completed. The queue
+dropped no packets. There was one output error and six input errors.
+At offsets 64, 1024, 1152 and 1472 of 1514-byte frames, SIE_STATUS was
+`0x205` or `0x209` and the OUT buffer still had AVAIL and FULL set.
+The snapshot showed no handshake, STALL or hardware RX_TIMEOUT. It
+does not establish why the controller made no progress. The
+[ares test](../ares/README.md#usb-host-test) reproduces the final
+42-byte case and requires a retry with the same PID.
+
+With the OUT packet retry (RTL8150 V2), 24 uploads and 24 downloads
+of 512 KiB completed on the same hub. All 24 downloaded files matched.
+The average rates including FTP setup were 128.1 KiB/s to the N64 and
+179.4 KiB/s to the Mac. There were no queue drops, output errors or
+adapter resets. Seven input errors remained. In the isolated batches
+of 12 transfers each, uploads raised `Ierrs` from 5 to 7 and downloads
+left it unchanged. The first four logged Bulk IN timeouts occurred at
+offsets 896, 896, 1408 and 1472 in the 1536-byte receive buffer.
+
 ### USB Ethernet transmit queue
 
 The original IP64 driver freed each new mbuf chain while EP2 IN was

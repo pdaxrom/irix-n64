@@ -20,6 +20,7 @@ struct ifqueue {
 };
 struct ifnet {
     struct ifqueue if_snd;
+    unsigned if_sendspace, if_recvspace;
     int if_timer, if_oerrors, if_odrops, if_ipackets, if_ierrors, if_flags;
 };
 struct etheraddr { unsigned char ea_vec[6]; };
@@ -131,12 +132,12 @@ struct etherifops {
 static const unsigned char *active;
 static int pi, offline, complete, reset;
 static unsigned size;
-static int wakeups, transmitted;
+static int wakeups, transmitted, fail_frame;
 void ipum_wake(void) { ++wakeups; }
 int ipnet_send(unsigned char *data, unsigned len)
 {
     assert(!locked && !pi && busy && len == 60 && data[0] == ++transmitted);
-    return 0;
+    return transmitted == fail_frame;
 }
 int usbn_hw_rx_resume(void)
 {
@@ -253,18 +254,34 @@ int main(void)
     assert(ifp->if_ipackets == 17 && !ifp->if_ierrors && !rxq.ifq_drops);
     puts("PASS usbn0 RX batches, full queue, PI retry and ordered delivery");
     puts("PASS usbn0 TX order, padding, backpressure, PI ownership, retry, down and USB reset");
+    assert(!ifp->if_sendspace && !ifp->if_recvspace);
     n64_usb_active = 0;
+    rxq.ifq_maxlen = 0; /* First host attach, as on a host-mode boot. */
     unsigned char addr[6] = {2,1,2,3,4,5};
     usbn_host_attach(addr);
+    assert(ifp->if_sendspace == TXQLEN * 1024 && ifp->if_recvspace == 8192);
+    ifp->if_sendspace = 4096;
     assert(!usb_init(&net, 0) && usbn_host_running());
     assert(!send_frame(1, 20) && !send_frame(2, 20) && wakeups == 1);
+    assert(usbn_host_pending());
     assert(usbn_host_work() && !usbn_host_work() && transmitted == 2);
+    assert(!usbn_host_pending());
     assert(!send_frame(3, 20) && !send_frame(4, 20));
     usbn_host_detach();
     assert(!usbn_host_running() && !busy && !allocated && !usbn_host_work());
     assert(usb_init(&net, 0) == ENODEV);
     addr[5]++;
     usbn_host_attach(addr);
+    assert(ifp->if_sendspace == 4096);
     assert(!memcmp(addr, net.eif_arpcom.ac_enaddr, 6) && !usb_init(&net, 0));
     puts("PASS usbn0 host worker, detach during TX and reattach with a new MAC");
+    int errors = ifp->if_oerrors, drops = q->ifq_drops;
+    transmitted = 0;
+    fail_frame = 3;
+    for (int i = 1; i <= TXQLEN + 1; ++i) assert(!send_frame(i, 20));
+    assert(send_frame(99, 20) == ENOBUFS && q->ifq_drops == drops + 1);
+    while (usbn_host_pending()) usbn_host_work();
+    assert(transmitted == TXQLEN + 1 && !busy && !allocated && !q->ifq_len);
+    assert(ifp->if_oerrors == errors + 1 && q->ifq_drops == drops + 1);
+    puts("PASS usbn0 host burst, independent queue drops and transfer errors");
 }

@@ -124,6 +124,16 @@ address over DHCP from the isolated peer. The guest tests a 128-byte
 Ethernet frame and a full MTU, checks inventory across removal and
 reattachment, brings the interface up and pings again.
 
+The `rtlfault` case uses the same guest and hub. The model stalls the
+first OUT of a ping, reports a missing handshake at byte 64 and holds
+the next full-size frame at byte 128 with persistent NAKs. It checks
+the retry PID, the RTL8150 register sequence and CLEAR_FEATURE for both
+bulk endpoints. It also holds the 42-byte final OUT packet in the
+controller without a handshake, then completes an IN retry after STOP.
+All three pings must succeed, with no extra hub or port reset.
+These injected faults exercise the driver's recovery paths
+independently of the failure rate on a physical adapter.
+
 Five tests put the drive on port 3 of a four-port full-speed hub.
 The model checks the hub descriptor request, port power, status and
 change acknowledgements, reset, address allocation and SET_CONFIGURATION.
