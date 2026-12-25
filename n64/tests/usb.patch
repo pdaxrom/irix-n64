@@ -21,7 +21,7 @@
 -}
 +n64usb_pi_wait(void) {}
  
- static unsigned
+ unsigned
 -n64usb_read_phys(unsigned phys)
 -{
 -    unsigned value;
@@ -35,7 +35,7 @@
 -}
 +n64usb_read_phys(unsigned phys) { return *reg_at(phys); }
  
- static void
+ void
 -n64usb_write_phys(unsigned phys, unsigned value)
 -{
 -    volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);

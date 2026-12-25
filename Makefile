@@ -37,6 +37,7 @@ NATIVE_MASTER = $(OUT)/native/master.ip64.c
 REBSD ?= $(HOME)/Work/N64/retrobsd
 N64_SRC = $(REBSD)/sys/mips/n64
 USB_SRC = $(N64_SRC)/n64cart_usbnet.c
+USBH_STAGE = $(OUT)/usbh/.stage
 INPUT_SRC = $(addprefix $(N64_SRC)/,si.c si.h joybus.c joybus.h)
 INPUT_STAGE = $(OUT)/input/.stage
 PROCLAIM_SRC = out/proclaim-src
@@ -150,7 +151,7 @@ endif
 	@echo 'Login passwords in $(dir $(filter %/shadow,$^))passwords'
 
 # The two kernels have different /var limits and may be built in parallel.
-dev-rom: ido-setup out/usbecm.c out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(FONT) \
+dev-rom: ido-setup out/usbecm.c $(USBH_STAGE) out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(FONT) \
     $(if $(filter-out 0,$(DEV_COMPRESS) $(DEV_ZRAM)),$(RAMCOMP_STAGE))
 	$(MAKE) ido-rom ido-fetch VAR_KB=$(DEV_VAR_KB) VAR_COMPRESS=$(DEV_COMPRESS) ZRAM_KB=$(DEV_ZRAM) ZRAM_LIMIT_KB=$(DEV_ZRAM_LIMIT) \
 	    IDO_IMAGE=$(DEV_IMAGE) IDO_DIR=out/ido-dev$(DEV_SUFFIX)-$(IDO_HEADERS)
@@ -234,6 +235,10 @@ terminals: $(INPUT_STAGE)
 user-runtime: ido-setup
 	$(MAKE) -f n64/user/Makefile runtime
 
+.PHONY: usb-test-program
+usb-test-program: user-runtime
+	$(MAKE) -f n64/user/Makefile out/ip64-user/umass-test out/ip64-user/volume-test
+
 proclaim: $(PROCLAIM_SRC)/.stage
 route proclaim ntpdate: user-runtime
 	$(MAKE) -f n64/user/Makefile $@
@@ -247,6 +252,21 @@ $(OUT)/usbecm.c: $(USB_SRC) n64/ip64/usbecm.patch | $(OUT)
 	mv $(OUT)/n64cart_usbnet.c $@
 	grep -q '^usbn_hw_init(' $@
 	grep -q 'n64_irq_mask |= 0x0801' $@
+
+USBH_FILES = usb.h usb_desc.h usb_limits.h usbvar.h usbdi.h usb_hcd.h usb_task.h uhub.h \
+             usb_subr.c usb_task.c usb_core.c uhub.c umass.h umassvar.h umass.c umass_bbb.c
+DISK_FILES = $(addprefix $(REBSD)/sys/disk/,disk.h disk.c disk_subr.c)
+FAT_FILES = $(addprefix $(REBSD)/sys/fs/fat/,fat.h fat_vfs.c fat_subr.c)
+$(USBH_STAGE): $(addprefix $(REBSD)/sys/usb/,$(USBH_FILES)) $(DISK_FILES) $(FAT_FILES) \
+              n64/ip64/usbdesc.patch n64/ip64/umass.patch n64/ip64/partition.patch n64/ip64/fat.patch | $(OUT)
+	mkdir -p $(@D)/usb $(@D)/disk $(@D)/fs/fat
+	cp $(addprefix $(REBSD)/sys/usb/,$(USBH_FILES)) $(@D)/usb/
+	cp $(DISK_FILES) $(@D)/disk/
+	cp $(FAT_FILES) $(@D)/fs/fat/
+	git apply --directory=$(@D) --whitespace=error n64/ip64/partition.patch n64/ip64/fat.patch
+	git apply --directory=$(@D) --whitespace=error n64/ip64/usbdesc.patch
+	git apply --directory=$(@D) --whitespace=error n64/ip64/umass.patch
+	touch $@
 
 $(INPUT_STAGE): $(INPUT_SRC) n64/ip64/joybus.patch | $(OUT)
 	mkdir -p $(@D)/machine
@@ -278,8 +298,8 @@ native-upload: native-check-indy native-package
 native-ip20: native-check-indy
 	$(SSH) "$(INDY)" 'cd $(TREE) && bash build'
 
-native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(INPUT_STAGE) $(RAMCOMP_INPUT) $(FONT)
-	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(OUT)/cartstore.o $(OUT)/rom_restart.o $(OUT)/input $(dir $(RAMCOMP_INPUT)) $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
+native-board: native-check-indy $(BOARD) $(OUT)/usbecm.c $(USBH_STAGE) $(OUT)/cartstore.o $(OUT)/rom_restart.o $(INPUT_STAGE) $(RAMCOMP_INPUT) $(FONT)
+	$(TAR) -cf - $(BOARD) $(OUT)/usbecm.c $(OUT)/usbh $(OUT)/cartstore.o $(OUT)/rom_restart.o $(OUT)/input $(dir $(RAMCOMP_INPUT)) $(NATIVE_FILES) -C "$(dir $(FONT))" font.h | \
 	    $(SSH) "$(INDY)" 'cd $(TREE) && tar xmf - && bash n64/ip64/build $(CART_POLL) $(CART_USB) $(VAR_KB) $(or $(VAR_COMPRESS),0) $(or $(ZRAM_KB),0) $(ZRAM_LIMIT_KB)'
 
 native-fetch: native-check-indy | $(OUT)
@@ -341,7 +361,7 @@ native-master: native-check-indy | $(OUT)/native
 
 # Share preparation when several local goals are requested together. Resolve
 # the staged source prerequisites in a submake after the tree exists.
-ido-master: ido-setup ido-stage lboot out/usbecm.c out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(RAMCOMP_INPUT) $(FONT)
+ido-master: ido-setup ido-stage lboot out/usbecm.c $(USBH_STAGE) out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(RAMCOMP_INPUT) $(FONT)
 	$(MAKE) -f $(IDO_MK) master $(IDO_MODE)
 
 ido-kernel: ido-master
@@ -475,7 +495,7 @@ $(KITS):
 # Rehearse the Indy patch order on private copies of only the touched files.
 IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
-check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(PROCLAIM_SRC)/.stage
+check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(USBH_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(OUT)/usb-test/root.proto $(PROCLAIM_SRC)/.stage
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd/telnetd n64/user/telnetd.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd n64/user/w.patch
@@ -516,7 +536,7 @@ test-varcomp: $(RAMCOMP_STAGE)
 
 # Recent N64cart checkouts also supply the manager's host-testable SRAM encoder.
 MANAGER_ENV := $(wildcard $(N64CART)/rom/src/core/bootenv.c)
-test-cart: $(OUT)/usb-host.c $(OUT)/test-root $(FONT) | $(OUT)
+test-cart: $(OUT)/usb-host.c $(USBH_STAGE) $(OUT)/test-root $(FONT) | $(OUT)
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 -idirafter "$(dir $(FONT))" n64/tests/video.c -o $(OUT)/test-video
 	$(OUT)/test-video
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/bootenv.c \
@@ -617,6 +637,18 @@ local_ares_args = ARES_IMAGE=$(or $(ARES_IMAGE),$(IDO_IMAGE)) \
     FLASH=$(or $(FLASH),$(if $(EFS),out/ip64-ares/cart-custom$(2).bin,$(EFS_DIR)/cart$(2).bin))
 ido-ares-test ido-ares-io: ARES_ARGS = $(call local_ares_args,irix)
 .PHONY: ares-multi ares-sdk-multi
+.PHONY: ares-usbhost ares-umass ares-volumes ares-sdk-volumes
+ares-sdk-volumes: sdk-test-rootfs $(EFS_DIR)/probe.efs $(EFSCAT) ares-tools
+	$(MAKE) -f n64/ares/Makefile usbh-shell REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
+	    MULTI_EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
+ares-usbhost: $(EFS_DIR)/multi-test.efs
+ares-usbhost ares-volumes: $(EFS_DIR)/probe.efs $(EFSCAT)
+ares-usbhost ares-umass ares-volumes: ido-rom ido-rootfs $(USB_TEST_EFS) ares-tools
+	@test "$(CART_USB)" = 1 || { echo 'ares-usbhost requires CART_USB=1'; exit 1; }
+	$(MAKE) -f n64/ares/Makefile $(@:ares-%=%) REBSD="$(REBSD)" \
+	    ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/irix.efs USB_EFS=$(USB_TEST_EFS) \
+	    MULTI_EFS=$(EFS_DIR)/multi-test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
+
 ares-multi: $(EFS_DIR)/multi-test.efs ido ares-tools
 ares-multi: MULTI_ROM = $(IDO_IMAGE)
 ares-multi: MULTI_EFS = $(EFS_DIR)/multi-test.efs

@@ -126,7 +126,7 @@
      int interface_was_dn = 0;
      u_char cudp = IPPROTO_UDP;
  
-+    /* At T2 usbn0 already has an IP. Keep UDP 68 bound for both
++    /* At T2 the interface has an IP. Keep UDP 68 bound for both
 +     * unicast and broadcast replies to the broadcast DHCPREQUEST. */
 +    if (ip64 && rflag == REBIND_LEASE)
 +	return do_unicast_dhcp(bp, rp, rflag, INADDR_BROADCAST);
@@ -238,7 +238,7 @@
  	rv_ipaddr = rxp.bp_yiaddr.s_addr;
 +	if (ip64) {
 +	    if (ip64_apply(rv_ipaddr, rv_smask, rv_lease)) {
-+		perror("proclaim: usbn0 configuration");
++		perror("proclaim: interface configuration");
 +		exit(1);
 +	    }
 +	    ip64_sync_clock(&rv_lease_start, rv_lease, rv_lease_t1);
@@ -270,16 +270,16 @@
      char *tmp;
      
 +    /* Cold start on an unnumbered interface with a read-only root. */
-+    if (argc == 3 && !strcmp(argv[1], "-e") && !strcmp(argv[2], "usbn0")) {
++    if (argc == 3 && !strcmp(argv[1], "-e")) {
 +	ip64 = 1;
-+	InterfaceName = argv[2];
++	InterfaceName = ip64_ifname(argv[2]);
 +	InterfaceType = TYPE_ETHER;
 +	if (!get_ether_addr(cl_etheraddr, 1)) {
-+	    perror("proclaim: usbn0 link address");
++	    perror("proclaim: link address");
 +	    return 1;
 +	}
 +	if (ip64_start()) {
-+	    perror("proclaim: usbn0 IPv4");
++	    perror("proclaim: IPv4");
 +	    return 1;
 +	}
 +	addl_options_to_get[0] = ROUTER_TAG;

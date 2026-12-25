@@ -1,6 +1,7 @@
 /* IP64 hooks for SGI Proclaim. Keep the SGI lease cache, daemon and timers.
  * Only /var is writable on the single-user image. */
 #include <unistd.h>
+#include <stdlib.h>
 #include <sys/wait.h>
 #include <sys/times.h>
 
@@ -12,6 +13,17 @@ static int ip64;
 static struct in_addr ip64_router, ip64_dns[3];
 static unsigned ip64_servers;
 static u_long ip64_mask, ip64_gateway;
+
+/* The interface name also becomes the suffix of both lease files. */
+static char *
+ip64_ifname(char *name)
+{
+    if (!*name || *name == '-' || strchr(name, '/') || strlen(name) >= IFNAMSIZ) {
+        fprintf(stderr, "proclaim: invalid interface name\n");
+        exit(1);
+    }
+    return name;
+}
 
 /* IRIX ether_start sets IFF_RUNNING only once an in_ifaddr exists. */
 static int
@@ -106,7 +118,7 @@ ip64_configure(u_long addr, u_long mask, u_long router)
     if (pid < 0) return -1;
     if (!pid) {
         execl("/sbin/sh", "sh", "/etc/netstart", address, gateway, netmask,
-              ip64_gateway ? "replace" : "add", (char *)0);
+              ip64_gateway ? "replace" : "add", InterfaceName, (char *)0);
         _exit(1);
     }
     do child = waitpid(pid, &status, 0); while (child < 0 && errno == EINTR);
@@ -205,7 +217,7 @@ ip64_sync_clock(time_t *start, unsigned lease, unsigned t1)
     ticks = times(&usage);
     before = time(0);
     if (hz <= 0 || ticks == (clock_t)-1 || before == (time_t)-1) return;
-    /* Configuring usbn0 already consumed part of the first lease. */
+    /* Configuring the interface already consumed part of the first lease. */
     if (!t1 || t1 >= lease) t1 = lease / 2;
     age = before - *start;
     if (age >= t1) return;
@@ -215,9 +227,13 @@ ip64_sync_clock(time_t *start, unsigned lease, unsigned t1)
     ip64_ntp_pending = 0;
     if (ip64_ntp.s_addr)
         ip64_ntpdate(inet_ntoa(ip64_ntp), ticks, budget);
-    else if (ip64_ntpdate("pool.ntp.org", ticks, budget) == 1 &&
-             (unsigned)times(&usage) - (unsigned)ticks < budget)
-        ip64_ntpdate("1.pool.ntp.org", ticks, budget);
+    else {
+        const char *name = getenv("NTP_SERVER");
+        const char *backup = getenv("NTP_BACKUP");
+        if (name && *name && ip64_ntpdate(name, ticks, budget) == 1 &&
+            backup && *backup && (unsigned)times(&usage) - (unsigned)ticks < budget)
+            ip64_ntpdate(backup, ticks, budget);
+    }
 
     /* Proclaim stores absolute lease times. Only charge the time actually
      * spent waiting, even if the clock just stepped forward by decades. */
@@ -228,8 +244,11 @@ ip64_sync_clock(time_t *start, unsigned lease, unsigned t1)
 static void
 ip64_expire(void)
 {
+    char path[256];
     unlink("/var/resolv.conf");
-    unlink("/var/adm/proclaim.lease_info.usbn0");
-    unlink("/var/adm/proclaim.lease_info_ascii.usbn0");
+    sprintf(path, "%s/%s.%s", clientInfoDir, CLIENT_CACHE, InterfaceName);
+    unlink(path);
+    sprintf(path, "%s/%s.%s", clientInfoDir, CLIENT_CACHE_ASCII, InterfaceName);
+    unlink(path);
     if (ip64_configure(0, 0, 0)) exit(1);
 }

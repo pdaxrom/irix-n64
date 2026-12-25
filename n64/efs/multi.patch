@@ -45,7 +45,7 @@
          console l--777 0 0 ../hw/console
          syscon l--777 0 0 console
          systty l--777 0 0 console
-@@ -12,6 +46,34 @@
+@@ -12,6 +46,35 @@
          zero l--777 0 0 ../hw/zero
      $
      etc d--755 0 0
@@ -67,6 +67,7 @@
 +        mntproc ---755 0 0 mntproc
 +        mtab l--777 0 0 ../var/mtab
 +        mount l--777 0 0 ../sbin/mount
++        umount l--777 0 0 ../sbin/umount
 +        killall l--777 0 0 ../sbin/killall
 +        getty l--777 0 0 ../sbin/getty
 +        gettydefs ---644 0 0 gettydefs
@@ -80,7 +81,7 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -27,10 +89,60 @@
+@@ -27,10 +90,60 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -141,7 +142,7 @@
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -40,6 +152,71 @@
+@@ -40,6 +153,72 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
@@ -203,6 +204,7 @@
 +        n64input ---755 0 0 n64input
 +        mknod ---755 0 0 mknod
 +        mount ---755 0 3 mount
++        umount l--777 0 0 mount
 +        ps ---755 0 3 ps
 +        df ---755 0 0 df
 +        du ---755 0 0 du
@@ -213,7 +215,7 @@
          init ---755 0 0 init
          sh ---755 0 0 /sbin/sh
          sulogin ---755 0 0 /sbin/sulogin
-@@ -63,8 +240,7 @@
+@@ -63,8 +242,7 @@
      bin l--777 0 0 sbin
      romfs d--755 0 0
      $

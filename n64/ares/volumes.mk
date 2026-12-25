@@ -1,0 +1,63 @@
+# Disposable file-backed inputs for a virtual flash drive. Both tables use
+# the same four volumes, including the existing SGI mkfs_efs probe.
+REBSD ?= $(HOME)/Work/N64/retrobsd
+RBC = $(REBSD)/src/cmd
+VOL = $(B)/volumes
+PROBE_EFS ?= out/macos-efs/probe.efs
+EFSCAT ?= out/macos-efs/efscat
+
+$(VOL):
+	mkdir -p $@
+$(VOL)/gpt: $(RBC)/gpt/gpt.c | $(VOL)
+	$(CC) -std=c99 -DGPT_HOST $< -o $@
+$(VOL)/mkfs.fat: $(RBC)/mkfs.fat/main.c | $(VOL)
+	$(CC) -std=c99 -DMKFS_FAT_HOST $< -o $@
+$(VOL)/fsck.fat: $(RBC)/fsck.fat/main.c $(REBSD)/sys/fs/fat/fat_subr.c | $(VOL)
+	$(CC) -std=c99 -I$(REBSD)/sys $^ -o $@
+$(VOL)/mbr: n64/ares/mbr.c n64/ares/volumes.h $(RBC)/fdisk/fdisk_mbr.c $(RBC)/fdisk/fdisk.h | $(VOL)
+	$(CC) -std=c99 -I$(RBC)/fdisk $(filter %.c,$^) -o $@
+$(VOL)/fat16 $(VOL)/fat32: $(VOL)/mkfs.fat
+	dd if=/dev/zero of=$@ bs=1048576 count=$(if $(filter %16,$@),4,36) 2>/dev/null
+	$< -F $(@:$(VOL)/fat%=%) -n IRIX $@
+$(VOL)/mbr.img: $(VOL)/mbr $(VOL)/fat32 $(PROBE_EFS) $(VOL)/fat16
+	$^ >$@
+$(VOL)/gpt.img: $(VOL)/mbr.img $(VOL)/gpt
+	cp $< $@
+	$(VOL)/gpt -m $@
+$(VOL)/gptbackup.img: $(VOL)/gpt.img
+	cp $< $@
+	printf 'BROKEN!!' | dd of=$@ bs=512 seek=1 conv=notrunc 2>/dev/null
+
+VOLUME_RUNS = usbh-mbr usbh-gpt usbh-gptbackup
+.PHONY: volumes $(VOLUME_RUNS)
+volumes: $(VOLUME_RUNS)
+$(VOLUME_RUNS): usbh-%: $(VOL)/%.img $(VOL)/fsck.fat $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAGE)-host-umass.bin
+	@set -eu; dir=$(VOL)/$(ARES_IMAGE)-$*; mkdir -p $$dir; \
+	log=$(B)/$(ARES_IMAGE)-$@; \
+	IP64_USBMODE=host IP64_STICK=$* IP64_VOLUME_IMAGE=$< IP64_VOLUME_OUTPUT=$$dir \
+	    $(B)/ip64 "$(PIF)" $(ROM).z64 $(B)/$(ARES_IMAGE)-host-umass.bin U $(PI_CYCLES) \
+	    >$$log.log 2>$$log.trace || { tail -18 $$log.log; tail -10 $$log.trace; exit 1; }; \
+	case $* in mbr) table=MBR;; gpt) table=GPT;; gptbackup) table=GPT-backup;; esac; \
+	test "$$(grep -c "^umass: usb0p[1-4] $$table " $$log.log)" = 8; \
+	grep -q '^VOLUMES-PASS' $$log.log; \
+	test "$$(grep -c '^VFAT /fat.* long names OK' $$log.log)" = 4; \
+	test "$$(grep -c '^VFAT /fat.* uid=100 moves OK' $$log.log)" = 4; \
+	grep -q '^VFAT group and mask OK' $$log.log; \
+	if test "$*" = mbr; then grep -Eq '^umass swap reads=[1-9][0-9]* writes=[1-9]' $$log.trace; fi; \
+	$(VOL)/fsck.fat -n $$dir/fat16; $(VOL)/fsck.fat -n $$dir/fat32; \
+	$(EFSCAT) $$dir/efs /irix.txt | grep -qx IP64-USB; \
+	echo "PASS ares $$table FAT16 FAT32 EFS swap and USB hub replug"
+
+.PHONY: usbh-shell
+usbh-shell: $(VOL)/gpt.img $(VOL)/fsck.fat $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin
+	@set -eu; dir=$(VOL)/$(ARES_IMAGE)-shell; mkdir -p $$dir; \
+	log=$(B)/$(ARES_IMAGE)-$@; \
+	$(LOGIN_ENV) IP64_INITSTATE=2 IP64_USBMODE=host IP64_STICK=shell \
+	    IP64_VOLUME_IMAGE=$< IP64_VOLUME_OUTPUT=$$dir \
+	    $(B)/ip64 "$(PIF)" $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin U $(PI_CYCLES) \
+	    >$$log.log 2>$$log.trace || { tail -14 $$log.log; tail -4 $$log.trace; exit 1; }; \
+	for line in user FAT-MASK-OK IRIX16 IRIX32 IP64-USB ARES-DONE; do grep -q "^$$line" $$log.log; done; \
+	grep -q '^drwx------ .*user .* /var/b/upload' $$log.log; \
+	$(VOL)/fsck.fat -n $$dir/fat16; $(VOL)/fsck.fat -n $$dir/fat32; \
+	$(EFSCAT) $$dir/efs /irix.txt | grep -qx IP64-USB; \
+	echo "PASS ares SDK shell mount, umount, swap, USB replug and file reads"

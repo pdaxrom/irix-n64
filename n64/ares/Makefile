@@ -173,6 +173,70 @@ DEV = $(if $(filter 1,$(WITH_N64)),$(SDK_DIR),$(DEV_DIR))
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
 LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
 
+# Exercise the interface check at multiuser startup in both topologies.
+USB_EFS ?= out/macos-efs/usb-test.efs
+USB_CASES = flash hub hubplug hubcycle hubrw hubfail replug empty timeout stall invalid other off device
+USB_RUNS = $(addprefix usbh-,$(USB_CASES))
+.PHONY: usbhost umass $(USB_RUNS)
+usbhost: $(USB_RUNS) volumes
+include n64/ares/volumes.mk
+umass: usbh-hubrw usbh-hubfail
+$(B)/$(ARES_IMAGE)-host-multi.bin: $(MULTI_EFS)
+$(B)/$(ARES_IMAGE)-host-umass.bin: $(USB_EFS)
+$(B)/$(ARES_IMAGE)-host-multi.bin $(B)/$(ARES_IMAGE)-host-umass.bin: $(B)/pack
+	umask 077; tmp=$@.$$$$; $(B)/pack $(filter-out $(B)/pack,$^) $$tmp && mv $$tmp $@
+usbh-replug usbh-hubplug: $(B)/$(ARES_IMAGE)-host-multi.bin
+usbh-hubrw usbh-hubfail: $(B)/$(ARES_IMAGE)-host-umass.bin
+$(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
+	@set -eu; testname=$(@:usbh-%=%); log=$(B)/$(ARES_IMAGE)-$@; \
+	role=host; cart=$(FLASH); \
+	case $$testname in \
+	    off|device) role=$$testname;; \
+	    hubrw|hubfail) cart=$(B)/$(ARES_IMAGE)-host-umass.bin;; \
+	    replug|hubplug) cart=$(B)/$(ARES_IMAGE)-host-multi.bin; export $(LOGIN_ENV) IP64_INITSTATE=2;; \
+	esac; \
+	IP64_USBMODE=$$role IP64_STICK=$$testname $(B)/ip64 "$(PIF)" $(ROM).z64 \
+	    $$cart U $(PI_CYCLES) >$$log.log 2>$$log.trace || \
+	    { tail -20 $$log.log; tail -10 $$log.trace; exit 1; }; \
+	grep -q "^IP64 SRAM usbmode=$$role" $$log.log; grep -q '^ARES-DONE' $$log.log; \
+	if test "$$cart" = "$(B)/$(ARES_IMAGE)-host-multi.bin"; then \
+	    grep -q '^IRIS console login: root' $$log.log; \
+	    if grep -Eq 'proclaim|N64cart USB Ethernet|DHCPACK|ifconfig:|netstart:' $$log.log; then exit 1; fi; \
+	fi; \
+	case $$testname in \
+	    off|device) ! grep -q 'usb0:' $$log.log || exit 1;; \
+	    empty) grep -q '^usb0: N64cart' $$log.log; ! grep -q 'device connected' $$log.log || exit 1;; \
+	    timeout) grep -q '^usb0: timeout' $$log.log;; \
+	    stall) grep -q '^usb0: stalled' $$log.log;; \
+	    invalid) grep -q '^usb0: no memory' $$log.log;; \
+	    other) grep -q '^usb0: interface 0 class=ff/' $$log.log;; \
+	    hub|hubplug|hubcycle|hubrw|hubfail) \
+	        grep -q '^uhub0: 4 ports, full-speed hub addr=1, powered' $$log.log; \
+	        if test $$testname = hubrw || test $$testname = hubfail; then \
+	            grep -q '^UMASS-PASS' $$log.log; grep -q '^umass0: detached' $$log.log; \
+	            if test $$testname = hubfail; then grep -q '^UMASS-EIO' $$log.log; fi; \
+	        fi; \
+	        n=1; case $$testname in hubplug|hubrw|hubfail) n=2; grep -q '^uhub0: port3 device disconnected' $$log.log;; esac; \
+	        if test $$testname = hubcycle; then n=2; grep -q '^uhub0: detached' $$log.log; fi; \
+	        test "$$(grep -c '^uhub0: port3 device attached speed=full addr=2 vendor=1234 product=abcd' $$log.log)" = $$n; \
+	        test "$$(grep -c '^usb0: addr 2 vid=1234 pid=abcd .* EP0=8 ' $$log.log)" = $$n; \
+	        test "$$(grep -Ec '^usb0: mass storage SCSI bulk-only IN=83 OUT=0?2' $$log.log)" = $$n;; \
+	    flash|replug) \
+	        if test $$testname = replug; then \
+	            grep -q '^usb0: disconnected' $$log.log; \
+	            size=64; \
+	        else size=8; fi; \
+	        grep -q "^usb0: addr 1 vid=1234 pid=abcd .* EP0=$$size " $$log.log; \
+	        grep -Eq '^usb0: mass storage SCSI bulk-only IN=83 OUT=0?2' $$log.log;; \
+	esac; \
+	case $$testname in \
+	    flash|hub|hubplug|hubcycle|hubrw|hubfail|replug) \
+	        grep -q '^umass0: ARES USB FLASH' $$log.log; \
+	        grep -q '^umass: /hw/disk/usb0 /hw/rdisk/usb0 sectors=8192 bytes=512' $$log.log;; \
+	    *) if grep -Eq 'usb0: mass storage|^umass' $$log.log; then exit 1; fi;; \
+	esac; \
+	echo "PASS ares usbmode=$$role $$testname"
+
 # Transfer a binary over loopback on both read-only and writable EFS.
 .PHONY: ftp
 ftp: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)

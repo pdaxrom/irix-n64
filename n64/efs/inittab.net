@@ -1,2 +1,2 @@
 is:s:initdefault:
-nt::sysinit:/usr/etc/proclaim -e usbn0 </dev/null >/dev/console 2>&1
+nt::sysinit:/sbin/sh /etc/netstart dhcp </dev/null >/dev/console 2>&1

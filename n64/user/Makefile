@@ -145,7 +145,11 @@ $(D)/compat/sys/procfs.h $(D)/compat/procfs/procfs.h: $(K)/fs/procfs/procfs.h
 $(D)/ps.o: orig/eoe/cmd/ps/ps.c $(D)/compat/sys/procfs.h
 $(D)/ps.o: EXTRA := -D_KMEMUSER -D_SHAREII -DUNS
 $(D)/killall.o: orig/eoe/cmd/killall/killall.c $(D)/compat/procfs/procfs.h
-$(D)/mount.o: n64/user/mount.c
+$(D)/mount.o: n64/user/mount.c n64/ip64/fatmount.h
+ifeq ($(USER65),)
+# The IRIX 6.2 nonshared archive lacks the public delmntent alias.
+$(D)/mount.o: EXTRA := -Ddelmntent=_delmntent
+endif
 $(D)/hostname.o: orig/eoe/cmd/bsd/hostname.c
 $(D)/syslogd.o: orig/eoe/cmd/bsd/syslogd.c
 $(D)/logger.o: orig/eoe/cmd/bsd/logger.c
@@ -250,11 +254,18 @@ $(D)/route.elf $(D)/netstat.elf: $(filter-out $(D)/route.o,$(OBJS))
 $(D)/top.elf $(D)/netstat.elf: EXTRA_LIB := $(LIB)/libcurses.a
 $(D)/hinv.elf: $(D)/devname.o
 $(D)/top.elf $(D)/w.elf: $(D)/sysget.o
-$(addsuffix .elf,$(PROGRAMS)): $(D)/.runtime
+TEST_ONLY := $(D)/umass-test $(D)/volume-test
+$(D)/volume-test.o: n64/tests/volumes.c n64/ip64/fatmount.h $(D)/compat/ctype.h $(ICC) $(HEADERS) $(RULES) | $(D)
+	$(ICC) -I$(D)/compat $(CF) -c $< -o $@
+$(D)/volume-test.elf: $(D)/volume-test.o $(D)/cap_acquire.o $(D)/cap_posix.o
+$(D)/umass-test.o: n64/tests/umass.c $(ICC) $(HEADERS) $(RULES) | $(D)
+	$(ICC) -nostdinc -I$(SYSROOT) $(ABI) -c $< -o $@
+$(D)/umass-test.elf: $(D)/umass-test.o
+$(addsuffix .elf,$(PROGRAMS) $(TEST_ONLY)): $(D)/.runtime
 	$(M)ld -EB -m elf32ebmip -static -e __start -o $@ $(LIB)/crt1.o $(filter %.o,$^) $(EXTRA_LIB) $(LIB)/libc.a $(LIB)/crtn.o
 endif
 
-$(PROGRAMS): %: %.elf
+$(PROGRAMS) $(TEST_ONLY): %: %.elf
 	$(M)strip -o $@ $<
 	$(M)readelf -hl $@ > $@.headers
 	grep -q 'Class:.*ELF32' $@.headers

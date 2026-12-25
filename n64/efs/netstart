@@ -1,12 +1,25 @@
 #!/bin/sh
+if [ "$1" = dhcp ]; then
+    [ -r /etc/config/netif.options ] || exit 0
+    . /etc/config/netif.options
+    [ -n "$if1name" ] || exit 0
+    /usr/etc/ifconfig "$if1name" >/dev/null 2>&1 || exit 0
+    export NTP_SERVER NTP_BACKUP
+    exec /usr/etc/proclaim -e "$if1name"
+fi
+
+# Proclaim passes the interface that acquired this lease, even if the
+# configuration file has since changed.
+ifname=$5
+[ -n "$ifname" ] || exit 1
 if [ "$4" = replace ]; then
     /usr/etc/route -n delete default
 fi
 if [ "$1" = 0.0.0.0 ]; then
-    exec /usr/etc/ifconfig usbn0 0.0.0.0 down
+    exec /usr/etc/ifconfig "$ifname" 0.0.0.0 down
 fi
-/usr/etc/ifconfig usbn0 "$1" netmask "$3" up || exit 1
+/usr/etc/ifconfig "$ifname" "$1" netmask "$3" up || exit 1
 if [ "$2" != 0.0.0.0 ]; then
     /usr/etc/route -n add default "$2" || exit 1
 fi
-/usr/etc/ifconfig usbn0
+/usr/etc/ifconfig "$ifname"

@@ -1,7 +1,7 @@
 /* Read-only, before the first SPI transaction and before CART interrupts. */
 #include "bootenv.h"
 
-char *ip64_environ[7];
+char *ip64_environ[8];
 static struct ip64_bootenv record;
 
 static unsigned
@@ -26,8 +26,8 @@ decode(struct ip64_bootenv *env)
     unsigned char *p = env->payload;
     unsigned i, start, eq, n = be32(env->length_be);
     char *name = 0, *video = 0, *depth = 0, *root = 0;
-    char *rw = 0, *state = 0;
-    unsigned count = 0, state_seen = 0;
+    char *rw = 0, *state = 0, *usb = 0;
+    unsigned count = 0, state_seen = 0, usb_seen = 0;
     if (!prefix(env->magic, IP64_ENV_MAGIC) || n < 2 || n > sizeof(env->payload)
         || p[n-1] || p[n-2] || ip64_env_crc32(p, n) != be32(env->crc32_be))
         return 0;
@@ -40,6 +40,16 @@ decode(struct ip64_bootenv *env)
             ++i;
         }
         if (eq == n || eq == start) return 0;
+        if (prefix(p + start, IP64_ENV_USBMODE)) {
+            const unsigned char *v = p + eq + 1;
+            if (usb_seen++) return 0;
+            /* Never let getargs trim or truncate a value into host mode. */
+            if ((i == eq + 7 && prefix(v, "device")) ||
+                (i == eq + 5 && prefix(v, "host")) ||
+                (i == eq + 4 && prefix(v, "off")))
+                usb = (char *)p + start;
+            continue;
+        }
         if (prefix(p + start, IP64_ENV_INITSTATE)) {
             if (state_seen++) return 0;
             /* Leave the inittab default in effect for other run levels.
@@ -84,6 +94,7 @@ decode(struct ip64_bootenv *env)
     if (root) ip64_environ[count++] = root;
     if (rw) ip64_environ[count++] = rw;
     if (state) ip64_environ[count++] = state;
+    if (usb) ip64_environ[count++] = usb;
     ip64_environ[count] = 0;
     return ip64_environ[0];
 }

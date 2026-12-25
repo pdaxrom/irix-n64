@@ -1,0 +1,81 @@
+--- a/disk/disk.c
++++ b/disk/disk.c
+@@ -8,6 +8,7 @@
+ 
+ /* Common block-disk layer for USB, SD/MMC, IDE and SATA backends. */
+ 
++#ifndef IP64
+ #ifdef DISK_HOST_TEST
+ #include <sys/types.h>
+ #else
+@@ -47,6 +48,7 @@
+ #define DISK_WRITE_DIRTY_WORDS          \
+     (DISK_WRITE_BACK_MAX_SECTORS / DISK_WRITE_DIRTY_WORD_BITS)
+ 
++#endif
+ struct disk_softc {
+     unsigned ds_used;
+     unsigned ds_attached;
+@@ -68,6 +70,7 @@
+     struct disk_table ds_table;
+ };
+ 
++#ifndef IP64
+ struct disk_read_cache {
+     struct disk_softc *dc_owner;
+     disk_sector_t dc_start;
+@@ -523,6 +526,9 @@
+     return error;
+ }
+ 
++#else
++#define disk_zero bzero
++#endif
+ static int
+ disk_gpt_overlap(const struct disk_table *table,
+     const struct disk_partition *part, unsigned count)
+@@ -607,32 +613,30 @@
+ disk_revalidate(struct disk_softc *sc)
+ {
+     unsigned char sector[DISK_SECTOR_SIZE];
+-    struct disk_table table;
++    struct disk_table *table = &sc->ds_table;
+     int error;
+ 
+-    if (!disk_present(sc))
++    if (!sc->ds_ops->dbo_present(sc->ds_arg))
+         return ENXIO;
+     error = sc->ds_ops->dbo_read(sc->ds_arg, 0, 1, sector);
+     if (error != 0)
+         return error;
+     disk_mbr_parse(&sc->ds_mbr, sector, sc->ds_sector_count);
+     if (disk_mbr_is_protective(&sc->ds_mbr)) {
+-        error = disk_gpt_load(sc, 1, &table);
++        error = disk_gpt_load(sc, 1, table);
+         if (error != 0)
+-            error = disk_gpt_load(sc, sc->ds_sector_count - 1u, &table);
+-        if (error == 0) {
+-            sc->ds_table = table;
++            error = disk_gpt_load(sc, sc->ds_sector_count - 1u, table);
++        if (error == 0)
+             return 0;
+-        }
+         disk_zero(&sc->ds_table, sizeof(sc->ds_table));
+-        printf("%s%u: protective MBR, invalid GPT\n",
+-            disk_class_prefix(sc->ds_class), sc->ds_class_unit);
++        printf("umass: protective MBR, invalid GPT\n");
+         return 0;
+     }
+     disk_table_from_mbr(&sc->ds_table, &sc->ds_mbr);
+     return 0;
+ }
+ 
++#ifndef IP64
+ static int
+ disk_region(struct disk_softc *sc, unsigned part_number, disk_sector_t *start,
+     disk_sector_t *sectors)
+@@ -1247,3 +1251,4 @@
+     return disk_wd_bdev_ioctl(dev, cmd, addr, flag);
+ }
+ #endif
++#endif

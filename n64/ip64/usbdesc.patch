@@ -1,0 +1,23 @@
+--- a/usb/usb.h
++++ b/usb/usb.h
+@@ -73,7 +73,8 @@
+     (w)[3] = (uByte)((unsigned int)(v) >> 24); \
+ } while (0)
+ 
+-#define UPACKED __attribute__((__packed__))
++/* IDO o32. All fields in the wire structures have byte alignment. */
++#define UPACKED
+ 
+ typedef struct {
+     uByte bmRequestType;
+--- a/usb/uhub.c
++++ b/usb/uhub.c
+@@ -40,7 +40,7 @@
+ #include <usb/uhub.h>
+ 
+-#ifdef KERNEL
++#if defined(KERNEL) || defined(_KERNEL)
+ #include <sys/types.h>
+ #include <sys/systm.h>
+ #else
+ #include <stdio.h>

@@ -1,0 +1,5 @@
+# Primary DHCP interface. Leave empty to disable automatic configuration.
+if1name=usbn0
+# Used only when DHCP supplies DNS but no time server.
+NTP_SERVER=pool.ntp.org
+NTP_BACKUP=1.pool.ntp.org

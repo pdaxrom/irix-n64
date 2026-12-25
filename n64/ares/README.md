@@ -79,6 +79,127 @@ used by libdragon. The test ends at the wait for hardware reset. It
 does not emulate the subsequent physical NMI, RP2040 execution or real
 flash programming delays.
 
+### USB host test
+
+Run `make -j4 ares-usbhost` on macOS with the minimal and multiuser EFS
+inputs. The kernel reads the selected role from the manager-format SRAM
+record. A [simulated peripheral](stick.hpp) checks USBCTRL and DPRAM
+operations through PI. The test never opens a physical USB device.
+The model waits for the host to enable start-of-frame packets before
+reporting a full-speed attachment. On N64cart v3 with firmware 1.13,
+a directly connected flash drive reported zero speed with only the
+pull-downs enabled. Starting SOF and low-speed keep-alive generation
+before polling made the drive visible through reset and enumeration.
+
+The flash drive uses an 8-byte EP0 to force multiple packets. The replug
+case disconnects during the first descriptor request, returns with a
+64-byte EP0 and boots the multiuser image through UART login. The model
+checks debounce, reset recovery, SET_ADDRESS timing, DATA0/DATA1, status
+directions, and both buffer status halves from
+[RP2040-E4](https://pip-assets.raspberrypi.com/categories/814-rp2040/documents/RP-008371-DS-2-rp2040-datasheet.pdf#page=606).
+Additional boots cover an empty port, STALL, timeout, an oversized
+configuration, a vendor-specific interface and explicit `device` and
+`off` settings. Use `make ares-net` to check default CDC ECM operation.
+
+Five tests put the drive on port 3 of a four-port full-speed hub.
+The model checks the hub descriptor request, port power, status and
+change acknowledgements, reset, address allocation and SET_CONFIGURATION.
+
+* `hub` boots with the drive present.
+* `hubplug` starts empty and delivers three interrupt IN reports for
+  insertion, removal and reinsertion. It checks the interval, DATA toggle
+  and rearming of the periodic endpoint. Both this case and `replug`
+  require a multiuser UART login without Proclaim when the configured
+  network interface is absent.
+* `hubcycle` disconnects the entire hub with its periodic transfer pending,
+  checks that the hardware slot is released and reconnects both devices.
+* `hubrw` boots a dedicated test EFS. The [IRIX test](../tests/umass.c)
+  verifies the initial contents and raw alignment and capacity checks.
+  It writes three sectors at LBA 273 through `/hw/rdisk/usb0` and eight
+  sectors at LBA 1024 through `/hw/disk/usb0` with `O_SYNC`. After a
+  hub unplug and replug of the drive, the original descriptor must fail
+  with `ENXIO`. Fresh descriptors read both patterns back through the
+  opposite interfaces. A further 129 KiB raw read ends at the last
+  sector. The model checks the split into 256 and 2 sectors, and the
+  guest checks every byte and the following EOF.
+* `hubfail` rejects the first WRITE(10) with a failed command status
+  wrapper. The guest checks for `EIO` and unchanged data before retrying.
+
+Run the last two cases with `make -j4 ares-umass`. The test program is
+installed only in `out/macos-efs/usb-test.efs`. The [SCSI target](umass.hpp)
+uses a separate 4 MiB memory image with a volatile write-back cache.
+Only SYNCHRONIZE CACHE(10) commits data. Reattaching discards the cache.
+The model validates the Bulk-Only command wrappers, endpoint toggles,
+sector ranges, both flushes and every byte of the disk after the test.
+Bulk completions have a synthetic delay, including a longer wait for
+cache synchronization in `hubfail`.
+
+Inspect `out/ip64-ares/<image>-usbh-*.log` and the matching `.trace`.
+These are synthetic descriptor values from the flash case.
+
+```text
+umass0: ARES USB FLASH 1.00, SCSI/Bulk-Only LUN 0, cache=write-back
+umass: /hw/disk/usb0 /hw/rdisk/usb0 sectors=8192 bytes=512
+usb0: addr 1 vid=1234 pid=abcd USB=200 EP0=8 configs=1
+usb0: config 1 bytes=32 interfaces=1
+usb0: interface 0 class=8/6/50
+usb0: endpoint 83 type=2 maxpacket=64
+usb0: endpoint 2 type=2 maxpacket=64
+usb0: mass storage SCSI bulk-only IN=83 OUT=2
+```
+
+With the hub, look for these additional lines.
+
+```text
+uhub0: 4 ports, full-speed hub addr=1, powered
+uhub0: port3 device attached speed=full addr=2 vendor=1234 product=abcd
+```
+
+The model checks the programmed transactions. Physical bus reset timing,
+signalling, power and cable compatibility need a
+[hardware test](../ip64/bootenv.md#usb-mode).
+
+### USB partitions and filesystems
+
+```sh
+make -j4 ares-volumes
+make -j4 IRIX65=1 ares-sdk-volumes
+```
+
+The first target also runs as part of `ares-usbhost`. The [volume
+rules](volumes.mk) build the ReBSD host tools and create a 47 MiB
+[test disk](volumes.h) on hub port 3. The disk holds FAT32, EFS,
+dedicated swap and FAT16 partitions. Three boots test the MBR, a GPT
+converted from that MBR and the backup GPT with a damaged primary header.
+All writes go to disposable emulated media.
+
+The [guest program](../tests/volumes.c) checks raw partition bounds and
+mounts all three filesystems together. It creates files, appends data
+across cluster boundaries and checks VFAT directory entries, distinct
+8.3 aliases, rename and deletion. Names include Cyrillic, a UTF-16
+surrogate pair and a 255-byte component. A child with UID 100 moves
+files and nested directories on each FAT volume, changes case and
+replaces an open file while retaining access to its old contents.
+The tests check parent links, directory cycle rejection, cross-volume
+errors and the effect of a group write mask on two different callers.
+After unmounting, the guest
+adds and removes the 4 MiB swap partition with `swapctl`. The MBR case
+also touches 1280 pages, checks their contents in reverse order and
+requires SCSI reads and writes in the swap partition.
+
+The hub then disconnects and reattaches the drive. The guest opens
+fresh devices, mounts read-only and verifies the names and file data.
+The host checks both exported FAT volumes with `fsck.fat -n` and reads
+`/irix.txt` from the EFS partition with `efscat`. See
+`out/ip64-ares/<image>-usbh-{mbr,gpt,gptbackup}.{log,trace}` and
+`out/ip64-ares/volumes/`.
+
+The second target logs into the multiuser SDK image over UART. It uses
+the [default and private mounts](../ip64/usb-storage.md#fat-permissions-and-rename)
+on GPT, runs `mkdir` and `mv` as `user`, lists USB swap alongside zram
+and checks file contents after reconnect. Its log is
+`out/ip64-ares/irix-dev65-usbh-shell.log` with `IRIX65=1`.
+
 ### USB control transfers
 
 Mode U uses a [scripted USB host](usb.hpp) and models the cartridge control latch, the RP2040 register aliases, the byte swap option, DPRAM and a shared interrupt with the UART. The host resets the bus, reads the device descriptor, assigns address 5 and fetches the configuration header, the 79-byte configuration in two packets and the UTF-16 MAC string. It selects configuration 1, sets the directed and broadcast packet filter and reads the link and speed notifications on EP3. The test checks 24 events, including the delayed address change, endpoint controls and completion interrupts. The timing is synthetic. No traffic leaves the emulator.

@@ -152,7 +152,11 @@ void add_ioboard(void)
             add_to_inventory(INV_DISK, INV_IP64_FLASH, 0, 0, ip64_rom_size);
     }
 }
-void init_all_devices(void) { usbnattach(0); }
+void init_all_devices(void)
+{
+    usbnattach(0);
+    if (ip64_usb_host) ip64_usbh_attach();
+}
 void set_leds(int led) {}
 void reset_leds(void) {}
 void bump_leds(void) {}
@@ -183,9 +187,10 @@ ip64_stop(int restart)
     *(volatile unsigned *)0xa430000cu = 0x555;
     /* IRIX mdboot runs here after the final filesystem sync. The IPL3
      * handoff uses the same ROM mapping and TV standard as cold boot. */
-    if (n64_usb_active && !panicstr) {
+    if ((n64_usb_active || ip64_usb_host) && !panicstr) {
         n64cart_usb_shutdown();
         n64_usb_active = 0;
+        ip64_usb_host = 0;
     }
     if (n64_caps & CAP_IRQ) n64_uart_control(0);
     idle = ip64_flash_idle();

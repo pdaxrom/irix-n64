@@ -18,7 +18,9 @@ root. The 13 MiB EFS (read-only by default) contains the matching unstripped `/u
 so keep the pair together. EFS stays on flash. The kernel allocates
 pages for [writable /var](../README.md#writable-var) as needed.
 
-The image defaults to IRIX run level 2 and starts Proclaim for `usbn0`.
+The image defaults to IRIX run level 2. [Network startup](../efs/netstart)
+starts Proclaim when the [configured interface](../efs/netif.options)
+is present. The default is `usbn0`.
 [Inittab](../efs/multi/inittab) starts two independent sessions through
 the SGI `suattr`, `getty` and `/usr/lib/iaf/scheme` login program.
 The two lines have separate STREAMS queues, termio settings and controlling

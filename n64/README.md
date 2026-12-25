@@ -69,8 +69,36 @@ The [Indy build](ip64/build) creates a private tree in `~/irix657m-o32/ip64` wit
 The [ROM build](Makefile) uses the unmodified libdragon IPL3 header. Both the ROM and cartridge kit targets verify `80 37 12 40` (PI Domain 1 pulse width `0x12`).
 
 * **UART** uses 115200 8N1. The driver reads CART_ID at 0x1fd01030 and HW_CAPS at 0x1fd01034. It checks TX_FREE before each byte. The 4 KiB TX ring and TXIM service live in the cartridge firmware. RX interrupts use a 256-byte software ring, drain at most 64 bytes per interrupt and acknowledge by rewriting UART_CTRL with IRQ_EN and the old QUIET bit. Overflow drops bytes and increments `n64_rx_drops`. Early output uses bounded polling. The [STREAMS driver](ip64/cartuart.c) passes received data to the IRIX line discipline. It queues unsent bytes until TX_FREE returns.
-* **Root storage** defaults to `root=romfs://irix.efs` with read-only EFS. Set `root` in the [SRAM environment](ip64/bootenv.md) to select another MISC file. Supply an EFS partition image with its superblock at byte 512. Keep the SGI volume header outside the file. The [reader](ip64/romfs.c) checks the length, sector chain, terminating self-link and EFS magic before publishing the size. A 2 KiB table holds every 4 KiB sector number for images up to 4 MiB. This removes flash map reads into the process stack during file I/O. Larger images index every 32nd sector and follow links between entries. Data always goes directly to the caller’s buffer. [SPI transactions](ip64/flash.c) read up to 256 bytes while holding PI and restore quad mode. The [block driver](ip64/romdisk.c) registers `/hw/disk/root`. The [ROMFS mount](ip64/romfs.md) provides file access at `/romfs` and locks the selected image. `rootrw=1` requests writes through EFS. The root image must contain an empty /hw directory for the hwgfs mount. An absent or rejected image stops startup before vfs_mountroot. The minimal and network roots also need a `/var` directory. IP64 has no swap partition.
+* **Root storage** defaults to `root=romfs://irix.efs` with read-only EFS. Set `root` in the [SRAM environment](ip64/bootenv.md) to select another MISC file. Supply an EFS partition image with its superblock at byte 512. Keep the SGI volume header outside the file. The [reader](ip64/romfs.c) checks the length, sector chain, terminating self-link and EFS magic before publishing the size. A 2 KiB table holds every 4 KiB sector number for images up to 4 MiB. This removes flash map reads into the process stack during file I/O. Larger images index every 32nd sector and follow links between entries. Data always goes directly to the caller’s buffer. [SPI transactions](ip64/flash.c) read up to 256 bytes while holding PI and restore quad mode. The [block driver](ip64/romdisk.c) registers `/hw/disk/root`. The [ROMFS mount](ip64/romfs.md) provides file access at `/romfs` and locks the selected image. `rootrw=1` requests writes through EFS. The root image must contain an empty /hw directory for the hwgfs mount. An absent or rejected image stops startup before vfs_mountroot. The minimal and network roots also need a `/var` directory. Boot requires no swap partition.
 * **USB networking** uses the ReBSD CDC ECM transport from `sys/mips/n64/n64cart_usbnet.c` (tested source revision 3d527db9). [The adaptation](ip64/usbecm.patch) selects ECM and connects the PI and interrupt functions. [The IRIX adapter](ip64/usbn.c) uses ether_attach, mbufs and deferred receive delivery. USB and UART share CART/IP3. Early code starts the USB controller on capable boards. The device initialization path calls usbnattach when the transport is active. The [ares network test](ares/README.md#usb-network-test) exercises `ifconfig`, `ping`, `route` and Proclaim against an isolated peer. On a physical 8 MiB N64, `usbn0` exchanged ICMP with the Mac Internet Sharing bridge in both directions, including 1500-byte IP packets. The kernel dedicates the USB controller to ECM during the session.
+
+* **USB host** is an opt-in [SRAM setting](ip64/bootenv.md#usb-mode).
+  Both build paths stage the ReBSD `sys/usb` core, descriptor parser, task
+  queue, hub driver, `umass`, Bulk-Only transport and disk interface
+  header from `$(REBSD)` under `out/usbh/` (tested at
+  `da32076f`). The [IP64 host controller driver](ip64/usbhost.c) shares
+  the ECM driver's PI accessors. An IRIX service thread runs the ReBSD
+  task queue, polls the root port and collects hub change reports from the
+  RP2040 interrupt IN endpoints. The thread releases PI before sleeping or
+  calling back into the USB core. Only host mode allocates the core and
+  starts the thread.
+
+  The [IRIX disk driver](ip64/usbdisk.c) queues strategy requests from
+  the buffer cache and raw `biophysio` on this same thread. It serializes
+  SCSI commands with hub exploration on the shared RP2040 EPX endpoint.
+  The [ReBSD adaptation](ip64/umass.patch) keeps the upstream SCSI and
+  Bulk-Only code. ReBSD splits large transfers at 128 KiB and requests
+  a cache flush for write-back devices after each successful strategy
+  write. On disconnect, queued requests fail, the buffer cache is
+  invalidated and the hardware graph nodes are removed. Reattaching
+  creates fresh nodes. See the [ares tests](ares/README.md#usb-host-test).
+
+  The [partition scanner](ip64/partition.patch) uses ReBSD's MBR and
+  GPT code. Each partition has its own raw and block devices. The
+  [IRIX FAT driver](ip64/fat.c) uses the ReBSD FAT16 and FAT32 core
+  with [VFAT name creation](ip64/vfat.h). IRIX EFS and the swap manager
+  can use separate partitions on the same drive. See [USB storage](ip64/usb-storage.md)
+  for mount commands, limits and removal instructions.
 
 ### Shutdown and warm restart
 
@@ -233,7 +261,9 @@ code](ip64/varcomp.h) with `/var` and has its own page pool. Its payload
 starts at zero. Empty blocks use no storage. The driver packs the other
 blocks into 256-byte units and returns unused 4 KiB pages to the kernel.
 The index and kernel code take space even when the pool is empty.
-Compression costs CPU time during page-out. No swap traffic goes to flash.
+Compression costs CPU time during page-out. By default all swap traffic
+stays in RAM. You can add a [USB swap partition](ip64/usb-storage.md#additional-swap)
+at a lower priority.
 
 On the development images, `swap -l` shows logical space in 512-byte
 blocks. Incompressible pages can exhaust the RAM limit while logical

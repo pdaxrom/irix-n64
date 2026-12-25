@@ -1,0 +1,299 @@
+--- a/fs/fat/fat_vfs.c
++++ b/fs/fat/fat_vfs.c
+@@ -8,6 +8,7 @@
+ 
+ /* FAT16/FAT32 VFS glue.  The backing store is any block device. */
+ 
++#ifndef IP64
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <sys/todr.h>
+@@ -27,6 +28,7 @@
+ #include <sys/ioctl.h>
+ #include <sys/errno.h>
+ 
++#endif
+ #include <fs/fat/fat.h>
+ 
+ #define FAT_FILE_INO_BASE           16u
+@@ -42,6 +44,8 @@
+ static const unsigned char fat_dotdot_name[] = "..         ";
+ 
+ struct fat_mount {
++    struct fat_lfn *fm_lfn;
++    char fm_name[MAXNAMLEN + 1];
+     int fm_used;
+     int fm_read_only;
+     struct mount *fm_mount;
+@@ -57,6 +61,8 @@
+     unsigned fl_checksum;
+     unsigned fl_expected;
+     int fl_valid;
++    unsigned fl_count;
++    unsigned fl_slots[(FAT_LFN_CHARS + 12u) / 13u];
+ };
+ 
+ typedef int (*fat_scan_fn)(struct fat_mount *, const unsigned char *,
+@@ -77,8 +83,10 @@
+     int ff_found;
+ };
+ 
++#ifndef IP64
+ static struct fat_mount fat_mounts[NMOUNT];
+ 
++#endif
+ static void
+ fat_zero(void *vptr, size_t length)
+ {
+@@ -89,6 +97,7 @@
+         *ptr++ = 0;
+ }
+ 
++#ifndef IP64
+ void
+ fatattach(int unit)
+ {
+@@ -108,6 +117,17 @@
+     return (struct fat_mount *)mp->m_data;
+ }
+ 
++#else
++struct inode {
++    struct fat_mount *volume;
++    struct inode *i_saved;
++    ino_t i_number;
++    off_t i_size;
++    unsigned i_mode;
++    unsigned i_addr[1];
++};
++#define fat_mount_from_inode(ip) ((ip)->volume)
++#endif
+ static int
+ fat_sector_get(struct fat_mount *fmp, unsigned sector, struct buf **bpp,
+     unsigned char **datap)
+@@ -119,7 +139,7 @@
+     if (fmp == 0 || bpp == 0 || datap == 0 ||
+         sector >= fmp->fm_volume.fv_total_sectors)
+         return EIO;
+-    bp = bread(fmp->fm_dev, (daddr_t)(sector >> 1));
++    bp = bread(fmp->fm_dev, (daddr_t)sector, 1);
+     if ((bp->b_flags & B_ERROR) != 0) {
+         brelse(bp);
+         return EIO;
+@@ -128,21 +148,20 @@
+         brelse(bp);
+         return EIO;
+     }
+-    offset = (sector & 1u) * FAT_SECTOR_SIZE;
++    offset = 0;
+     available = bp->b_bcount - bp->b_resid;
+     if (available < offset + FAT_SECTOR_SIZE) {
+         brelse(bp);
+         return EIO;
+     }
+     *bpp = bp;
+-    *datap = (unsigned char *)bp->b_addr + offset;
++    *datap = (unsigned char *)bp->b_un.b_addr + offset;
+     return 0;
+ }
+ 
+ static int
+ fat_buffer_write(struct fat_mount *fmp, struct buf *bp)
+ {
+-    int error;
+ 
+     if (bp == 0)
+         return EINVAL;
+@@ -150,9 +169,7 @@
+         brelse(bp);
+         return EROFS;
+     }
+-    bwrite(bp);
+-    error = geterror(bp);
+-    return error;
++    return bwrite(bp);
+ }
+ 
+ static int
+@@ -421,6 +438,7 @@
+     return (unsigned)data[0] | ((unsigned)data[1] << 8);
+ }
+ 
++#ifndef IP64
+ static time_t
+ fat_timestamp(unsigned date, unsigned clock)
+ {
+@@ -450,6 +468,7 @@
+     return seconds + adjustment;
+ }
+ 
++#endif
+ static void
+ fat_lfn_store(struct fat_lfn *lfn, const unsigned char *entry,
+     unsigned ordinal)
+@@ -517,6 +536,13 @@
+             return EINVAL;
+         name[length++] = (char)(0xc0u | (value >> 6));
+         name[length++] = (char)(0x80u | (value & 0x3fu));
++    } else if (value > 0xffffu) {
++        if (length + 4u > MAXNAMLEN || value > 0x10ffffu)
++            return EINVAL;
++        name[length++] = (char)(0xf0u | (value >> 18));
++        name[length++] = (char)(0x80u | ((value >> 12) & 0x3fu));
++        name[length++] = (char)(0x80u | ((value >> 6) & 0x3fu));
++        name[length++] = (char)(0x80u | (value & 0x3fu));
+     } else {
+         if (value >= 0xd800u && value <= 0xdfffu)
+             return EINVAL;
+@@ -546,7 +572,12 @@
+         value = lfn->fl_chars[i];
+         if (value == 0 || value == 0xffffu)
+             break;
+-        if (fat_utf8_put(name, &length, value))
++        if (value >= 0xd800u && value <= 0xdbffu) {
++            if (++i > FAT_LFN_CHARS || (lfn->fl_chars[i] & 0xfc00u) != 0xdc00u)
++                return EINVAL;
++            value = 0x10000u + ((value - 0xd800u) << 10) + (lfn->fl_chars[i] & 1023u);
++        }
++        if (value == '/' || fat_utf8_put(name, &length, value))
+             return EINVAL;
+     }
+     if (length == 0)
+@@ -563,7 +594,7 @@
+     struct buf *bp;
+     unsigned char *data;
+     const unsigned char *entry;
+-    char name[MAXNAMLEN + 1];
++    char *name = fmp->fm_name;
+     unsigned length;
+     unsigned slot;
+     int error;
+@@ -583,6 +614,8 @@
+         }
+         if (entry[11] == FAT_ATTR_LONG_NAME) {
+             fat_lfn_add(lfn, entry);
++            if (lfn->fl_valid)
++                lfn->fl_slots[lfn->fl_count++] = sector * FAT_DIRENTS_PER_SECTOR + slot;
+             continue;
+         }
+         if (!fat_dirent_is_visible(entry)) {
+@@ -590,7 +623,8 @@
+             continue;
+         }
+         if (fat_lfn_name(lfn, entry, name, &length) != 0) {
+-            error = fat_short_name(entry, name, sizeof(name));
++            lfn->fl_count = 0;
++            error = fat_short_name(entry, name, MAXNAMLEN + 1);
+             if (error < 0) {
+                 fat_lfn_reset(lfn);
+                 continue;
+@@ -610,7 +644,7 @@
+ fat_scan_directory(struct fat_mount *fmp, ino_t ino, fat_scan_fn callback,
+     void *arg)
+ {
+-    struct fat_lfn lfn;
++    struct fat_lfn *lfn = fmp->fm_lfn;
+     unsigned cluster;
+     unsigned sector;
+     unsigned next;
+@@ -619,12 +653,12 @@
+     int ended;
+     int error;
+ 
+-    fat_lfn_reset(&lfn);
++    fat_lfn_reset(lfn);
+     ended = 0;
+     if (ino == ROOTINO && fmp->fm_volume.fv_type == FAT_TYPE_16) {
+         for (i = 0; i < fmp->fm_volume.fv_root_dir_sectors; ++i) {
+             error = fat_scan_sector(fmp,
+-                fmp->fm_volume.fv_root_dir_start + i, &lfn,
++                fmp->fm_volume.fv_root_dir_start + i, lfn,
+                 callback, arg, &ended);
+             if (error || ended)
+                 return error;
+@@ -642,7 +676,7 @@
+             return EIO;
+         sector = fat_cluster_first_sector(&fmp->fm_volume, cluster);
+         for (i = 0; i < fmp->fm_volume.fv_sectors_per_cluster; ++i) {
+-            error = fat_scan_sector(fmp, sector + i, &lfn,
++            error = fat_scan_sector(fmp, sector + i, lfn,
+                 callback, arg, &ended);
+             if (error || ended)
+                 return error;
+@@ -716,6 +750,11 @@
+     if (ip->i_size < 0 ||
+         (unsigned long long)ip->i_size > 0xffffffffULL)
+         return EFBIG;
++    /* An open, displaced file has no directory slot left to update. */
++    if (ip->i_saved) {
++        *ip->i_saved = *ip;
++        return 0;
++    }
+     error = fat_file_location(ip->i_number, &sector, &slot);
+     if (error)
+         return error;
+@@ -1229,6 +1268,7 @@
+     return 0;
+ }
+ 
++#ifndef IP64
+ static int
+ fat_pad_dirblock(struct fat_dir_build *build, unsigned count)
+ {
+@@ -1482,6 +1522,7 @@
+     return 0;
+ }
+ 
++#endif
+ static int
+ fat_read_file(struct inode *ip, struct uio *uio)
+ {
+@@ -1533,7 +1574,7 @@
+         error = fat_sector_get(fmp, sector, &bp, &data);
+         if (error)
+             return error;
+-        error = uiomove((caddr_t)data + offset, n, uio);
++        error = uiomove((caddr_t)data + offset, n, UIO_READ, uio);
+         brelse(bp);
+         if (error)
+             return error;
+@@ -1608,21 +1649,19 @@
+         sector = fat_cluster_first_sector(&fmp->fm_volume, cluster) +
+             within / FAT_SECTOR_SIZE;
+         offset = within & (FAT_SECTOR_SIZE - 1u);
+-        if (offset == 0 && (sector & 1u) == 0 &&
+-            uio->uio_resid >= DEV_BSIZE &&
+-            cluster_bytes - within >= DEV_BSIZE) {
++        if (offset == 0 && uio->uio_resid >= FAT_SECTOR_SIZE) {
+             /* The whole native buffer is replaced; do not read it first. */
+-            bp = getblk(fmp->fm_dev, (daddr_t)(sector >> 1));
+-            data = (unsigned char *)bp->b_addr;
++            bp = getblk(fmp->fm_dev, (daddr_t)sector, 1);
++            data = (unsigned char *)bp->b_un.b_addr;
+             bp->b_resid = 0;
+-            n = DEV_BSIZE;
++            n = FAT_SECTOR_SIZE;
+         } else {
+             n = MIN((u_int)(FAT_SECTOR_SIZE - offset), uio->uio_resid);
+             error = fat_sector_get(fmp, sector, &bp, &data);
+             if (error)
+                 break;
+         }
+-        error = uiomove((caddr_t)data + offset, n, uio);
++        error = uiomove((caddr_t)data + offset, n, UIO_WRITE, uio);
+         if (error) {
+             brelse(bp);
+             break;
+@@ -1772,6 +1811,7 @@
+     return fat_chain_free(fmp, tail);
+ }
+ 
++#ifndef IP64
+ static int
+ fat_rwip(struct inode *ip, struct uio *uio, int ioflag)
+ {
+@@ -2226,3 +2266,4 @@
+     fat_namematch,
+     VFSOPS_BLOCK_DEVICE,
+ };
++#endif

@@ -1,7 +1,7 @@
 VERSION: 3
 NOPROBE: 1
 KERNEL: kernel
-INCLUDE: romdisk, cartuart, joy, romfsdrv
+INCLUDE: romdisk, usbdisk, cartuart, joy, romfsdrv, fat
 USE: capability, eag, acl, acl_hwg
 USE: uds, bsd, socket, ip_mroute, if_sw, ipfilter
 INCLUDE: nolocks, numa, os, disp, mem, zero, sharena, ksync, kmem

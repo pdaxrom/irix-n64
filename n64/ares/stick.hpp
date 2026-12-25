@@ -1,0 +1,358 @@
+// Synthetic full-speed root peripheral, optionally a hub with a flash
+// drive on a downstream port. Only the guest chooses bus addresses and
+// initiates transactions.
+#include "umass.hpp"
+struct USBStick {
+  USBMedium medium;
+  bool rw = false, cycle = false;
+  std::string scenario;
+  unsigned transactions = 0, resets = 0, complete = 0, polls = 0, aborts = 0;
+  unsigned packet = 8, pid = 1, offset = 0, length = 0;
+  bool present = false, unplugged = false, hub = false;
+  enum { Setup, Data, Status } phase = Setup;
+  u64 connectedAt = 0, resetAt = 0, bulkAt = 0;
+  static constexpr u64 ms = 93750;
+  struct Peripheral {
+    unsigned address = 0, step = 0;
+    u64 addressAt = 0;
+  } root, child;
+  Peripheral *target = nullptr;
+  const u8 *payload = nullptr;
+  u8 device[18] = {18,1,0x00,0x02,0,0,0,8,0x34,0x12,0xcd,0xab,0,1,0,0,0,1};
+  u8 config[32] = {
+    9,2,32,0,1,1,0,0x80,50,
+    9,4,0,0,2,8,6,0x50,0,
+    7,5,0x83,2,64,0,0,
+    7,5,0x02,2,64,0,0
+  };
+
+  const u8 hubDevice[18] = {18,1,0x10,1,9,0,0,64,0x11,0x11,0x22,0x22,0,1,0,0,0,1};
+  const u8 hubConfig[25] = {
+    9,2,25,0,1,1,0,0xc0,0,
+    9,4,0,0,1,9,0,0,0,
+    7,5,0x81,3,1,0,12
+  };
+  const u8 hubDesc[9] = {9,0x29,4,1,0,1,0,0,0xff};
+  u8 portStatus[4]{};
+  unsigned power = 0, change = 0, scans = 0, notifications = 0, portResets = 0;
+  bool described = false, inserted = false, enabled = false, armed = false;
+  static constexpr unsigned port = 3;
+  u64 childResetAt = 0, scanAt = 0;
+
+  void init() {
+    scenario = std::getenv("IP64_STICK") ? std::getenv("IP64_STICK") : "flash";
+    medium.reject = scenario == "hubfail";
+    if (scenario == "mbr" || scenario == "gpt" || scenario == "gptbackup" || scenario == "shell")
+      medium.partitions();
+    rw = scenario == "hubrw" || medium.reject || medium.directory;
+    if (rw || scenario == "hub" || scenario == "hubplug" || scenario == "hubcycle") {
+      hub = true;
+      inserted = scenario != "hubplug";
+      change = inserted ? 1 : 0;
+    } else if (scenario == "invalid") config[2] = 0xff, config[3] = 0xff;
+    else if (scenario == "other") config[14] = 0xff;
+    else if (scenario != "flash" && scenario != "replug" && scenario != "empty" &&
+             scenario != "timeout" && scenario != "stall") fail("Unknown USB peripheral");
+  }
+
+  // Run the installed administration tools from the SDK root. Each
+  // command finishes before the next line is entered on the guest UART.
+  std::string shell(unsigned step) {
+    static const char* commands[] = {
+      "mkdir /var/a /var/b /var/c",
+      "mount -t fat /hw/disk/usb0p1 /var/a && mount -t fat -o uid=100,gid=100,umask=077 /hw/disk/usb0p4 /var/b",
+      "mount -t efs /hw/disk/usb0p2 /var/c && df -k",
+      "su user -c 'whoami && mkdir /var/a/upload /var/b/upload && echo IRIX32 >/var/a/tmp && echo IRIX16 >/var/b/tmp'",
+      "su user -c 'mv /var/a/tmp \"/var/a/upload/Long file name.txt\" && mv /var/b/tmp \"/var/b/upload/Long file name.txt\"'",
+      "ls -ld /var/a/upload /var/b/upload",
+      "umount /var/b && mount -t fat -o umask=022 /hw/disk/usb0p4 /var/b",
+      "su user -c 'test -r /var/b/upload && test ! -w /var/b/upload && echo FAT-MASK-OK'",
+      "echo IP64-USB >/var/c/irix.txt && sync",
+      "umount /var/a && umount /var/b && umount /var/c",
+      "swap -a -p 1 /hw/disk/usb0p3 && swap -l && swap -d /hw/disk/usb0p3",
+      "echo UMASS-REPLUG && sleep 2",
+      "mount -r -t fat /hw/disk/usb0p1 /var/a && mount -r -t fat /hw/disk/usb0p4 /var/b",
+      "mount -r -t efs /hw/disk/usb0p2 /var/c",
+      "cat '/var/a/upload/Long file name.txt' '/var/b/upload/Long file name.txt' /var/c/irix.txt",
+      "umount /var/a && umount /var/b && umount /var/c && cat /etc/mtab && echo ARES-DONE"
+    };
+    if (step >= sizeof commands / sizeof *commands) fail("USB shell test overrun");
+    return std::string(commands[step]) + " || echo UMASS-FAILED\r";
+  }
+
+  // One report per completed port scan. Alternate insert, remove, insert.
+  // A driver which only scans at power-up cannot pass this test.
+  void interrupt(CartUSB& usb) {
+    auto& r = usb.regs;
+    auto& ram = usb.ram;
+    if (!(r[0x54/4] & 2)) return;
+    auto& buf = ram[0x88/4];
+    if (!(buf & 0x400)) return;
+    const auto ctrl = ram[8/4], addr = ctrl & 0xffff;
+    if (power != 0x1e || r[1] != (0x10000 | root.address) ||
+        (ctrl & 0xffff0000) != 0xac0b0000 || addr < 0x1c0 || addr >= sizeof usb.ram ||
+        (addr & 63) || buf != (0x4401 | ((notifications & 1) << 13)))
+      fail("Bad periodic hub endpoint, interval, buffer or toggle");
+    armed = true;
+    if (phase != Setup || scans <= notifications) return;
+    if (rw) {
+      if (!cycle || notifications == 2) return;
+      if (!notifications) {
+        if (medium.dirty || (medium.directory ? !medium.flushes : medium.flushes != 2))
+          fail("Write returned before flush");
+        medium.changed = true;
+      }
+    } else if (scenario != "hubplug" || notifications == 3) return;
+    if (change || (inserted && child.step != 6)) fail("Unfinished hub scan");
+    inserted = !inserted;
+    enabled = false;
+    change = 1;
+    ram[addr/4] = 1u << port;
+    buf = (buf & ~0x400u) | 0x8000;
+    r[0x5c/4] |= 4; // RP2040-E3: the periodic selector must be ignored.
+    r[0x58/4] |= 4;
+    ++notifications;
+    armed = false;
+  }
+
+  void classRequest(unsigned request, unsigned value, unsigned index) {
+    if (request == 0x06a0 && value == 0x2900 && !index && length == sizeof hubDesc) {
+      described = true;
+      payload = hubDesc;
+      return;
+    }
+    if (!described || !index || index > hubDesc[2]) fail("Bad hub port or descriptor");
+    if (request == 0x0323 && value == 8 && !length) {
+      power |= 1u << index;
+      return;
+    }
+    if (power != 0x1e) fail("Hub not powered");
+    if (request == 0xa3 && !value && length == sizeof portStatus) {
+      portStatus[0] = index == port ? unsigned(inserted) | (enabled ? 2 : 0) : 0;
+      portStatus[1] = 1;
+      portStatus[2] = index == port ? change : 0;
+      payload = portStatus;
+      return;
+    }
+    if (index != port || length) fail("Bad port feature request");
+    if (request == 0x0123 && (value == 16 || value == 20) && (change & (1u << (value - 16)))) {
+      change &= ~(1u << (value - 16));
+    } else if (request == 0x0323 && value == 4 && inserted && !change) {
+      child = {};
+      ++portResets;
+      enabled = true;
+      childResetAt = n::cpu.profile.cpuCycles;
+      change = 0x10;
+    } else fail("Unexpected hub port feature");
+  }
+
+  void setup(CartUSB& usb, u64 now) {
+    unsigned address = usb.regs[0], request = usb.ram[0], index = usb.ram[1] & 0xffff;
+    length = usb.ram[1] >> 16;
+    bool downstream = hub && root.address && address != root.address;
+    bool isHub = hub && !downstream;
+    if (downstream && (!enabled || change || now - childResetAt < 10*ms))
+      fail("Downstream request before port reset and recovery");
+    target = downstream ? &child : &root;
+    if (address != target->address || (address && now - target->addressAt < 2*ms))
+      fail("Wrong USB target address or recovery interval");
+    packet = isHub ? hubDevice[7] : device[7];
+    offset = 0;
+    pid = 1;
+    payload = nullptr;
+    unsigned step = target->step;
+    if (step < 6) {
+      unsigned next = downstream ? 2 : 1;
+      const unsigned req[] = {0x01000680,(next << 16) | 0x0500,0x01000680,
+                              0x02000680,0x02000680,0x00010900};
+      const unsigned len[] = {8,0,18,9,isHub ? 25u : 32u,0};
+      if (request != req[step] || index || length != len[step]) fail("Unexpected USB setup packet");
+      payload = step < 3 ? (isHub ? hubDevice : device) : (isHub ? hubConfig : config);
+    } else if (isHub) {
+      classRequest(request & 0xffff, request >> 16, index);
+    } else if (request == 0xfea1 && !index && length == 1) {
+      ++medium.luns;
+      payload = &medium.lun;
+    } else fail("Unexpected request to configured device");
+  }
+
+  void finish(CartUSB& usb, u64 now) {
+    if (target->step == 1) {
+      target->address = usb.ram[0] >> 16;
+      target->addressAt = now;
+    }
+    if (target->step < 6) {
+      if (++target->step == 6 && (!hub || target == &child)) {
+        ++complete;
+        medium.attach();
+      }
+    } else if (usb.ram[0] == 0xa3 && (usb.ram[1] & 0xffff) == hubDesc[2]) {
+      ++scans;
+      scanAt = now;
+    }
+    phase = Setup;
+  }
+
+  // Sample attachment at the root port. Leave a device disconnected for
+  // several polls after pulling it during the first device descriptor.
+  void sample(CartUSB& usb) {
+    auto& r = usb.regs;
+    if (r[0x40/4] != 3) fail("Root port polled without HOST_NDEVICE");
+    if (bulkAt && n::cpu.profile.cpuCycles >= bulkAt) {
+      r[0x58/4] |= 1;
+      r[0x50/4] |= 0x40000;
+      bulkAt = 0;
+    }
+    ++polls;
+    if (hub && present) interrupt(usb);
+    if (scenario == "empty") return;
+    // On N64cart a full-speed drive did not register with just the
+    // pull-downs enabled. Do not announce it until the host starts SOF.
+    if (!present && !(r[CartUSB::sie/4] & 0x200)) return;
+    if (!present && (!unplugged || polls >= 3)) {
+      if (hub && unplugged) {
+        if (r[0x54/4] || usb.ram[8/4] || usb.ram[0x88/4])
+          fail("Detached hub still owns a periodic slot");
+        power = 0;
+        described = enabled = armed = false;
+        change = 1;
+      }
+      present = true;
+      connectedAt = n::cpu.profile.cpuCycles;
+      r[0x50/4] |= 0x200;
+      r[0x8c/4] |= 1;
+    } else if (!unplugged && ((scenario == "replug" && phase == Data) ||
+               (scenario == "hubcycle" && armed && scans == 1 &&
+                n::cpu.profile.cpuCycles - scanAt > 10*ms))) {
+      present = false;
+      unplugged = true;
+      polls = 0;
+      r[0x50/4] = 0;
+      r[0x8c/4] |= 1;
+      if (!hub) device[7] = 64;
+    }
+  }
+
+  void write(CartUSB& usb, unsigned pa, unsigned value) {
+    auto& r = usb.regs;
+    auto& ram = usb.ram;
+    if (pa == USB_CTRL) {
+      if (value & ~1u) fail("Host enabled ECM interrupts or byte swap");
+      usb.write(pa, value);
+      return;
+    }
+    if (pa == CartUSB::regBase + 0x50) {
+      if (value & 0x300) r[0x8c/4] &= ~1u;
+      r[0x50/4] &= ~(value & ~0x300u);
+      return;
+    }
+    if (pa == CartUSB::regBase + 0x58) {
+      r[0x58/4] &= ~value;
+      return;
+    }
+    if (pa == CartUSB::ramBase + 0x80 && (value & 0x400) &&
+        ram[0x80/4] != (value & ~0x400u)) fail("EPX ownership published too early");
+    unsigned prev = r[0x4c/4];
+    usb.write(pa, value);
+    if (pa != CartUSB::regBase + 0x4c) return;
+    if (r[0x40/4] != 3 || r[0x74/4] != 9 || r[0x78/4] != 12 ||
+        !(value & 0x8000) || (value & 0x10000)) fail("Bad USB host PHY setup");
+    auto now = n::cpu.profile.cpuCycles;
+    if (value & 0x2000) {
+      if (!present || now - connectedAt < 100*ms) fail("USB debounce too short");
+      ++resets;
+      root = {};
+      phase = Setup;
+      resetAt = now;
+      r[0x4c/4] &= ~0x2000u;
+      return;
+    }
+    if (value & 0x10) {
+      ++aborts;
+      r[0x4c/4] &= ~0x10u;
+      return;
+    }
+    if (!(value & 1)) return;
+    r[0x4c/4] &= ~1u;
+    bool bulk = ram[0x100/4] == 0xa8000180;
+    if (bulkAt || !present || !resets || now - resetAt < 10*ms || !(value & 0x200) ||
+        prev != (value & ~1u) || (!bulk && ram[0x100/4] != 0xa0000180) ||
+        (r[0x50/4] & 0x40000) || (r[0x58/4] & 1))
+      fail("Bad host transaction, address, recovery interval or stale completion");
+    ++transactions;
+    unsigned cmd = value & 14;
+    if (bulk) {
+      auto& dev = hub ? child : root;
+      if (phase != Setup || dev.step != 6 || (r[0] & 0xffff) != dev.address ||
+          (hub && (!enabled || !inserted)) || !medium.luns)
+        fail("Bulk transfer before configuration or to wrong address");
+      medium.packet(usb, cmd, r[0] >> 16, ram[0x80/4]);
+    } else if (phase == Setup) {
+      if (cmd != 2) fail("Expected SETUP");
+      setup(usb, now);
+      if (scenario == "timeout") return;
+      if (scenario == "stall") {
+        r[0x50/4] |= 0x20000000;
+        return;
+      }
+      phase = length ? Data : Status;
+    } else {
+      unsigned n = std::min(packet, length - offset);
+      bool in = phase == Data || !length;
+      unsigned buf = ram[0x80/4];
+      if (cmd != (in ? 8u : 4u) || buf != (0x4400u | (pid << 13) | (in ? 0 : 0x8000) | n))
+        fail("Bad control data or status direction, toggle or length");
+      if (phase == Data) {
+        if (!payload) fail("Missing descriptor data");
+        for (unsigned i = 0; i < n; ++i) {
+          auto& w = ram[(0x180 + i)/4];
+          if (!(i % 4)) w = 0;
+          w |= unsigned(payload[offset++]) << (8*(i%4));
+        }
+        pid ^= 1;
+        if (offset == length) phase = Status, pid = 1;
+      } else {
+        finish(usb, now);
+      }
+    }
+    if (cmd != 2) {
+      bool in = cmd == 8;
+      unsigned buf = ram[0x80/4];
+      // RP2040-E4. Leave the low half untouched on BUF1 completions.
+      auto& select = r[0x5c/4];
+      select ^= 1;
+      unsigned result = (buf & ~0x8400u) | (in ? 0x8000 : 0);
+      ram[0x80/4] = (select & 1) ? (result << 16) | buf : result;
+      // Hold bulk completion for 60 us. Also exercise the long wait on
+      // a flash cache flush in the failure/recovery case.
+      if (bulk && rw) {
+        bulkAt = now + (medium.reject && medium.op == 0x35 ? 3*ms : 60*ms/1000);
+        return;
+      }
+      r[0x58/4] |= 1;
+    }
+    r[0x50/4] |= 0x40000;
+  }
+
+  void check() const {
+    std::fprintf(stderr, "USB %s resets=%u transactions=%u complete=%u aborts=%u "
+                 "port-resets=%u scans=%u reports=%u\n", scenario.c_str(), resets,
+                 transactions, complete, aborts, portResets, scans, notifications);
+    medium.check(scenario == "other" ? 0 : complete, rw);
+    if (scenario == "empty") {
+      if (!polls || resets || transactions || aborts) fail("Empty port failed");
+    } else if (scenario == "timeout" || scenario == "stall" || scenario == "invalid") {
+      if (complete || resets != 1 || (scenario == "invalid" ?
+          root.step != 4 || aborts : transactions != 1 || aborts != 1))
+        fail("USB error recovery failed");
+    } else if (hub) {
+      unsigned events = rw ? 2 : scenario == "hubplug" ? 3 : 0;
+      unsigned boots = scenario == "hubcycle" ? 2 : 1;
+      if (resets != boots || aborts || root.step != 6 || !described || !enabled || change ||
+          complete != (events ? 2u : boots) || portResets != complete || !armed ||
+          notifications != events || scans != events + boots)
+        fail("Incomplete hub enumeration or change handling");
+    } else if (complete != 1 || aborts != unsigned(unplugged) || resets != (scenario == "replug" ? 2u : 1u))
+      fail("Missing USB enumeration");
+  }
+};

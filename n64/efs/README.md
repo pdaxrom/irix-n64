@@ -94,9 +94,21 @@ The [userland Makefile](../user/Makefile) builds `route` and `proclaim` with IDO
 
 Install the matching IP64 ROM with [writable /var](../README.md#writable-var).
 Share the Mac's upstream connection to N64cart CDC ECM and connect USB before
-launching the ROM. The [network inittab](inittab.net) starts
-`/usr/etc/proclaim -e usbn0` during IRIX `sysinit`. At the shell, check the lease,
-resolver, default route and external reachability.
+launching the ROM. Keep the default
+[`usbmode=device`](../ip64/bootenv.md#usb-mode) for this test.
+
+The [network inittab](inittab.net) runs `/sbin/sh /etc/netstart dhcp`
+during IRIX `sysinit`. Multiuser images run the same command after
+`sysetup`. The [script](netstart) reads `if1name` from
+[`/etc/config/netif.options`](netif.options) and checks the interface with
+`ifconfig`. A missing file, an empty name or an absent interface skips
+DHCP. Otherwise the script runs `/usr/etc/proclaim -e "$if1name"`.
+The lease, renewals and expiry use that interface for the daemon's
+lifetime. With DHCP-provided DNS and no option 42, the multiuser image
+uses `NTP_SERVER` and `NTP_BACKUP` from the same file.
+
+With the default `if1name=usbn0`, check the lease, resolver, default
+route and external reachability at the shell.
 
 ```sh
 cat /var/adm/proclaim.lease_info_ascii.usbn0

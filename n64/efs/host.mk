@@ -2,7 +2,7 @@
 EFS_DIR = $(OUT)/macos-efs
 DHCP ?= $(if $(filter 0,$(ARES_DHCP) $(ARES_ROUTE)),0,1)
 NET_INIT = n64/efs/inittab.$(if $(filter 0,$(DHCP)),static,net)
-NET_CONFIG = n64/efs/netstart n64/efs/resolv.static
+NET_CONFIG = n64/efs/netstart n64/efs/resolv.static n64/efs/netif.options
 NET_TOOLS = out/ip64-user/route out/ip64-user/proclaim
 EFS_SRC = $(EFS_DIR)/src
 EFS_ORIG = orig/eoe/cmd/efs
@@ -141,6 +141,12 @@ $(EFS_DIR)/init: efs-force | $(MKFS_EFS)
 $(EFS_DIR)/probe.efs: EFS_GEOMETRY = 2048 128 1 32 512 1 1
 $(EFS_DIR)/probe.efs: n64/tests/efs.proto
 $(EFS_DIR)/irix.efs: n64/ip64/root.proto $(EFS_DIR)/init
+USB_TEST_EFS = $(EFS_DIR)/usb-test.efs
+$(USB_TEST_EFS): $(OUT)/usb-test/root.proto $(EFS_DIR)/init usb-test-program
+$(OUT)/usb-test/root.proto: n64/ip64/root.proto n64/tests/umass-root.patch
+	mkdir -p $(@D)
+	cp $< $@
+	git apply --directory=$(@D) --whitespace=error n64/tests/umass-root.patch
 $(EFS_DIR)/net.efs: $(OUT)/net-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(NET_INIT) route proclaim
 
 POWER_BIN = $(IRIX_ROOT)/sbin
@@ -149,16 +155,17 @@ POWER_BIN = $(POWER_DIR)/bin
 .PHONY: efs-power-tools
 efs-power-tools:
 	$(MAKE) -f n64/dev/host.mk power-tools
-$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): efs-power-tools
+$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): efs-power-tools
 endif
 POWER_TOOLS = $(addprefix $(POWER_BIN)/,sync sleep uadmin)
-$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): $(POWER_STAGE) n64/efs/inittab.power
+$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): $(POWER_STAGE) n64/efs/inittab.power
 
-$(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(MULTI_IMAGES): $(MKFS_EFS) efs-force
+$(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): $(MKFS_EFS) efs-force
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(EFS_DIR)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	echo IP64 > "$$tmp/stamp"; echo 'is:s:initdefault:' > "$$tmp/inittab"; echo TZ=UTC0 > "$$tmp/TIMEZONE"; \
 	root=.; $(if $(filter %/init,$^),root=$$(cd "$(IRIX_ROOT)" && pwd -P); cp $(EFS_DIR)/init "$$tmp/init";) \
+	$(if $(filter usb-test-program,$^),cp out/ip64-user/umass-test out/ip64-user/volume-test "$$tmp/";) \
 	$(if $(filter route,$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
 	$(if $(filter terminals,$^),$(stage_commands) cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
 	$(if $(filter %/init,$^),cp $(POWER_SCRIPTS) $(POWER_TOOLS) "$$tmp/"; cat n64/efs/inittab.power >> "$$tmp/inittab";) \
@@ -227,7 +234,8 @@ check-rootfs: check-efs ido-rootfs ido-net-rootfs
 	    if test "$$image" = net; then \
 	        $(EFSCAT) "$$disk" /etc/resolv.conf >"$$tmp"; printf %s ../var/resolv.conf | cmp - "$$tmp"; \
 	        for file in $(NET_CONFIG); do \
-	            $(EFSCAT) "$$disk" "/etc/$${file##*/}" >"$$tmp"; cmp "$$tmp" "$$file"; \
+	            case "$$file" in */netif.options) path=config/netif.options;; *) path=$${file##*/};; esac; \
+	            $(EFSCAT) "$$disk" "/etc/$$path" >"$$tmp"; cmp "$$tmp" "$$file"; \
 	        done; \
 	        for file in $(NET_TOOLS); do \
 	            $(EFSCAT) "$$disk" "/usr/etc/$${file##*/}" >"$$tmp"; cmp "$$tmp" "$$file"; \
@@ -261,8 +269,8 @@ check-multi: multi-rootfs $(EFSCAT)
 	done; \
 	$(check_power); \
 	test "$$($(EFSCAT) "$$disk" /etc/inittab)" = "$$(cat n64/efs/multi/inittab n64/efs/inittab.power)"; \
-	for file in $(filter-out %/inittab,$(MULTI_CONFIG)); do \
-	    case "$$file" in */login.dfl) path=default/login;; */sysetup|*/network) path=init.d/$${file##*/};; *) path=$${file##*/};; esac; \
+	for file in $(filter-out %/inittab,$(MULTI_CONFIG) $(NET_CONFIG)); do \
+	    case "$$file" in */netif.options) path=config/netif.options;; */login.dfl) path=default/login;; */sysetup|*/network) path=init.d/$${file##*/};; *) path=$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/etc/$$path" | cmp - "$$file"; \
 	done; \
 	for file in $(MULTI_TOOLS); do \

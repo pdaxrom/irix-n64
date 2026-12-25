@@ -66,6 +66,7 @@ struct Host : ares::Platform {
 };
 
 #include "usb.hpp"
+#include "stick.hpp"
 #include "multi.hpp"
 #include "commands.hpp"
 #include "ftp.hpp"
@@ -114,6 +115,8 @@ struct Cart : n::PIDevice {
   bool replay = false;
   unsigned replayed = 0;
   CartUSB usb;
+  USBStick stick;
+  std::string usbMode;
   Consoles consoles;
   CommandTest commands;
   FtpTest ftp;
@@ -133,10 +136,19 @@ struct Cart : n::PIDevice {
     romfsTest = std::getenv("IP64_ROMFS");
     if (romfsTest && std::strcmp(romfsTest,"write") && std::strcmp(romfsTest,"verify") &&
         std::strcmp(romfsTest,"rw") && std::strcmp(romfsTest,"ro")) fail("Unknown ROMFS test");
-    if (auto rootPath = std::getenv("IP64_ROOT")) {
+    if (auto role = std::getenv("IP64_USBMODE")) {
+      usbMode = role;
+      if (usbMode == "host") stick.init();
+    }
+    auto rootPath = std::getenv("IP64_ROOT");
+    if (rootPath || !usbMode.empty()) {
       auto p = consoles.sram;
       std::memcpy(p,IP64_ENV_MAGIC,8);
-      auto value = std::string("root=") + rootPath;
+      auto value = rootPath ? std::string("root=") + rootPath : std::string();
+      if (!usbMode.empty()) {
+        if (!value.empty()) value += '\0';
+        value += "usbmode=" + usbMode;
+      }
       powerRW = power == Power::Reboot || power == Power::Reset;
       if (powerRW || (romfsTest && !std::strcmp(romfsTest,"rw"))) {
         value += '\0';
@@ -250,6 +262,8 @@ struct Cart : n::PIDevice {
       if (line == "WARM-PERSISTED" && boots == 2) persisted = true;
       if (line == "IP64 RESET pre-NMI") ++resets;
       if (line == "IP64 halted") halted = true;
+      if (stick.rw && line == "UMASS-REPLUG") stick.cycle = true;
+      if (stick.rw && line == "UMASS-FAILED") fail("Guest USB disk test failed");
       if (line == "IP64 waiting for RESET") waiting = true;
       if (power != Power::None && (halted || waiting)) done = true;
       if (line == "ARES-DONE" || line == "# ARES-DONE") {
@@ -298,6 +312,10 @@ struct Cart : n::PIDevice {
         if (line == "IRIS console login: ") receive("root\r");
         if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
           receive((consoles.root + "\r").c_str());
+        if (line == "# " && stick.scenario == "shell") {
+          receive(stick.shell(prompts++).c_str());
+          return;
+        }
         if (line == "# " && !prompts++) {
           if (sdk.dir) {
             // MIPSpro prints its version and returns nonzero. IDO lacks this option.
@@ -368,6 +386,14 @@ struct Cart : n::PIDevice {
           case 12: receive("stty -a; exit\r"); break;
           }
         }
+        return;
+      }
+      if (stick.rw && line == "# ") {
+        if (!prompts++) receive(stick.scenario == "mbr" ?
+            "/sbin/volume-test stress && echo ARES-DONE || echo UMASS-FAILED\r" : stick.medium.directory ?
+            "/sbin/volume-test && echo ARES-DONE || echo UMASS-FAILED\r" : stick.medium.reject ?
+            "/sbin/umass-test fail && echo ARES-DONE || echo UMASS-FAILED\r" :
+            "/sbin/umass-test && echo ARES-DONE || echo UMASS-FAILED\r");
         return;
       }
       if (line == "# ") {
@@ -483,6 +509,8 @@ struct Cart : n::PIDevice {
 
   unsigned read() {
     if (reg == USB_CTRL || reg >= CartUSB::ramBase) {
+      if (!stick.scenario.empty() && reg == CartUSB::regBase + CartUSB::status)
+        stick.sample(usb);
       auto result = usb.read(reg);
       // Replay the first bad USB_INTS sample seen on physical N64cart.
       // Keep the buffer completion pending in the controller.
@@ -560,7 +588,8 @@ struct Cart : n::PIDevice {
         ++usbStops;
       }
       ++usbWrites;
-      usb.write(reg, data);
+      if (!stick.scenario.empty()) stick.write(usb, reg, data);
+      else usb.write(reg, data);
       irq();
       return;
     }
@@ -847,10 +876,13 @@ int main(int argc, char** argv) {
   std::vector<u8> hidden(n::rdram.ram.size / 2);
   n::rdram.hidden.data = hidden.data();
   if (demo) return testDemo(argv[4], argv[5]);
-  // Waiting for T2 without terminal traffic adds idle-loop instructions.
-  auto budget = cart.consoles.initstate ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
+  // Allow for the init script and interface probe before the first lease.
+  // The routed test waits for the real T1/T2 timers before sending input.
+  auto budget = cart.consoles.initstate || cart.rebind ? 1500000000ull :
+                cart.dhcp ? 1000000000ull : 600000000ull;
   // The 6.5 userland is still typing at the second TV login at 1.5B.
   if (cart.multi) budget = 2000000000ull;
+  if (cart.stick.medium.directory) budget = 3000000000ull;
   if (cart.power != Cart::Power::None) budget = 1800000000ull;
   if (cart.romfsTest) budget = 900000000ull;
   if (cart.romfsTest && cart.consoles.initstate) budget = 8000000000ull;
@@ -975,6 +1007,12 @@ int main(int argc, char** argv) {
   if (cart.mode == 'M' || (cart.mode == 'U' && usb && !std::strcmp(usb, "0"))) {
     std::fprintf(stderr, "USB writes=%u events=%u\n", cart.usbWrites, cart.usb.stage);
     if (cart.usbWrites || cart.usb.stage || cart.usb.pending()) fail("Masked USB controller was used");
+  } else if (cart.mode == 'U' && !cart.stick.scenario.empty()) {
+    if (cart.usb.ctl || cart.usb.stage || cart.usb.pending()) fail("ECM active in host mode");
+    cart.stick.check();
+  } else if (cart.mode == 'U' && cart.usbMode == "off") {
+    if (cart.usb.ctl || cart.usb.stage || cart.usb.regs[CartUSB::main/4])
+      fail("USB active in off mode");
   } else if (cart.mode == 'U' && (cart.halted || cart.waiting)) {
     if (cart.usbStops != cart.boots || cart.usb.ctl || cart.usb.stage || cart.usb.pending())
       fail("USB not shut down");

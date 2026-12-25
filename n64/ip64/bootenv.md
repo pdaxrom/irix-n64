@@ -38,6 +38,7 @@ and looking up the selected EFS image.
 | `root` | `romfs://` followed by the image path, up to 255 bytes including the prefix | `romfs://irix.efs` |
 | `rootrw` | `0` for read-only EFS or `1` to request writes inside the EFS image | `0` |
 | `initstate` | `s` for single-user or `2` for multiuser | The image's `initdefault`, normally `2` |
+| `usbmode` | `device` for CDC ECM, `host` for USB disks and hubs, `off` to disable USB | `device` |
 
 Omit either storage key to use its default. The first path component
 follows the second slash directly. An alternate image can live in a
@@ -48,6 +49,77 @@ enabling writes.
 Unknown keys are ignored. Unsupported display values fall back individually.
 Duplicate supported keys, bad framing, a failed CRC, an invalid root prefix
 or size, or a rootrw value other than 0 or 1 discard the entire record. See [display geometry and RAM use](console.md#video-modes).
+
+## USB mode
+
+Set one lowercase `usbmode` in the ROM's boot environment in N64cart
+Manager. The setting takes effect at boot and is available through
+`sgikopt("usbmode", ...)`. An absent or unrecognized value selects
+`device` and preserves the other valid keys. A build with `CART_USB=0`
+or a cartridge without USB passthrough cannot enable either role.
+
+* `device` keeps the usual `IP64 UART=IRQ USB=on` banner and attaches
+  `usbn0`. Connect the cartridge to the computer for CDC ECM networking.
+* `host` gives the [root port driver](usbhost.c) exclusive control of
+  the RP2040 USB block. UART, TV and local cartridge storage remain
+  available. The computer's USB Ethernet link is unavailable.
+* `off` leaves the controller disabled.
+
+[Network startup](../efs/README.md#usb-networking) checks whether the
+configured interface exists. It works independently of the USB role.
+
+For a hardware test, shut down IRIX cleanly and turn off the N64 before
+changing the wiring. Disconnect the computer from the cartridge USB port.
+Use a separately powered adapter that routes D+, D− and ground to a
+flash drive or the upstream port of a powered hub. The cartridge has no
+switched 5 V output.
+Use current-limited peripheral power and prevent backfeeding. Keep the
+computer and external supply off the same VBUS. On the v3 USB-C board
+R7/R8 are fixed 5.1 kΩ pull-downs. Check the adapter's CC and power
+wiring before use. Software cannot change those resistors. The serial
+UART is separate.
+
+For example, keep the SDK image read-only during the probe.
+
+```text
+kernname=/unix
+root=romfs://irix-sdk.efs
+rootrw=0
+usbmode=host
+```
+
+Boot with a drive attached or insert it after boot. Look for `USB=host`
+and `usb0:` on UART. The kernel reads the first eight bytes of the device
+descriptor, allocates a bus address, reads the full device descriptor and
+selects the first configuration (up to 1024 descriptor bytes).
+ReBSD's `uhub` reads the hub descriptor, powers the downstream ports,
+resets connected devices and monitors the interrupt IN endpoint for
+changes. Hub port numbers start at 1. The current ReBSD limits are eight
+devices in total, including up to four hubs with up to eight ports each.
+The controller operates at full or low speed.
+
+For a flash drive the console reports VID/PID, interface
+class/subclass/protocol and endpoint addresses. A full-speed SCSI
+bulk-only interface with two usable bulk directions produces a
+`usb0: mass storage SCSI bulk-only` line. Look for the separate
+`umass:` line listing disk paths and capacity to confirm successful
+SCSI initialization. Unplug and reconnect after an enumeration error.
+
+The [disk driver](usbdisk.c) supports one whole disk on LUN 0 with
+512-byte sectors and READ CAPACITY(10). Both nodes have mode 0600.
+
+* `/hw/disk/usb0` provides buffered block I/O.
+* `/hw/rdisk/usb0` provides raw I/O. Use byte offsets and lengths
+  divisible by 512.
+
+At attachment the driver scans MBR and GPT. Each supported partition
+gets a pair of nodes such as `/hw/disk/usb0p1` and `/hw/rdisk/usb0p1`.
+Mount filesystems and enable swap explicitly. Sector zero of `usb0` is
+the beginning of the physical disk. Writes there can overwrite the table.
+Avoid concurrent raw and buffered access to the same sectors.
+Follow the [USB storage instructions](usb-storage.md) to use FAT16,
+FAT32, EFS or a swap partition and to remove the drive safely.
+See the [emulated flash drive test](../ares/README.md#usb-host-test).
 
 ## Boot mode
 

@@ -3,7 +3,7 @@ tm::sysinit:/sbin/mkdir -p -m 1777 /var/tmp
 pr::sysinit:/sbin/sh /etc/mntproc </dev/null >/dev/console 2>&1
 lg::sysinit:/sbin/sh -c "umask 0; exec /sbin/mknod /var/adm/conslog c 10 80" </dev/null >/dev/console 2>&1
 sy:23:wait:/sbin/sh /etc/rc2.d/S20sysetup start </dev/null >/dev/console 2>&1
-nt:23:wait:/usr/etc/proclaim -e usbn0 </dev/null >/dev/console 2>&1
+nt:23:wait:/sbin/sh /etc/netstart dhcp </dev/null >/dev/console 2>&1
 in:23:wait:/sbin/sh /etc/init.d/network start </dev/null >/dev/console 2>&1
 tp:23:respawn:/sbin/suattr -C CAP_FOWNER,CAP_DEVICE_MGT,CAP_DAC_WRITE+ip -c "exec /sbin/getty tport co_9600"
 t1:23:respawn:/sbin/suattr -C CAP_FOWNER,CAP_DEVICE_MGT,CAP_DAC_WRITE+ip -c "TERM=vt100; export TERM; exec /sbin/getty ttyd1 console"

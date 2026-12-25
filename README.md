@@ -54,6 +54,10 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make ares-test` | Build and boot the local ROM in [ares](n64/ares/README.md#running-the-test) |
 | `make ares-multi` | Test simultaneous logins, Joybus input and all four [video modes](n64/ip64/console.md#video-modes) |
 | `make ares-net` | Test USB Ethernet with the network EFS in ares |
+| `make -j4 ares-usbhost` | Test [USB host mode](n64/ares/README.md#usb-host-test), including hubs, disk I/O, reconnects and boot-time role selection |
+| `make -j4 ares-umass` | Run just the IRIX raw and block I/O tests with a simulated USB flash drive behind a hub |
+| `make -j4 ares-volumes` | Exercise [USB partitions](n64/ip64/usb-storage.md), FAT16, FAT32, VFAT names, EFS and swap with MBR, GPT and backup GPT |
+| `make -j4 IRIX65=1 ares-sdk-volumes` | Mount USB filesystems and add a second swap device from the multiuser SDK shell |
 | `make ares-power` | Test [warm IPL3 restart, shutdown and RESET](n64/ares/README.md#power-tests) on disposable emulated flash |
 | `make ares-romfs` | Test [cartridge file access and EFS root selection](n64/ip64/romfs.md) across four ares boots |
 | `make ares-io` | Run six cartridge I/O fault tests with the minimal EFS in ares |
@@ -78,6 +82,7 @@ To switch off the console, run `halt` as root, wait for `IP64 halted` on UART or
 * [Compare compiler memory by stage](n64/dev/README.md#compiler-memory-by-stage) with `make -j2 ares-cc-rss`. This boots both toolchains on the same 8 MiB kernel and counts shared physical pages once.
 * [Prepare the N64cart and boot from ROM Manager](n64/README.md#first-boot-on-hardware) with an Expansion Pak and a serial terminal.
 * [Select the display resolution and depth](n64/ip64/bootenv.md) through N64cart save SRAM.
+* [Choose USB Ethernet or access a USB disk directly or through a hub](n64/ip64/bootenv.md#usb-mode) with `usbmode`. The default is `device`.
 * [Bring up USB Ethernet on the console](n64/efs/README.md#usb-networking) or [run the isolated DHCP, route, DNS and ping test in ares](n64/ares/README.md#usb-network-test).
 * [Read the feasibility assessment](N64-feasibility.md) for constraints on an unmodified root filesystem.
 * [Reproduce the optional IP20 size baseline](n64/native/README.md) independently.

@@ -84,6 +84,10 @@ struct Consoles {
     }
     if (writable)
       n += std::sprintf((char*)sram + 16 + n - 1, "rootrw=1") + 1;
+    if (auto role = std::getenv("IP64_USBMODE")) {
+      if (std::strlen(role) > 16) fail("USB mode too long");
+      n += std::sprintf((char*)sram + 16 + n - 1, "usbmode=%s", role) + 1;
+    }
     sram[11] = n;
     unsigned crc = ip64_env_crc32(sram + 16, n);
     for (int i = 0; i < 4; ++i) sram[12+i] = crc >> (24 - 8*i);

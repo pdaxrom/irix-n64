@@ -37,7 +37,15 @@
  static int n64usb_data_alt;
  static unsigned char n64usb_ecm_notify_buf[16];
  static int n64usb_ecm_notify_busy;
-@@ -369,9 +371,9 @@
+@@ -362,28 +364,28 @@
+         ;
+ }
+ 
+-static unsigned
++unsigned
+ n64usb_read_phys(unsigned phys)
+ {
+     unsigned value;
      volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);
  
      n64usb_pi_wait();
@@ -49,7 +57,10 @@
      return value;
  }
  
-@@ -381,9 +383,9 @@
+-static void
++void
+ n64usb_write_phys(unsigned phys, unsigned value)
+ {
      volatile unsigned *addr = (volatile unsigned *)(0xa0000000u | phys);
  
      n64usb_pi_wait();

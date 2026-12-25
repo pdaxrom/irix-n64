@@ -1,4 +1,5 @@
 #include <sys/IP64.h>
+#include <string.h>
 #include "ip64/cart.h"
 #include "ip64/bootenv.h"
 #include "ip64/video.h"
@@ -65,6 +66,7 @@ struct n64_map {
 };
 struct n64_map n64_memory;
 unsigned n64_ram_pages;
+int ip64_usb_host;
 
 void
 n64_vm_report(unsigned pages, unsigned ticks)
@@ -130,6 +132,8 @@ unsigned
 n64_early(char *begin, char *end)
 {
     extern char arg_videotiming[], arg_videodepth[], *ip64_environ[];
+    extern char arg_usbmode[];
+    int usb_off = !(n64_caps & CAP_USB) || !strcmp(arg_usbmode, "off");
     volatile unsigned *pda;
     unsigned i, capacity = ram_limit(), lo, handler = (unsigned)n64_exception;
     struct n64_map *map = &n64_memory;
@@ -137,9 +141,11 @@ n64_early(char *begin, char *end)
     uart_puts("IRIX 6.5.7m o32 IP64 (N64): mlsetup\r\n");
     if (n64_caps & CAP_TXBUF)
         uart_puts("N64cart UART firmware TX buffer\r\n");
+    ip64_usb_host = !usb_off && !strcmp(arg_usbmode, "host");
     if (n64_caps & CAP_UART) {
         uart_puts(n64_caps & CAP_IRQ ? "IP64 UART=IRQ" : "IP64 UART=poll");
-        uart_puts(n64_caps & CAP_USB ? " USB=on\r\n" : " USB=off\r\n");
+        if (ip64_usb_host) uart_puts(" USB=host\r\n");
+        else uart_puts(usb_off ? " USB=off\r\n" : " USB=on\r\n");
     }
     install_vector(0, handler);
     install_vector(0x80, handler);
@@ -209,8 +215,12 @@ n64_early(char *begin, char *end)
             uart_puts("\r\n");
         } else uart_puts(" unavailable\r\n");
     }
-    if (n64_caps & CAP_USB)
-        n64_usb_start();
+    if (n64_caps & CAP_USB) {
+        if (ip64_usb_host || usb_off)
+            n64cart_usb_shutdown();
+        else
+            n64_usb_start();
+    }
     n64_cart_arm();
     return (unsigned)pda;
 }

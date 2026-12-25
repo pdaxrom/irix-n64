@@ -1,0 +1,24 @@
+--- a/root.proto
++++ b/root.proto
+@@ -1,6 +1,12 @@
+ none
+ 8192 256
+ d--755 0 0
++    fat32 d--755 0 0
++    $
++    fat16 d--755 0 0
++    $
++    data d--755 0 0
++    $
+     hw d--755 0 0
+     $
+     dev d--755 0 0
+@@ -32,6 +38,8 @@
+     sbin d--755 0 0
+         init ---755 0 0 init
++        umass-test ---700 0 0 umass-test
++        volume-test ---700 0 0 volume-test
+         sh ---755 0 0 /sbin/sh
+         sulogin ---755 0 0 /sbin/sulogin
+         cat ---755 0 0 /sbin/cat
+         grep ---755 0 0 /sbin/grep

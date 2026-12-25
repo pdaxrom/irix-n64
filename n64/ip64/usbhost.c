@@ -1,0 +1,599 @@
+/*
+ * IP64 host controller for the ReBSD USB core and hub driver. A single
+ * IRIX service thread owns all pipes and runs deferred exploration and
+ * disk I/O. Only short register sequences run with PI interrupts masked.
+ */
+#include <sys/types.h>
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/kmem.h>
+#include <ksys/sthread.h>
+#include <usb/uhub.h>
+#include <usb/umass.h>
+#include "cart.h"
+
+/* PI carries numeric 32-bit words with USBCFG.BSWAP32 clear. Within a
+ * DPRAM word the first USB byte is the least significant byte. */
+#define USBCFG          0x1fd01020u
+#define DPRAM           0x1fe00000u
+#define REGS            0x1fe10000u
+#define ADDR_ENDP       (REGS + 0x00)
+#define MAIN_CTRL       (REGS + 0x40)
+#define SIE_CTRL        (REGS + 0x4c)
+#define SIE_STATUS      (REGS + 0x50)
+#define BUFF_STATUS     (REGS + 0x58)
+#define BUFF_SELECT     (REGS + 0x5c)
+#define USB_MUXING      (REGS + 0x74)
+#define USB_PWR         (REGS + 0x78)
+#define USB_INTR        (REGS + 0x8c)
+#define EPX_BUFFER      (DPRAM + 0x80)
+#define EPX_CTRL        (DPRAM + 0x100)
+#define EPX_DATA        0x180u
+#define EPX_TYPE(t)     (0xa0000000u | ((t) << 26) | EPX_DATA)
+
+#define SIE_BASE        0x20008000u /* EP0_INT_1BUF and pull-downs */
+#define KEEP_ALIVE      0x0400u
+#define SOF_EN          0x0200u
+#define SIE_DETECT      (SIE_BASE | SOF_EN | KEEP_ALIVE)
+#define RESET_BUS       0x2000u
+#define STOP_TRANS      0x0010u
+#define START_TRANS     1u
+#define SEND_SETUP      2u
+#define SEND_DATA       4u
+#define RECEIVE_DATA    8u
+#define SPEED_BITS      0x300u
+#define TRANS_COMPLETE  0x40000u
+#define TRANS_ERRORS    0xaf000000u /* sequence, stall, timeout, overflow, stuff, CRC */
+#define TRANS_CLEAR     (0xff000000u | TRANS_COMPLETE)
+#define BUF_AVAIL       0x0400u
+#define BUF_DATA1       0x2000u
+#define BUF_LAST        0x4000u
+#define BUF_FULL        0x8000u
+#define RD(a)           n64usb_read_phys(a)
+#define WR(a,v)         n64usb_write_phys(a,v)
+#define TICKS(ms)       (((ms) * HZ + 999) / 1000)
+
+#define INT_EP_CTRL     (REGS + 0x54)
+#define IEP_ADDR(i)     (ADDR_ENDP + 4 * (i))
+#define IEP_CTRL(i)     (DPRAM + 8 * (i))
+#define IEP_BUF(i)      (EPX_BUFFER + 8 * (i))
+#define IEP_DATA(i)     (EPX_DATA + 64 * ((i) + 1))
+#define IEP_DONE(i)     (1u << (2 * (i)))
+#define PREAMBLE        0x40u
+#define STALL_REC       0x20000000u
+#define RX_TIMEOUT      0x08000000u
+
+#if USB_MAX_HUBS > 15
+#error RP2040 supports fifteen periodic endpoints
+#endif
+
+struct periodic {
+    struct usb_pipe *pipe;
+    struct usb_xfer *xfer;
+    unsigned pid;
+};
+
+static char owner;
+static struct {
+    struct usb_hcd hcd;
+    struct usb_bus bus;
+    struct usb_root_hub root;
+    unsigned speed, change, notify, sie;
+    struct periodic intr[USB_MAX_HUBS + 1]; /* hardware slots start at 1 */
+    unsigned bulk_pid[USB_MAX_PIPES];
+} host;
+
+static void
+lock_pi(void)
+{
+    while (n64pi_bus_enter(&owner)) delay(1);
+}
+
+static void
+sleep_ms(void *arg, unsigned ms)
+{
+    /* Allow for starting just before a tick. */
+    delay(TICKS(ms) + 1);
+}
+
+static usb_error_t
+controller_start(struct usb_hcd *hc)
+{
+    lock_pi();
+    WR(USBCFG, 1);                  /* reset USBCTRL, IRQ disabled */
+    WR(USBCFG, 0);
+    WR(USB_MUXING, 9);              /* SOFTCON | TO_PHY */
+    WR(USB_PWR, 12);                /* externally supplied VBUS */
+    WR(EPX_CTRL, EPX_TYPE(UE_CONTROL));
+    WR(EPX_BUFFER, 0);
+    WR(MAIN_CTRL, 3);               /* HOST_NDEVICE | CONTROLLER_EN */
+    WR(INT_EP_CTRL, 0);
+    /* Start framing before polling SPEED. With pull-downs alone the
+     * RP2040 on N64cart reported no device even with a drive attached. */
+    host.sie = SIE_DETECT;
+    WR(SIE_CTRL, host.sie);
+    n64pi_bus_leave(&owner);
+    return USB_STATUS_NORMAL_COMPLETION;
+}
+
+static void
+controller_stop(struct usb_hcd *hc)
+{
+    n64cart_usb_shutdown();
+}
+
+static unsigned
+port_count(struct usb_hcd *hc)
+{
+    return 1;
+}
+
+static usb_error_t
+port_power(struct usb_hcd *hc, unsigned port, int on)
+{
+    /* VBUS is supplied externally. */
+    return USB_STATUS_NORMAL_COMPLETION;
+}
+
+static void
+sample_port(unsigned status)
+{
+    unsigned speed = (status & SPEED_BITS) >> 8;
+    if (speed != USB_SPEED_LOW && speed != USB_SPEED_FULL) speed = 0;
+    if ((RD(USB_INTR) & 1) || speed != host.speed) {
+        WR(SIE_STATUS, SPEED_BITS);
+        host.speed = speed;
+        host.change |= UPS_C_CONNECT_STATUS;
+    }
+}
+
+static usb_error_t
+port_status(struct usb_hcd *hc, unsigned port, usb_port_status_t *ps)
+{
+    unsigned flags = UPS_PORT_POWER;
+    lock_pi();
+    sample_port(RD(SIE_STATUS));
+    /* The next device may use a different speed. Re-arm both modes
+     * here, outside any control or bulk transfer that saw a detach. */
+    if (!host.speed && host.sie != SIE_DETECT) {
+        host.sie = SIE_DETECT;
+        WR(SIE_CTRL, host.sie);
+    }
+    n64pi_bus_leave(&owner);
+    if (host.speed) flags |= UPS_CURRENT_CONNECT_STATUS | UPS_PORT_ENABLED;
+    if (host.speed == USB_SPEED_LOW) flags |= UPS_LOW_SPEED;
+    USETW(ps->wPortStatus, flags);
+    USETW(ps->wPortChange, host.change);
+    return USB_STATUS_NORMAL_COMPLETION;
+}
+
+static usb_error_t
+port_reset(struct usb_hcd *hc, unsigned port)
+{
+    unsigned ctrl;
+    host.sie = SIE_BASE | (host.speed == USB_SPEED_FULL ? SOF_EN : KEEP_ALIVE);
+    lock_pi();
+    WR(SIE_CTRL, host.sie | RESET_BUS);
+    n64pi_bus_leave(&owner);
+    sleep_ms(0, USB_PORT_RESET_RECOVERY);
+    lock_pi();
+    ctrl = RD(SIE_CTRL);
+    n64pi_bus_leave(&owner);
+    return ctrl & RESET_BUS ? USB_STATUS_TIMEOUT : USB_STATUS_NORMAL_COMPLETION;
+}
+
+static usb_error_t
+port_clear(struct usb_hcd *hc, unsigned port, unsigned change)
+{
+    host.change &= ~change;
+    return USB_STATUS_NORMAL_COMPLETION;
+}
+
+static void
+port_notify(struct usb_hcd *hc, int enable)
+{
+    host.notify = enable;
+}
+
+static void
+read_packet(unsigned offset, uByte *dst, unsigned len)
+{
+    unsigned i, word = 0;
+    for (i = 0; i < len; ++i) {
+        if (!(i & 3)) word = RD(DPRAM + offset + i);
+        dst[i] = (uByte)word;
+        word >>= 8;
+    }
+}
+
+/* One packet per SIE transaction. Called with PI locked, returns locked.
+ * Poll for up to one full-speed frame, releasing PI between samples.
+ * Sleeping a whole IRIX tick per 64 bytes would exceed the ReBSD read
+ * deadline on large transfers. Back off for persistent controller NAKs. */
+static usb_error_t
+transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
+            unsigned *result)
+{
+    unsigned status, start, frame = findcpufreq_raw() / 1000;
+    WR(SIE_STATUS, TRANS_CLEAR);
+    WR(BUFF_STATUS, 1);
+    if (cmd != SEND_SETUP) {
+        WR(EPX_BUFFER, buf | BUF_LAST);
+        WR(EPX_BUFFER, buf | BUF_LAST | BUF_AVAIL);
+    }
+    WR(SIE_CTRL, sie | cmd);
+    WR(SIE_CTRL, sie | cmd | START_TRANS);
+    start = get_r4k_counter();
+    for (;;) {
+        status = RD(SIE_STATUS);
+        sample_port(status);
+        if (host.change || !host.speed) return USB_STATUS_DISCONNECTED;
+        if (status & STALL_REC) return USB_STATUS_STALLED;
+        if (status & RX_TIMEOUT) return USB_STATUS_TIMEOUT;
+        if (status & TRANS_ERRORS) return USB_STATUS_IO_ERROR;
+        if (status & TRANS_COMPLETE) {
+            if (cmd == SEND_SETUP) return USB_STATUS_NORMAL_COMPLETION;
+            if (RD(BUFF_STATUS) & 1) break;
+        }
+        if ((int)((unsigned)lbolt - deadline) >= 0) return USB_STATUS_TIMEOUT;
+        n64pi_bus_leave(&owner);
+        if (get_r4k_counter() - start >= frame) delay(1);
+        lock_pi();
+    }
+    /* RP2040-E4 applies to EPX even in single-buffer mode. */
+    buf = RD(EPX_BUFFER);
+    if (RD(BUFF_SELECT) & 1) buf >>= 16;
+    if ((buf & BUF_AVAIL) || !!(buf & BUF_FULL) != (cmd == RECEIVE_DATA))
+        return USB_STATUS_IO_ERROR;
+    *result = buf & 0x3ff;
+    return USB_STATUS_NORMAL_COMPLETION;
+}
+
+/* Enumeration, hub and Bulk-Only class requests have IN or no data. */
+static usb_error_t
+control(struct usb_xfer *x)
+{
+    struct usb_device *dev = x->ux_device;
+    uByte *setup = (uByte *)&x->ux_request;
+    unsigned max = UGETW(dev->ud_default_endpoint.ue_desc.wMaxPacketSize);
+    unsigned sie = host.sie, have = 0, pid = BUF_DATA1, n, want;
+    unsigned deadline = (unsigned)lbolt +
+        TICKS(x->ux_timeout_ms ? x->ux_timeout_ms : USB_DEFAULT_TIMEOUT_MS);
+    usb_error_t error;
+
+    if (x->ux_length && !(setup[0] & UT_READ)) return USB_STATUS_UNSUPPORTED;
+    if (dev->ud_speed == USB_SPEED_LOW && dev->ud_parent_hub) sie |= PREAMBLE;
+    lock_pi();
+    WR(ADDR_ENDP, dev->ud_address);
+    WR(DPRAM, UGETDW(setup));
+    WR(DPRAM + 4, UGETDW(setup + 4));
+    error = transaction(sie, SEND_SETUP, 0, deadline, &n);
+    while (!error && have < x->ux_length) {
+        n64pi_bus_leave(&owner);
+        want = x->ux_length - have;
+        if (want > max) want = max;
+        lock_pi();
+        error = transaction(sie, RECEIVE_DATA, want | pid, deadline, &n);
+        if (error) break;
+        if (n > want) {
+            error = USB_STATUS_IO_ERROR;
+            break;
+        }
+        read_packet(EPX_DATA, (uByte *)x->ux_buffer + have, n);
+        have += n;
+        pid ^= BUF_DATA1;
+        if (n < max) break;
+    }
+    if (!error) {
+        error = (setup[0] & UT_READ) ?
+            transaction(sie, SEND_DATA, BUF_DATA1 | BUF_FULL, deadline, &n) :
+            transaction(sie, RECEIVE_DATA, BUF_DATA1, deadline, &n);
+        if (!error && n) error = USB_STATUS_IO_ERROR;
+    }
+    if (error) WR(SIE_CTRL, host.sie | STOP_TRANS);
+    WR(BUFF_STATUS, 1);
+    WR(SIE_STATUS, TRANS_CLEAR);
+    n64pi_bus_leave(&owner);
+    usb_xfer_complete(x, error, have);
+    return error;
+}
+
+/* The first byte on the bus is the low byte of each DPRAM word.
+ * CBWs and the final packet can end inside a word. Never fetch padding
+ * from the caller's buffer. */
+static void
+write_packet(const uByte *src, unsigned len)
+{
+    unsigned i, j, word;
+    for (i = 0; i < len; i += 4) {
+        word = 0;
+        for (j = 0; j < 4 && i + j < len; ++j)
+            word |= (unsigned)src[i + j] << (j * 8);
+        WR(DPRAM + EPX_DATA + i, word);
+    }
+}
+
+/* EPX is shared with control transfers. Keep DATA0/1 on the pipe across
+ * CBW, data and CSW phases, including transfers to the opposite endpoint. */
+static usb_error_t
+bulk(struct usb_xfer *x)
+{
+    usb_endpoint_descriptor_t *ep = &x->ux_pipe->up_endpoint->ue_desc;
+    unsigned *pid = &host.bulk_pid[x->ux_pipe - host.bus.ub_core->uc_pipes];
+    unsigned addr = ep->bEndpointAddress, in = UE_GET_DIR(addr);
+    unsigned packet = UGETW(ep->wMaxPacketSize), n, want, have = 0;
+    unsigned deadline = (unsigned)lbolt +
+        TICKS(x->ux_timeout_ms ? x->ux_timeout_ms : USB_DEFAULT_TIMEOUT_MS);
+    uByte *p = x->ux_buffer;
+    usb_error_t error;
+
+    lock_pi();
+    WR(ADDR_ENDP, (UE_GET_ADDR(addr) << 16) | x->ux_device->ud_address);
+    WR(EPX_CTRL, EPX_TYPE(UE_BULK));
+    do {
+        want = x->ux_length - have;
+        if (want > packet) want = packet;
+        if (!in) write_packet(p + have, want);
+        error = transaction(host.sie, in ? RECEIVE_DATA : SEND_DATA,
+            *pid | want | (in ? 0 : BUF_FULL), deadline, &n);
+        if (error) break;
+        *pid ^= BUF_DATA1;
+        if (n > want || (!in && n != want)) {
+            error = USB_STATUS_IO_ERROR;
+            break;
+        }
+        if (in) read_packet(EPX_DATA, p + have, n);
+        have += n;
+        if (n < packet || have == x->ux_length) break;
+        n64pi_bus_leave(&owner);
+        lock_pi();
+    } while (have < x->ux_length);
+    if (error) WR(SIE_CTRL, host.sie | STOP_TRANS);
+    WR(BUFF_STATUS, 1);
+    WR(SIE_STATUS, TRANS_CLEAR);
+    WR(EPX_CTRL, EPX_TYPE(UE_CONTROL));
+    n64pi_bus_leave(&owner);
+    usb_xfer_complete(x, error, have);
+    return error;
+}
+
+static unsigned
+pipe_slot(struct usb_pipe *pipe)
+{
+    unsigned i;
+    for (i = 1; i <= USB_MAX_HUBS; ++i)
+        if (host.intr[i].pipe == pipe) return i;
+    return 0;
+}
+
+static usb_error_t
+open_pipe(struct usb_pipe *pipe)
+{
+    usb_endpoint_descriptor_t *ep = &pipe->up_endpoint->ue_desc;
+    unsigned i;
+    if (!pipe->up_interface) return USB_STATUS_NORMAL_COMPLETION;
+    if (UE_GET_XFERTYPE(ep->bmAttributes) == UE_BULK) {
+        unsigned size = UGETW(ep->wMaxPacketSize);
+        if (pipe->up_device->ud_speed != USB_SPEED_FULL ||
+            (ep->bEndpointAddress & 0x70) || !UE_GET_ADDR(ep->bEndpointAddress) ||
+            (size != 8 && size != 16 && size != 32 && size != 64))
+            return USB_STATUS_UNSUPPORTED;
+        host.bulk_pid[pipe - host.bus.ub_core->uc_pipes] = 0;
+        return USB_STATUS_NORMAL_COMPLETION;
+    }
+    if (UE_GET_XFERTYPE(ep->bmAttributes) != UE_INTERRUPT ||
+        !UE_GET_DIR(ep->bEndpointAddress) || !ep->bInterval ||
+        UGETW(ep->wMaxPacketSize) > 64)
+        return USB_STATUS_UNSUPPORTED;
+    i = pipe_slot(0);
+    if (!i) return USB_STATUS_NO_MEMORY;
+    host.intr[i].pipe = pipe;
+    host.intr[i].pid = 0;
+    return USB_STATUS_NORMAL_COMPLETION;
+}
+
+static void
+close_pipe(struct usb_pipe *pipe)
+{
+    unsigned i = pipe_slot(pipe);
+    if (i) host.intr[i].pipe = 0; /* core already aborted active transfers */
+}
+
+static void
+clear_toggle(struct usb_pipe *pipe)
+{
+    unsigned i = pipe_slot(pipe);
+    if (i) host.intr[i].pid = 0;
+    else host.bulk_pid[pipe - host.bus.ub_core->uc_pipes] = 0;
+}
+
+static usb_error_t
+submit(struct usb_xfer *x)
+{
+    usb_endpoint_descriptor_t *ep = &x->ux_pipe->up_endpoint->ue_desc;
+    unsigned i, addr, buf;
+    if (x->ux_is_control) return control(x);
+    if (UE_GET_XFERTYPE(ep->bmAttributes) == UE_BULK) return bulk(x);
+    i = pipe_slot(x->ux_pipe);
+    if (!i || host.intr[i].xfer || x->ux_length > UGETW(ep->wMaxPacketSize))
+        return USB_STATUS_INVALID;
+    host.intr[i].xfer = x;
+    addr = (UE_GET_ADDR(ep->bEndpointAddress) << 16) | x->ux_device->ud_address;
+    if (x->ux_device->ud_speed == USB_SPEED_LOW && x->ux_device->ud_parent_hub)
+        addr |= 1u << 26;
+    buf = BUF_LAST | host.intr[i].pid | x->ux_length;
+    lock_pi();
+    WR(IEP_ADDR(i), addr);
+    WR(IEP_CTRL(i), 0xa0000000u | (UE_INTERRUPT << 26) |
+        ((ep->bInterval - 1) << 16) | IEP_DATA(i));
+    WR(BUFF_STATUS, IEP_DONE(i));
+    WR(IEP_BUF(i), buf);
+    WR(IEP_BUF(i), buf | BUF_AVAIL);
+    WR(INT_EP_CTRL, RD(INT_EP_CTRL) | (1u << i));
+    n64pi_bus_leave(&owner);
+    return USB_STATUS_IN_PROGRESS;
+}
+
+static void
+disarm(unsigned i)
+{
+    WR(INT_EP_CTRL, RD(INT_EP_CTRL) & ~(1u << i));
+    WR(IEP_CTRL(i), 0);
+    WR(IEP_BUF(i), 0);
+    WR(BUFF_STATUS, IEP_DONE(i));
+    host.intr[i].xfer = 0;
+}
+
+static usb_error_t
+abort_transfer(struct usb_xfer *x)
+{
+    unsigned i = pipe_slot(x->ux_pipe);
+    if (i && host.intr[i].xfer == x) {
+        lock_pi();
+        disarm(i);
+        n64pi_bus_leave(&owner);
+    }
+    return USB_STATUS_NORMAL_COMPLETION;
+}
+
+static void
+poll_bus(struct usb_hcd *hc)
+{
+    unsigned i, buf, ready, len, status;
+    struct usb_xfer *x;
+    usb_error_t error;
+    lock_pi();
+    status = RD(SIE_STATUS);
+    sample_port(status);
+    ready = RD(BUFF_STATUS);
+    n64pi_bus_leave(&owner);
+    if (host.change) {
+        if (host.notify && hc->uh_root_change(hc->uh_root_change_arg) == 0)
+            host.notify = 0;
+        return;
+    }
+    for (i = 1; i <= USB_MAX_HUBS; ++i) {
+        x = host.intr[i].xfer;
+        if (!x || !(ready & IEP_DONE(i))) continue;
+        lock_pi();
+        /* RP2040-E3. Periodic endpoints always use the low half. */
+        buf = RD(IEP_BUF(i));
+        len = buf & 0x3ff;
+        if ((buf & BUF_AVAIL) || !(buf & BUF_FULL) || len > x->ux_length) {
+            error = USB_STATUS_IO_ERROR;
+            len = 0;
+        } else {
+            read_packet(IEP_DATA(i), x->ux_buffer, len);
+            host.intr[i].pid ^= BUF_DATA1;
+            error = USB_STATUS_NORMAL_COMPLETION;
+        }
+        disarm(i);
+        n64pi_bus_leave(&owner);
+        usb_xfer_complete(x, error, len);
+    }
+}
+
+static const struct usb_hcd_ops ops = {
+    controller_start, controller_stop, open_pipe, close_pipe,
+    submit, abort_transfer, 0, poll_bus, port_count, port_status,
+    port_power, port_reset, port_clear, port_notify, 0, clear_toggle
+};
+
+static void
+describe(struct usb_interface *iface)
+{
+    struct usb_device *dev = iface->ui_device;
+    usb_device_descriptor_t *d = &dev->ud_desc;
+    usb_interface_descriptor_t *id = &iface->ui_desc;
+    unsigned j, in = 0, out = 0;
+    if (iface == dev->ud_interfaces[0]) {
+        printf("usb0: addr %d vid=%04x pid=%04x USB=%04x EP0=%d configs=%d\n",
+            dev->ud_address, UGETW(d->idVendor), UGETW(d->idProduct),
+            UGETW(d->bcdUSB), d->bMaxPacketSize, d->bNumConfigurations);
+        printf("usb0: config %d bytes=%d interfaces=%d\n",
+            dev->ud_config, (int)dev->ud_config_length, dev->ud_interface_count);
+    }
+    printf("usb0: interface %d class=%02x/%02x/%02x\n",
+        id->bInterfaceNumber, id->bInterfaceClass, id->bInterfaceSubClass,
+        id->bInterfaceProtocol);
+    for (j = 0; j < iface->ui_endpoint_count; ++j) {
+        usb_endpoint_descriptor_t *ep = &iface->ui_endpoints[j]->ue_desc;
+        unsigned addr = ep->bEndpointAddress, size = UGETW(ep->wMaxPacketSize);
+        unsigned type = UE_GET_XFERTYPE(ep->bmAttributes);
+        printf("usb0: endpoint %02x type=%d maxpacket=%d\n", addr, type, size);
+        if (type == UE_BULK && (size == 8 || size == 16 || size == 32 || size == 64)
+            && !(addr & 0x70) && UE_GET_ADDR(addr)) {
+            if (UE_GET_DIR(addr)) in = addr;
+            else out = addr;
+        }
+    }
+    if (dev->ud_speed == USB_SPEED_FULL && id->bInterfaceClass == UICLASS_MASS &&
+        id->bInterfaceSubClass == UISUBCLASS_SCSI &&
+        id->bInterfaceProtocol == UIPROTO_MASS_BBB && in && out)
+        printf("usb0: mass storage SCSI bulk-only IN=%02x OUT=%02x\n", in, out);
+}
+
+/* Report each new device without competing with class drivers for it.
+ * ReBSD clears ud_hcpriv when it releases a device slot. */
+static void
+report_devices(struct usb_core *core)
+{
+    unsigned i, j;
+    for (i = 0; i < USB_MAX_DEVICES; ++i) {
+        struct usb_device *dev = &core->uc_devices[i];
+        if (!dev->ud_connected || dev->ud_hcpriv) continue;
+        dev->ud_hcpriv = &host;
+        for (j = 0; j < dev->ud_interface_count; ++j)
+            describe(dev->ud_interfaces[j]);
+    }
+}
+
+static void
+root_event(void *arg, unsigned port, enum usb_root_hub_event event,
+           struct usb_device *dev, usb_error_t status)
+{
+    if (event == USB_ROOT_HUB_EVENT_ATTACH)
+        printf("usb0: %s-speed device connected\n", usb_speed_string(dev->ud_speed));
+    else if (event == USB_ROOT_HUB_EVENT_DETACH || status == USB_STATUS_DISCONNECTED)
+        printf("usb0: disconnected\n");
+    else
+        printf("usb0: %s during %s\n", usb_status_string(status),
+               usb_root_hub_event_string(event));
+}
+
+static void
+worker(void *arg)
+{
+    struct usb_core *core = kmem_alloc(sizeof(*core), KM_SLEEP);
+    usb_error_t error;
+
+    ipum_queue_init();
+    usb_task_system_init();
+    usb_core_init(core);
+    host.hcd.uh_ops = &ops;
+    error = uhub_register(core);
+    if (!error) error = umass_register(core);
+    if (!error) error = usb_bus_start(core, &host.bus, &host.hcd, sleep_ms, 0);
+    if (!error) error = usb_root_hub_start(&host.root, &host.bus, root_event, 0);
+    if (error) {
+        printf("usb0: attach failed: %s\n", usb_status_string(error));
+        if (host.bus.ub_started) usb_bus_stop(&host.bus);
+        kmem_free(core, sizeof(*core));
+        sthread_exit();
+        return;
+    }
+    for (;;) {
+        usb_task_run_pending();
+        report_devices(core);
+        ipum_service();
+        poll_bus(&host.hcd);
+    }
+}
+
+void
+ip64_usbh_attach(void)
+{
+    extern int cdl_attach_pri;
+    printf("usb0: N64cart RP2040 host, ReBSD USB stack\n");
+    sthread_create("usbhost", 0, 0, 0, cdl_attach_pri, KT_PS, worker, 0, 0, 0, 0);
+}
