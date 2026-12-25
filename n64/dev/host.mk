@@ -22,7 +22,12 @@ INC := asm assert ctype dirent errno fcntl getopt grp limits locale memory paths
     siginfo signal stddef stdio stdlib strings time ucontext unistd utime wait
 SYS := asm bsd_types dirent errno fcntl fpregdef mman param procset regdef resource select siginfo signal \
     stat syscall sysinfo systeminfo sysmacros sysmp time times types ucontext uio unistd utime wait
-PASS := ar as0 as1 driver driverwrap ld nm size strip ugen ujoin uld umerge uopt usplit
+LIBDIRS := lib lib32
+OBJTOOLS := ar nm size strip
+PASS := as0 as1 driver driverwrap ld ugen ujoin uld umerge uopt usplit $(OBJTOOLS)
+define install_drivers
+for tool in cc ld as $(OBJTOOLS); do ln -s ../lib/driverwrap usr/bin/$$tool; done;
+endef
 CC_HDR := alloca float inttypes math stdarg svr4_math values varargs
 ifeq ($(COMPILER),mipspro73)
 # The 7.3 disc carries a separate C front end for IRIX 6.2 in dist/.
@@ -56,9 +61,15 @@ TOOLS += swap
 endif
 
 ifeq ($(WITH_N64),1)
+ifneq ($(IRIX65),1)
 BASE_FILES += $(addprefix $(MEDIA)/base/c++_eoe.,idb sw)
-DEV_FILES += $(DEV_MEDIA)/dev
 SDK_BASE := usr/sbin/showprods usr/lib/libinst.so
+define install_sdk_runtime
+load base/c++_eoe sw usr/lib/libC.so.1; \
+ln -s libC.so.1 usr/lib/libC.so;
+endef
+endif
+DEV_FILES += $(DEV_MEDIA)/dev
 INIT_FILES := n64/sdk/inittab $(INIT_FILES)
 IMAGE := $(SDK_DIR)
 GEOMETRY := 49152 512 1 32 511 1 1
@@ -72,8 +83,7 @@ $(OS_FILES): $(MEDIA)/os/%: $(OS)/%
 image: $(OS_FILES) $(IPL3_COMPAT) $(D)/product
 define install_sdk
 mkdir -p usr/include/PR usr/lib/PR usr/lib/inst usr/src/PR/demos/onetri; \
-load base/c++_eoe sw usr/lib/libC.so.1; \
-ln -s libC.so.1 usr/lib/libC.so; \
+$(install_sdk_runtime) \
 "$(abspath $(D))/product" dev sw lib "$(EPOCH)" < "$(abspath $(DEV_MEDIA))/dev" > usr/lib/inst/dev; \
 echo '# EFS with a RAM-backed /var' > etc/fstab; \
 headers=$$(grep '^f ' "$(abspath $(MEDIA))/os/ultra.idb" | cut -d' ' -f5 | grep '^usr/include/PR/[A-Za-z0-9_.-]*\.h$$'); \
@@ -117,6 +127,7 @@ $(D)/inst $(D)/product: $(D)/%: n64/dev/%.c
 	mkdir -p $(@D)
 	@set -eu; tmp="$@.$$$$"; trap 'rm -f "$$tmp"' EXIT; \
 	    $(CC) -Wall -Wextra -std=gnu11 -O2 $< -o "$$tmp"; mv "$$tmp" "$@"
+$(D)/product: n64/dev/product.h
 
 include n64/efs/power.mk
 include n64/efs/commands.mk
@@ -128,7 +139,12 @@ ifeq ($(WITH_N64),1)
 # EFS uses 512-byte blocks.
 # The 128 MiB ares cartridge reserves 136 KiB for firmware and ROMFS
 # metadata plus one 4 KiB sector to exercise a fragmented root image.
-ifeq ($(MIPSPRO_LMUTIL),1)
+SDK_INODES := 640
+ifeq ($(IRIX65),1)
+SDK_MIN_KB := 40960
+export SDK_ROOTFS_KB
+SDK_INODES := 1024
+else ifeq ($(MIPSPRO_LMUTIL),1)
 # lmutil and sysinfo need one more 511-sector group. Leave some working
 # space by default while allowing a smaller read-only root.
 SDK_MIN_KB := 33024
@@ -137,7 +153,7 @@ else
 SDK_MIN_KB := 32768
 export SDK_ROOTFS_KB ?= $(SDK_MIN_KB)
 endif
-GEOMETRY := $$((SDK_ROOTFS_KB * 2)) 640 1 32 511 1 1
+GEOMETRY := $$((SDK_ROOTFS_KB * 2)) $(SDK_INODES) 1 32 511 1 1
 .PHONY: check-sdk-size
 image: check-sdk-size
 check-sdk-size:
@@ -155,7 +171,7 @@ SHARED_TOOLS := usr/bsd/logger usr/bsd/hostname usr/etc/route
 MULTI_BASE := etc/protocols usr/etc/ifconfig usr/etc/ping $(SHARED_TOOLS)
 define stage_multi
 $(stage_commands) \
-cp $(filter-out $(addprefix %/,$(notdir $(SHARED_TOOLS))),$(MULTI_FILES)) "$$tmp/"; \
+cp $(filter-out $(addprefix %/,$(notdir $(SHARED_TOOLS) $(REPLACED_TOOLS))),$(MULTI_FILES)) "$$tmp/"; \
 cp $(KERNEL) "$$tmp/unix"; \
 (cd "$$tmp/root"; cp sbin/init sbin/sleep sbin/sync sbin/uadmin $(SHARED_TOOLS) etc/TIMEZONE ..); \
 cp $(POWER_SCRIPTS) "$$tmp/"; \
@@ -181,30 +197,55 @@ power-tools: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
 	    "$(abspath $(MEDIA))/base/eoe.sw" sbin/sync sbin/sleep sbin/uadmin); \
 	mv "$$tmp"/sbin/* $(POWER_DIR)/bin/
 
+ifeq ($(IRIX65),1)
+include n64/dev/irix65/stage.mk
+else
+define install_base
+load base/eoe sw etc/ioctl.syscon $(MULTI_BASE) $(SDK_BASE) $(addprefix sbin/,$(TOOLS)) \
+    lib/libc.so.1 lib/libmalloc.so lib32/libc.so.1 $(if $(MULTI_PROTO),,usr/lib/libgen.so) usr/lib32/libgen.so \
+    usr/lib32/libmalloc.so usr/include/standards.h usr/include/string.h \
+    $(addprefix usr/include/sys/,$(addsuffix .h,$(SYS))); \
+load base/eoe hdr $(addprefix usr/include/,$(addsuffix .h,$(INC))); \
+load $(COMPILER)/compiler_eoe sw lib/rld usr/lib/libm.so; \
+load $(COMPILER)/compiler_eoe sw32 lib32/rld; \
+load $(COMPILER)/dev sw usr/lib/crt1.o usr/lib/crtn.o;
+endef
+endif
+
+# The standalone 6.5 system has no dependency on any installer media.
+ifneq ($(SYSTEM_ONLY),1)
+image: $(D)/inst $(BASE_FILES) $(DEV_FILES)
+define install_compiler
+load $(COMPILER)/$(EXC_PKG) sw usr/lib/libexc.so; \
+load $(COMPILER)/compiler_eoe sw lib/cpp usr/sbin/mipscheck usr/include/sgidefs.h; \
+load $(COMPILER)/$(HDR_PKG) hdr $(addprefix usr/include/,$(addsuffix .h,$(CC_HDR))); \
+load $(COMPILER)/c_dev sw usr/lib/acpp usr/lib/err.english.cc; \
+load $(COMPILER)/$(FE_PKG) sw usr/lib/cfe usr/lib/copt; \
+load $(COMPILER)/compiler_dev sw $(addprefix usr/lib/,$(PASS)); \
+$(install_sysinfo) \
+$(install_lmutil) \
+$(install_drivers) \
+for tool in cc as; do ln -s driver usr/lib/$$tool; done; \
+ln -s ../../lib/cpp usr/lib/cpp; \
+ln -s uld usr/lib/old_ld; ln -s crt1.o usr/lib/acrt1.o; ln -s mipscheck usr/sbin/u64check; \
+cp "$(CURDIR)"/n64/dev/build sdk/irix; \
+cp "$(CURDIR)"/n64/dev/Makefile "$(CURDIR)"/n64/dev/hello.c \
+    "$(CURDIR)"/orig/eoe/cmd/echo/echo.c sdk/; \
+$(install_test) \
+$(install_sdk)
+endef
+endif
+
 # Populate a fresh tree to catch duplicate names and avoid stale files.
 .PHONY: image
-image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
+image: $(POWER_STAGE) $(INIT_FILES)
 	@set -eu; umask 077; mkdir -p $(IMAGE); \
 	tmp=$$(mktemp -d $(IMAGE)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	mkdir "$$tmp/root"; \
 	(cd "$$tmp/root"; \
-	    mkdir -p dev hw romfs etc lib lib32 sbin sdk var usr/bin usr/bsd usr/etc usr/sbin usr/lib usr/lib32 usr/include/sys; \
+	    mkdir -p dev hw romfs etc $(LIBDIRS) sbin var usr/bin usr/bsd usr/etc usr/sbin $(addprefix usr/,$(LIBDIRS)) $(if $(SYSTEM_ONLY),,sdk usr/include/sys); \
 	    load() { pkg="$(abspath $(MEDIA))/$$1"; part=$$2; shift 2; "$(abspath $(D))/inst" "$$pkg.idb" "$$pkg.$$part" "$$@"; }; \
-	    load base/eoe sw etc/ioctl.syscon $(MULTI_BASE) $(SDK_BASE) $(addprefix sbin/,$(TOOLS)) \
-	        lib/libc.so.1 lib/libmalloc.so lib32/libc.so.1 $(if $(MULTI_PROTO),,usr/lib/libgen.so) usr/lib32/libgen.so \
-	        usr/lib32/libmalloc.so usr/include/standards.h usr/include/string.h \
-	        $(addprefix usr/include/sys/,$(addsuffix .h,$(SYS))); \
-	    load base/eoe hdr $(addprefix usr/include/,$(addsuffix .h,$(INC))); \
-	    load $(COMPILER)/compiler_eoe sw lib/rld lib/cpp usr/lib/libm.so usr/sbin/mipscheck usr/include/sgidefs.h; \
-	    load $(COMPILER)/compiler_eoe sw32 lib32/rld; \
-	    load $(COMPILER)/$(HDR_PKG) hdr $(addprefix usr/include/,$(addsuffix .h,$(CC_HDR))); \
-	    load $(COMPILER)/$(EXC_PKG) sw usr/lib/libexc.so; \
-	    load $(COMPILER)/dev sw usr/lib/crt1.o usr/lib/crtn.o; \
-	    load $(COMPILER)/c_dev sw usr/lib/acpp usr/lib/err.english.cc; \
-	    load $(COMPILER)/$(FE_PKG) sw usr/lib/cfe usr/lib/copt; \
-	    load $(COMPILER)/compiler_dev sw $(addprefix usr/lib/,$(PASS)); \
-	    $(install_sysinfo) \
-	    $(install_lmutil) \
+	    $(install_base) \
 	    ln -s sbin bin; ln -s var tmp; ln -s ../sbin/init etc/init; \
 	    for dev in console null zero tty; do ln -s ../hw/$$dev dev/$$dev; done; \
 	    for dev in syscon systty; do ln -s console dev/$$dev; done; \
@@ -214,20 +255,13 @@ image: $(D)/inst $(BASE_FILES) $(DEV_FILES) $(POWER_STAGE) $(INIT_FILES)
 	            ln -s ../../sbin/$$tool usr/bin/$$tool; done; \
 	        for tool in df top gzip gunzip; do ln -s ../../sbin/$$tool usr/sbin/$$tool; done; \
 	        for lib in $(CMD_LIB); do ln -s ../../lib/$$lib usr/lib/$$lib; done;) \
-	    for tool in cc ld as ar nm size strip; do ln -s ../lib/driverwrap usr/bin/$$tool; done; \
-	    for tool in cc as; do ln -s driver usr/lib/$$tool; done; \
-	    for lib in lib lib32; do ln -s ../../$$lib/libc.so.1 usr/$$lib/libc.so.1; ln -s libc.so.1 usr/$$lib/libc.so; done; \
-	    ln -s ../../lib/libmalloc.so usr/lib/libmalloc.so; ln -s ../../lib/cpp usr/lib/cpp; \
-	    ln -s uld usr/lib/old_ld; ln -s crt1.o usr/lib/acrt1.o; ln -s mipscheck usr/sbin/u64check; \
+	    for lib in $(LIBDIRS); do ln -s ../../$$lib/libc.so.1 usr/$$lib/libc.so.1; ln -s libc.so.1 usr/$$lib/libc.so; done; \
+	    ln -s ../../lib/libmalloc.so usr/lib/libmalloc.so; \
 	    echo 'is:s:initdefault:' > etc/inittab; echo TZ=UTC0 > etc/TIMEZONE; \
 	    cat $(abspath $(INIT_FILES)) >> etc/inittab; \
 	    cp $(abspath $(POWER_SCRIPTS)) etc/; ln -s ../sbin/uadmin etc/uadmin; \
 	    for p in $(POWER_CMDS); do ln -s ../etc/$$p sbin/$$p; ln -s ../../etc/$$p usr/bin/$$p; done; \
-	    cp "$(CURDIR)"/n64/dev/build sdk/irix; \
-	    cp "$(CURDIR)"/n64/dev/Makefile "$(CURDIR)"/n64/dev/hello.c \
-	        "$(CURDIR)"/orig/eoe/cmd/echo/echo.c sdk/; \
-	    $(install_test) \
-	    $(install_sdk) \
+	    $(install_compiler) \
 	); \
 	$(stage_multi) \
 	set -- $(GEOMETRY); \

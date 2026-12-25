@@ -296,11 +296,12 @@ initstate: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	done
 
 RSS_RUNS := rss-ido71 rss-mipspro73
+ARES_ROOTRW ?= 0
 .PHONY: development $(RSS_RUNS)
 $(RSS_RUNS): DEV = out/dev/rss/$(CC_SAMPLE)/$(@:rss-%=%)
 $(RSS_RUNS): rss-%: $(B)/cc-rss out/dev/rss/$(CC_SAMPLE)/%/test.efs
 development: $(B)/ip64 $(DEV)/test.efs
-development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf
+development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf $(if $(filter 1,$(ARES_ROOTRW)),$(EFSCAT))
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(DEV)/run.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	if test -n "$(RSS_LAYOUT)"; then \
@@ -316,12 +317,28 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf
 	        $$3=="lw" && $$4 ~ /,[0-9]+\([a-z][0-9]\)/ { split($$4,a,/[,()]/); offset=a[2]; loads++ } \
 	        END { if (!node || !pages || !offset || loads!=1) exit 1; print node,offset,pages,zram }'); \
 	log=$(DEV)/$(if $(RSS_LAYOUT),$(if $(filter s S,$(ARES_INITSTATE)),single,multi),build); \
+	case "$(DEV_CHECK)" in \
+	    irix|libm) log=$(DEV)/$(DEV_CHECK); export IP64_DEV_CHECK="$(DEV_CHECK)";; \
+	    '') unset IP64_DEV_CHECK;; \
+	    *) echo 'Expected DEV_CHECK=irix or libm' >&2; exit 1;; \
+	esac; \
 	echo "Booting $(ROM).z64 with $(DEV)/test.efs, log=$$log.log"; \
+	case "$(ARES_ROOTRW)" in \
+	    0) unset IP64_ROMFS IP64_FLASH_OUT;; \
+	    1) export IP64_ROMFS=rw IP64_FLASH_OUT="$$tmp/after.bin";; \
+	    *) echo 'Expected ARES_ROOTRW=0 or 1' >&2; exit 1;; \
+	esac; \
 	$(LOGIN_ENV) IP64_INITSTATE="$(ARES_INITSTATE)" \
 	IP64_BUILD_MEMORY="$$mem" IP64_SDK="$$tmp" \
 	    $(B)/$(if $(RSS_LAYOUT),cc-rss,ip64) "$(PIF)" $(ROM).z64 "$$tmp/flash.bin" $(DEV_MODE) $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -15 $$log.log; tail -5 $$log.trace; exit 1; }; \
 	grep '^RDRAM end=00800000 ' $$log.log; \
+	if test "$(ARES_ROOTRW)" = 1; then \
+	    grep '^EFS root mounted read-write ' $$log.log; grep '^IP64 halted' $$log.log; \
+	    grep '^NOR erase=' $$log.trace; \
+	    $(B)/pack --extract "$$tmp/after.bin" romfs://irix.efs > "$$tmp/after.efs"; \
+	    $(EFSCAT) --space "$$tmp/after.efs"; \
+	fi; \
 	grep '^IP64 /var EFS limit=$(DEV_VAR_KB) KiB allocated=2 pages' $$log.log; \
 	grep '^Sampled minimum free ' $$log.trace; \
 	if grep -E 'Swap (in|out) failed on logical swap|PANIC:' $$log.log; then exit 1; fi; \
@@ -330,6 +347,12 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf
 	    grep '^ZRAM .* failures=0 ' $$log.trace; \
 	fi; \
 	grep '^ARES-DONE' $$log.log; \
+	if test "$(DEV_CHECK)" = libm; then \
+	    grep '^IP64 nawk math OK' $$log.log; \
+	    grep '^IP64 o32 tools OK' $$log.log; \
+	    grep -E '^IP64 libm checks=[1-9][0-9]* failures=0[[:space:]]*$$' $$log.log; \
+	    echo "PASS $(DEV) native IDO math and nawk"; exit 0; \
+	fi; \
 	if test -n "$(RSS_LAYOUT)"; then \
 	    if test "$(CC_SAMPLE)" = deroff; then \
 	        for word in IRIX compiler test; do grep -Eq "^$$word[[:space:]]*$$" $$log.log; done; \
@@ -348,7 +371,11 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf
 	    grep '^ZRAM-OK' $$log.log; \
 	    grep -Eq '^ZRAM .* writes=[1-9][0-9]* reads=[1-9][0-9]* frees=[1-9][0-9]* failures=0 ' $$log.trace; \
 	    echo 'PASS compressed swap page-out, readback and release'; \
-	elif test "$(WITH_N64)" = 1; then \
+	elif test "$(WITH_N64)" = 1 && test "$(DEV_CHECK)" != irix; then \
+	    if test "$(IRIX65)" = 1; then \
+	        grep '^IP64 inspect IRIX IP64 pid=1 name=init ' $$log.log; \
+	        grep -E '^I +dev\.sw\.lib +[1-9][0-9]* +Development Libraries' $$log.log; \
+	    fi; \
 	    grep -E '^I +dev +[^ ]+ +Development System, $(DEV_PRODUCT)([[:space:]]|$$)' $$log.log; \
 	    if grep 'showprods:' $$log.log; then exit 1; fi; \
 	    for demo in bars tiles; do \
@@ -357,11 +384,17 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf
 	    $(B)/ip64 "$(PIF)" "$$tmp/onetri.z64" --demo onetri; \
 	    mv "$$tmp"/*.png "$$tmp"/*.z64 $(DEV)/; \
 	else \
-	    for opt in 0 1 2; do grep "^IRIX BUILD -O$$opt" $$log.log; done; \
-	    test "$$(grep -c '^IRIX processor R4300 ' $$log.log)" = 3; \
-	    test "$$(grep -c '^Hello from IRIX, int 4, pointer 4' $$log.log)" = 3; \
+	    set -- 0 1 2; \
+	    if test "$(DEV_CHECK)" = irix; then \
+	        set -- "$$@" 3; \
+	        for pass in ujoin usplit; do grep -q "^/usr/lib/$$pass -v " $$log.log; done; \
+	        for pass in umerge uopt; do grep -q "^/usr/lib/$$pass .* -O3 " $$log.log; done; \
+	    fi; \
+	    for opt do grep "^IRIX BUILD -O$$opt" $$log.log; done; \
+	    test "$$(grep -c '^IRIX processor R4300 ' $$log.log)" = "$$#"; \
+	    test "$$(grep -c '^Hello from IRIX, int 4, pointer 4' $$log.log)" = "$$#"; \
 	    grep '^IRIX ECHO OK' $$log.log; \
-	    echo "PASS IRIX 6.2 native o32 compilation, linking and execution"; \
+	    echo "PASS IRIX $(if $(filter 1,$(IRIX65)),6.5,6.2) native o32 compilation, linking and execution"; \
 	fi
 
 # Archived P0-10/11 images print an uncached checksum for comparison.

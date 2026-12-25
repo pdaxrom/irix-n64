@@ -45,6 +45,7 @@ struct BuildMemory {
 struct SdkTransfer {
   const char* dir = nullptr;
   std::FILE* file = nullptr;
+  bool failed = false;
   unsigned left = 0;
   std::string path;
 
@@ -61,7 +62,10 @@ struct SdkTransfer {
 
   void header(const std::string& line) {
     char name[16], extra;
-    if (line == "SDK-FAILED" || line == "# SDK-FAILED") fail("Guest SDK build failed");
+    if (line == "SDK-FAILED" || line == "# SDK-FAILED") {
+      failed = true;
+      return;
+    }
     if (!line.starts_with("SDK-ROM ")) return;
     if (std::sscanf(line.c_str(), "SDK-ROM %15s %u%c", name, &left, &extra) != 2 ||
         left < 4096 || left > 2*1024*1024 ||

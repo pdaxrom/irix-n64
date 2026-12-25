@@ -1,0 +1,21 @@
+diff --git a/swap.c b/swap.c
+--- a/swap.c
++++ b/swap.c
+@@ -835,7 +835,7 @@
+ void
+ printsz(pgno_t sz, int fw, int inblocks)
+ {
+-	off_t csz;
++	off64_t csz;
+ 	float fsz;
+ 	char suff;
+ 
+@@ -842,7 +842,7 @@
+ 	if (inblocks) {
+-		csz = sz * (pgsz / 512);
++		csz = (off64_t)sz * (pgsz / 512);
+ 		printf(" %*lld", fw, csz);
+ 	} else {
+ 		if (sz < (1024*1024 / pgsz)) {
+ 			suff = 'k';
+ 			fsz = (float)sz * pgsz / (1024.);

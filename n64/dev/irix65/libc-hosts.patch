@@ -1,0 +1,59 @@
+--- a/ns/ns_hosts.c
++++ b/ns/ns_hosts.c
+@@ -39,6 +39,10 @@
+ extern struct __res_state _res;
+ #endif
+ 
++/* IP64 runs without nsd. Use the SGI BIND backend after local files. */
++extern struct hostent *_gethostbyname_named(const char *);
++extern struct hostent *_gethostbyaddr_named(const char *, int, int);
++
+ int h_errno = 0;
+ 
+ #define LOCALBUFLEN	16384
+@@ -529,7 +533,12 @@
+ 		return (struct hostent *)0;
+ 	}
+ 
+-	return gethostbyname_r(name, _entry, _buffer, LOCALBUFLEN, &h_errno);
++	if (gethostbyname_r(name, _entry, _buffer, LOCALBUFLEN, &h_errno))
++		return _entry;
++	if (h_errno != HOST_NOT_FOUND)
++		return NULL;
++	h_errno = 0;
++	return _gethostbyname_named(name);
+ }
+ 
+ struct hostent *
+@@ -677,8 +686,13 @@
+ 		return (struct hostent *)0;
+ 	}
+ 
+-	return gethostbyaddr_r(addr, len, type, _entry, _buffer, LOCALBUFLEN,
+-	    &h_errno);
++	if (gethostbyaddr_r(addr, len, type, _entry, _buffer, LOCALBUFLEN,
++	    &h_errno))
++		return _entry;
++	if (h_errno != HOST_NOT_FOUND)
++		return NULL;
++	h_errno = 0;
++	return _gethostbyaddr_named(addr, len, type);
+ }
+ 
+ /*
+@@ -697,8 +711,13 @@
+ 		return (struct hostent *)0;
+ 	}
+ 
+-	return gethostbyaddr_r(addr, len, type, _entry, _buffer, LOCALBUFLEN,
+-	    &h_errno);
++	if (gethostbyaddr_r(addr, len, type, _entry, _buffer, LOCALBUFLEN,
++	    &h_errno))
++		return _entry;
++	if (h_errno != HOST_NOT_FOUND)
++		return NULL;
++	h_errno = 0;
++	return _gethostbyaddr_named(addr, len, type);
+ }
+ 
+ struct hostent *

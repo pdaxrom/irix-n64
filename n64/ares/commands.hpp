@@ -42,6 +42,9 @@ struct CommandTest {
       "mkdir /tmp/check && cd /tmp/check && pwd",
       "printf 'b\\na\\na\\n' >a && cp a b && mv b c && cmp a c && chmod 600 c",
       "sort a | uniq | tr a-z A-Z | awk '{print NR, $1}' | tee sorted",
+      // Exercise lex input across program files as well as the inline form.
+      "echo 'function dbl(n) {return 2*n}' >def && echo '$2 ~ /^B/ {print dbl($1),$NF}' >run && "
+      "awk -f def -f run sorted >result && echo '4 B' >expected && cmp result expected",
       "head -1 sorted && tail -1 sorted && find . -name sorted -print",
       "tar cf check.tar sorted && gzip check.tar && gunzip check.tar.gz && tar tf check.tar",
       "printf '1s/A/C/\\nwq\\n' | ex -s sorted && more sorted | grep '^1 C'",

@@ -1,0 +1,10 @@
+--- a/svc_run.c
++++ b/svc_run.c
+@@ -36,6 +36,7 @@
+ #include <stdarg.h>
+ #include "priv_extern.h"
+ 
++extern SVCXPRT **xports;
+ extern void clear_pollfd(int);
+ extern void set_pollfd(int);
+ 

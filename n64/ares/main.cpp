@@ -252,7 +252,11 @@ struct Cart : n::PIDevice {
       if (line == "IP64 halted") halted = true;
       if (line == "IP64 waiting for RESET") waiting = true;
       if (power != Power::None && (halted || waiting)) done = true;
-      if (line == "ARES-DONE" || line == "# ARES-DONE") done = true;
+      if (line == "ARES-DONE" || line == "# ARES-DONE") {
+        // Finish the writable SDK run after IRIX has flushed and closed EFS.
+        if (sdk.dir && romfsTest && !std::strcmp(romfsTest, "rw")) receive("halt\r");
+        else done = true;
+      }
       if (consoles.initstate && !*consoles.initstate && !sdk.dir) {
         if (line == "JOYBUS-MOVED") {
           // Swap devices on the PIF side. The guest sees only SI responses.
@@ -269,7 +273,10 @@ struct Cart : n::PIDevice {
                   "hinv -s -t flash && hinv -s -c video && echo ARES-DONE\r");
         }
       }
-      if (sdk.dir) sdk.header(line);
+      if (sdk.dir) {
+        sdk.header(line);
+        if (sdk.failed) done = true; // Report swap and RAM usage before failing.
+      }
       if (romfsTest) {
         if (line == "ROMFS-FAILED" || line == "# ROMFS-FAILED") fail("Guest ROMFS test failed");
         if (!std::strcmp(romfsTest,"rw") && line == "IP64 halted") done = true;
@@ -281,7 +288,7 @@ struct Cart : n::PIDevice {
     } else {
       line += c;
       if (consoles.initstate) {
-        if (romfsTest) {
+        if (romfsTest && !sdk.dir) {
           bool rw = !std::strcmp(romfsTest, "rw");
           auto reply = ftp.enabled ? ftp.next(line, consoles, rw) : commands.next(line, consoles, rw);
           if (!reply.empty()) receive(reply.c_str());
@@ -297,7 +304,14 @@ struct Cart : n::PIDevice {
             if (std::getenv("IP64_CC_VERSION"))
               receive("/usr/bin/cc -32 -version; echo SYSINFO-`/etc/sysinfo -s`; "
                       "test ! -x /usr/sbin/lmutil || /usr/sbin/lmhostid; ");
-            receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
+            const char* check = std::getenv("IP64_DEV_CHECK");
+            if (check && !std::strcmp(check, "libm"))
+              receive("/sbin/sh /sdk/checkmath && echo ARES-DONE || echo SDK-FAILED\r");
+            else if (check && !std::strcmp(check, "irix"))
+              receive("/sbin/sh /sdk/irix && cd /var && echo IRIX BUILD -O3 && "
+                      "TMPDIR=/var make -f /sdk/Makefile OPT=-O3 hello && ./hello && "
+                      "rm hello && echo ARES-DONE || echo SDK-FAILED\r");
+            else receive("/sbin/sh /sdk/build && echo ARES-DONE || echo SDK-FAILED\r");
           } else receive((std::string("/sbin/ps -ef && cat /etc/mtab && df -k && du -sk /sbin && "
                                     "hinv && top -b -I -d 1 12 && echo ") +
                         (*consoles.initstate ? "ARES-DONE\r" : "JOYBUS-MOVED\r")).c_str());
@@ -606,9 +620,20 @@ struct Cart : n::PIDevice {
 // Observe the two MIPSpro frame instructions and the group lookup without
 // issuing bus reads, filling cache lines or modifying CP0 and guest time.
 struct Trace {
+  static constexpr u32 stackTop = 0x7fff8000; // DEFUSRSTACK_32
+  // We observe the PC before ares calls CPU::instruction(). A pending
+  // interrupt can send it to the handler and back to the same entry PC
+  // without executing that instruction. Count only actual entries.
+  static bool stalled() {
+    const auto& s = n::cpu.scc;
+    return s.nmiPending || s.sysadFrozen ||
+      ((s.cause.interruptPending & s.status.interruptMask) && s.status.interruptEnable &&
+       !s.status.exceptionLevel && !s.status.errorLevel);
+  }
   u32 alloc = 0, execReturn = 0, stackPages = 0;
   unsigned execStacks = 0, wrongExecColor = 0;
   void execStack(u32 pc) {
+    if (stalled()) return;
     auto& r = n::cpu.ipu.r;
     if (pc == alloc) {
       if (u32(r[31].u64) == execReturn) stackPages = r[4].u64;
@@ -620,7 +645,7 @@ struct Trace {
     if (base && stackPages) {
       ++execStacks;
       u32 top = base + (stackPages << 12);
-      if ((top ^ 0x7fff8000) & 0x1000) {
+      if ((top ^ stackTop) & 0x1000) {
         ++wrongExecColor;
         std::fprintf(stderr, "Wrong exec stack color base=%08x pages=%u\n", base, stackPages);
       }
@@ -632,7 +657,7 @@ struct Trace {
   std::map<u32, u32> pendingCopies;
   unsigned stackCopies = 0, wrongColor = 0;
   void stackCopy(u32 pc) {
-    if (pc != locked && pc != copy) return;
+    if ((pc != locked && pc != copy) || stalled()) return;
     // A context switch can put another process's page_copy between
     // copy_locked_page and its own page_copy. TLB slot 1 maps the
     // current thread's kernel stack at ffffc000.
@@ -640,7 +665,10 @@ struct Trace {
     auto& r = n::cpu.ipu.r;
     if (pc == locked) {
       u32 va = u32(r[7].u64);
-      if ((va & 0xffff0000) == 0x7fff0000 && !pendingCopies.emplace(stack, va).second)
+      // The first resident page at fork is 7fff2000 with the small
+      // runtime and 7ffee000 with the rebuilt 6.5 shared runtime.
+      if (va < stackTop && stackTop - va <= 128 * 1024 &&
+          !pendingCopies.emplace(stack, va).second)
         fail("Missing page_copy for previous user stack");
       return;
     }
@@ -820,11 +848,13 @@ int main(int argc, char** argv) {
   n::rdram.hidden.data = hidden.data();
   if (demo) return testDemo(argv[4], argv[5]);
   // Waiting for T2 without terminal traffic adds idle-loop instructions.
-  auto budget = (cart.multi || cart.consoles.initstate) ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
+  auto budget = cart.consoles.initstate ? 1500000000ull : cart.rebind ? 1000000000ull : 600000000ull;
+  // The 6.5 userland is still typing at the second TV login at 1.5B.
+  if (cart.multi) budget = 2000000000ull;
   if (cart.power != Cart::Power::None) budget = 1800000000ull;
-  if (cart.sdk.dir) budget = 15000000000ull;
   if (cart.romfsTest) budget = 900000000ull;
   if (cart.romfsTest && cart.consoles.initstate) budget = 8000000000ull;
+  if (cart.sdk.dir) budget = 15000000000ull;
   if (cart.timeMode == EchoPeer::TimeMode::Offline || cart.timeMode == EchoPeer::TimeMode::Retry)
     budget += 700000000ull;
   for (unsigned long long i = 0; i < budget; ++i) {
@@ -881,6 +911,7 @@ int main(int argc, char** argv) {
     }
   }
   memory.report();
+  if (cart.sdk.failed) fail("Guest SDK build failed");
   if (cart.power != Cart::Power::None) {
     bool reboot = cart.power == Cart::Power::Reboot;
     bool reset = cart.power == Cart::Power::Reset;

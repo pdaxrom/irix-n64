@@ -55,7 +55,9 @@ struct TelnetClient {
       if (output.find("\n" + name + ":" + home + ":/sbin/sh:") == std::string::npos || output.find("\nIRIS\n") == std::string::npos)
         fail("Missing Telnet login environment or hostname on PATH");
       if (output.find(":/sbin/sh:192.0.2.1\n") == std::string::npos) fail("Missing Telnet REMOTEHOST");
-      if (root && output.find("1 packets received, 0% packet loss") == std::string::npos)
+      // The SGI 6.5 ping prints one decimal place. The 6.2 binary prints integers.
+      if (root && output.find("1 packets transmitted, 1 packets received, 0% packet loss") == std::string::npos &&
+          output.find("1 packets transmitted, 1 packets received, 0.0% packet loss") == std::string::npos)
         fail("Missing Telnet root ping on PATH");
       // Generate a TCP burst using only the stock IRIX shell. Check the
       // entire stream, including the order of the eight 1 KiB lines.

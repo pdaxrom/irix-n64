@@ -17,6 +17,7 @@ repository root for a 48 MiB EFS.
 
 ```sh
 make sdk-rootfs SDK_ROOTFS_KB=49152
+rom=out/irix-dev.z64
 image=out/dev/sdk20l/irix.efs
 ```
 
@@ -24,7 +25,26 @@ For [MIPSpro 7.30](../dev/README.md#choose-the-guest-compiler), use this pair of
 
 ```sh
 make sdk-rootfs COMPILER=mipspro73 SDK_ROOTFS_KB=49152
+rom=out/irix-dev.z64
 image=out/dev/sdk20l-mipspro73/irix.efs
+```
+
+For the [IRIX 6.5 source build with IDO 7.1](../dev/README.md#irix-65-source-build),
+use its matching development kernel and 48 MiB image. The guest uses
+[o32 tools](../dev/README.md#o32-compiler-and-object-tools) throughout.
+`ld` and `old_ld` both invoke `uld`. The SDK keeps its own `nld` linker.
+The standalone `make rootfs65` image boots the same kernel and
+[IP64 runtime linker](../dev/README.md#ip64-runtime-linker) without the
+guest development tools. The following command builds the SDK image,
+checks the installed files and stages the matching pair locally. It
+leaves the cartridge untouched.
+
+```sh
+make sdk-cart-kit65
+kit=out/dev/sdk20l-irix65/n64cart
+(cd "$kit" && shasum -a 256 -c SHA256SUMS)
+rom=$kit/irix-sdk.z64
+image=$kit/irix-sdk.efs
 ```
 
 Choose a [smaller image](../dev/README.md#choose-the-sdk-root-size) if
@@ -34,7 +54,7 @@ if you have been writing to the root volume.
 
 | File on the Mac | Name in the ROMFS root |
 | --- | --- |
-| `out/irix-dev.z64` | `irix-sdk.z64` |
+| `$rom` from the selected build | `irix-sdk.z64` |
 | `$image` from the selected build | `irix-sdk.efs` |
 
 For a first installation, check the directory and available space.
@@ -55,9 +75,9 @@ the same Mac shell. Leave the N64 off until both comparisons succeed.
     "$cart" push "$image" irix-sdk.efs
     "$cart" pull irix-sdk.efs "$check/irix-sdk.efs"
     cmp "$image" "$check/irix-sdk.efs"
-    "$cart" push out/irix-dev.z64 irix-sdk.z64
+    "$cart" push "$rom" irix-sdk.z64
     "$cart" pull irix-sdk.z64 "$check/irix-sdk.z64"
-    cmp out/irix-dev.z64 "$check/irix-sdk.z64"
+    cmp "$rom" "$check/irix-sdk.z64"
 )
 ```
 
@@ -108,12 +128,14 @@ export PATH ROOT TOOLROOT TMPDIR
 mkdir /var/n64
 cd /var/n64
 showprods -D 1 dev
+showprods -n dev
 swap -l
 ```
 
 Expect `Development System, 7.1` with IDO or `Development System, 6.2`
-with MIPSpro. Both use `/hw/disk/zram`. The default development
-kernel supplies 2048 logical swap blocks of 512 bytes each. On a kernel
+with MIPSpro. Both use `/hw/disk/zram`. The regular development
+kernel supplies 2048 logical swap blocks of 512 bytes each. The IRIX
+6.5 source profile supplies 5120 blocks. On a kernel
 built with `ZRAM_KB=0`, see the [linker reservation notes](../dev/README.md#nintendo-64-sdk-20l).
 For both IDO and MIPSpro the compressed `/var` RAM disk defaults to a
 1 MiB limit (`DEV_VAR_KB=1024`). It starts with 8 KiB of backing storage
@@ -211,5 +233,9 @@ Save both your source and the ROM before powering off.
   script. For interactive work use `make -f /sdk/N64.mk` with a target.
 
 On the Mac, `make ares-sdk SDK_ROOTFS_KB=49152` builds the examples in
-emulated IRIX and boots the captured ROMs. See the [test results and
+emulated IRIX and boots the captured ROMs. Use `make ares-sdk65` for
+the 6.5 profile. Run `make ares-dev65` for native IRIX builds and
+`make ares-libm65` to test its
+[source-built math library](../dev/README.md#o32-math-library) separately.
+See the [test results and
 memory limits](../dev/README.md#sdk-build-memory-on-8-mib).

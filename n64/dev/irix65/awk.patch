@@ -1,0 +1,161 @@
+--- a/awk.lx.l
++++ b/awk.lx.l
+@@ -33,13 +33,18 @@
+ #include	"y.tab.h"
+ #include	<pfmt.h>
+ 
+-#undef	input	/* defeat lex */
+-#undef	unput
++/* Flex owns pushback and calls the IRIX program reader on demand. */
++static int progchar(void);
++#define YY_INPUT(buf, result, size) do { \
++	int ch = progchar(); \
++	(result) = ch ? 1 : YY_NULL; \
++	if (ch) (buf)[0] = ch; \
++} while (0)
+ 
+ extern YYSTYPE	yylval;
+ extern int	infunc;
+ 
+-void startreg(),unput(),unputstr();
++void startreg(),unputstr();
+ 
+ int	lineno	= 1;
+ int	bracecnt = 0;
+@@ -74,7 +79,7 @@
+ WS	[ \t]
+ 
+ %%
+-	switch (yybgin-yysvec-1) {	/* witchcraft */
++	switch (YY_START) {	/* witchcraft */
+ 	case 0:
+ 		BEGIN A;
+ 		break;
+@@ -121,7 +126,7 @@
+ <A>"$"{D}+	{ yylval.cp = fieldadr(atoi(yytext+1)); RET(FIELD); }
+ <A>"$NF"	{ unputstr("(NF)"); return(INDIRECT); }
+ <A>"$"{A}{B}*	{ int c, n;
+-		  c = input(); unput(c);
++		  c = input(); if (c) unput(c);
+ 		  if (c == '(' || c == '[' || infunc && (n=isarg(yytext+1)) >= 0) {
+ 			unputstr(yytext+1);
+ 			return(INDIRECT);
+@@ -174,7 +179,7 @@
+ <A>tolower	{ yylval.i = FTOLOWER; RET(BLTIN); }
+ 
+ <A>{A}{B}*	{ int n, c;
+-		  c = input(); unput(c);	/* look for '(' */
++		  c = input(); if (c) unput(c);	/* look for '(' */
+ 		  if (c != '(' && infunc && (n=isarg(yytext)) >= 0) {
+ 			yylval.i = n;
+ 			RET(ARG);
+@@ -238,29 +243,26 @@
+ 	clen = 0;
+ }
+ 
+-/* input() and unput() are transcriptions of the standard lex
+-   macros for input and output with additions for error message
+-   printing.  God help us all if someone changes how lex works.
+-*/
++/* Parser error recovery must drain flex's buffered characters first. */
++int awkinput(void)
++{
++	return input();
++}
+ 
+ uchar	ebuf[300];
+ uchar	*ep = ebuf;
+ 
+-input()
++static int progchar(void)
+ {
+ 	register int c;
+ 	extern uchar *lexprog;
+ 
+-	if (yysptr > yysbuf)
+-		c = U(*--yysptr);
+-	else if (lexprog != NULL) {	/* awk '...' */
++	if (lexprog != NULL) {	/* awk '...' */
+ 		if (c = *lexprog)
+ 			lexprog++;
+ 	} else				/* awk -f ... */
+ 		c = pgetc();
+-	if (c == '\n')
+-		yylineno++;
+-	else if (c == EOF)
++	if (c == EOF)
+ 		c = 0;
+ 	if (ep >= ebuf + sizeof ebuf)
+ 		ep = ebuf;
+@@ -268,18 +270,6 @@
+ }
+ 
+ void
+-unput(c)
+-{
+-	yytchar = c;
+-	if (yytchar == '\n')
+-		yylineno--;
+-	*yysptr++ = yytchar;
+-	if (--ep < ebuf)
+-		ep = ebuf + sizeof(ebuf) - 1;
+-}
+-
+-
+-void
+ unputstr(s)
+ 	char *s;
+ {
+--- a/maketab.c
++++ b/maketab.c
+@@ -114,7 +114,8 @@
+ 	i = 0;
+ 	while (fgets(buf, sizeof buf, fp) != NULL) {
+ 		n = sscanf(buf, "%1c %s %s %d", &c, def, name, &tok);
+-		if (c != '#' || n != 4 && strcmp(def,"define") != 0)	/* not a valid #define */
++		if (n != 4 || c != '#' || strcmp(def,"define") != 0 ||
++		    strcmp(name, "YYSTYPE_IS_DECLARED") == 0)
+ 			continue;
+ 		if (tok < FIRSTTOKEN || tok > LASTTOKEN) {
+ 			fprintf(stderr, "maketab funny token %d %s\n", tok, buf);
+--- a/main.c
++++ b/main.c
+@@ -33,7 +33,7 @@
+ 
+ int	dbg	= 0;
+ uchar	*cmdname;	/* gets argv[0] for error messages */
+-extern	FILE	*yyin;	/* lex input file */
++static FILE *progfile;	/* lex input file */
+ uchar	*lexprog;	/* points to program argument if it exists */
+ extern	int errorflag;	/* non-zero if any syntax errors; set by yyerror */
+ int	compile_time = 2;	/* for error printing: */
+@@ -77,7 +77,7 @@
+ 		exit(1);
+ 	}
+ 	signal(SIGFPE, fpecatch);
+-	yyin = NULL;
++	progfile = NULL;
+ 	syminit();
+ 	while (argc > 1 && argv[1][0] == '-' && argv[1][1] != '\0') {
+ 		if (strcmp((char*) argv[1], "--") == 0) {	/* explicit end of args */
+@@ -177,16 +177,16 @@
+ 	int c;
+ 
+ 	for (;;) {
+-		if (yyin == NULL) {
++		if (progfile == NULL) {
+ 			if (curpfile >= npfile)
+ 				return EOF;
+-			if ((yyin = fopen((char *) pfile[curpfile], "r")) == NULL)
++			if ((progfile = fopen((char *) pfile[curpfile], "r")) == NULL)
+ 				error(MM_ERROR, badopen,
+ 					pfile[curpfile], strerror(errno));
+ 		}
+-		if ((c = getc(yyin)) != EOF)
++		if ((c = getc(progfile)) != EOF)
+ 			return c;
+-		yyin = NULL;
++		progfile = NULL;
+ 		curpfile++;
+ 	}
+ }

@@ -306,6 +306,11 @@ that of `DEFUSRSTACK_32`. Normal boots require a nonzero count and
 
 The frontend gets `copy_locked_page` and `page_copy` from the companion ELF. During the shell workload it checks the two color arguments against bit 12 of the child stack address. The normal kernel must perform at least one such copy and every observed copy must match. A shell that survives a child fault still fails the test.
 
+The trace watches the 128 KiB below `DEFUSRSTACK_32`. With shared IRIX 6.5
+utilities, the observed page at fork was `0x7ffee000`, 72 KiB below
+`0x7fff8000`. The trace skips entry PCs when ares services an interrupt
+or stalls the bus before executing the first instruction.
+
 With P12 and P13 the test can fail even when the first commands succeed. In a P12 mode U run the stack page was at `0x7fff2000`. The guest passed `NOCOLOR` (0x80) for both colors. The copy to KSEG0 at `0x804dd000` left the return address `0x1000a2b0` dirty in the opposite D-cache index. At `0x1000e2bc` the shell read zero at `0x7fff2e7c` and returned to address zero. The [IP64 region patch](../ip64/board.patch) uses the same virtual color selection as the ordinary page fault path. This is a userspace failure after the shell prompt. The physical P12 stop after mounting EFS occurs earlier.
 
 P14 passed all three modes at both 188 and 250 PI cycles. Each run observed eight stack page copies with the requested color and completed the shell commands. Both U runs also serviced all eight USB events.

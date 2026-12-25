@@ -90,7 +90,7 @@ first && /^# / { first = 0 }
 /^PING ip64.test \(198\.51\.100\.7\)/ { resolved = 1 }
 /^64 bytes from 198\.51\.100\.7:/ { remote++ }
 /^[0-9]+ bytes from 192\.0\.2\.1:/ { pong[$1]++ }
-/^1 packets transmitted, 1 packets received, 0% packet loss$/ { replies++ }
+/^1 packets transmitted, 1 packets received, 0(\.0)?% packet loss$/ { replies++ }
 /^LOOKUP / { queue = substr($4, 4); saved = substr($5, 4) }
 /^GOT cmd=1 pc=0fb63eb8 / { got = $5 }
 /^INJECT pc=800c951c I=0c80384e$/ { injected = 1 }

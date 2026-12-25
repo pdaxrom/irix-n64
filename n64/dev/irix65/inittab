@@ -1,0 +1,1 @@
+av::sysinit:/sbin/mkdir -p /var/adm/avail

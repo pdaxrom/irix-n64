@@ -30,8 +30,8 @@ $(NTP_SRC)/ntpdate/version.c: $(NTP_SRC)/.stage
 	echo 'const char *Version = "ntpdate $(NTP_VERSION) IP64";' > $@
 
 $(NTP_SRC)/ntpdate/version.o: $(NTP_SRC)/ntpdate/version.c
-$(NTP_OBJECTS): $(NTP_SRC)/.stage $(NTP_RULES) $(ICC) $(SDK)/62/.headers
+$(NTP_OBJECTS): $(NTP_SRC)/.stage $(NTP_RULES) $(ICC) $(HEADERS)
 	$(ICC) -nostdinc -DHAVE_CONFIG_H -I$(NTP_CFG) -I$(NTP_SRC)/include -I$(SYSROOT) \
-	    -non_shared -mips2 -o32 -O2 -G 0 -c $(@:.o=.c) -o $@
+	    $(ABI) -c $(@:.o=.c) -o $@
 
 $(D)/ntpdate.elf: $(NTP_OBJECTS)

@@ -1,0 +1,45 @@
+--- a/screen_extern.h
++++ b/screen_extern.h
+@@ -113,7 +113,7 @@
+ 
+ /* vsscanf.c */
+ /*extern int vsscanf(char *, char *, ...);*/
+-extern int vsscanf(char *, char *, char *);
++/* The host stdio.h provides vsscanf. */
+ 
+ /* mbaddch.c */
+ extern int _mbvalid(WINDOW *);
+--- a/tic_scan.c
++++ b/tic_scan.c
+@@ -226,9 +226,9 @@
+ 
+ 		    case '=':
+ 			ch = trans_string(ptr);
+-			if (ch != NULL && ch != ',')
++			if (ch != 0 && ch != ',')
+ 			    warning("Missing comma");
+-			if (ch == NULL)
++			if (ch == 0)
+ 				warning("NULL string value");
+ 			curr_token.tk_name = buffer;
+ 			curr_token.tk_valstring = ptr;
+@@ -496,7 +496,7 @@
+ 
+ 	*ptr = '\0';
+ 
+-	if (count == 0) return(NULL);
++	if (count == 0) return(0);
+ 	return(ch);
+ }
+ 
+--- a/tic_main.c
++++ b/tic_main.c
+@@ -237,7 +237,7 @@
+ }
+ 
+ #include <curses.h>
+-#if (defined(SYSV) || defined(USG)) && !defined(SIGPOLL)
++#if (defined(SYSV) || defined(USG)) && !defined(SIGPOLL) && !defined(__APPLE__)
+ /*
+  *	mkdir(dirname, mode)
+  *

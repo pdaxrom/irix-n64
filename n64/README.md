@@ -200,6 +200,7 @@ Use these build settings to change either profile.
 
 ```sh
 make sdk-rootfs ZRAM_KB=1024 ZRAM_LIMIT_KB=384
+make sdk-rootfs65 ZRAM_KB=2560 ZRAM_LIMIT_KB=512
 make sdk-rootfs ZRAM_KB=0
 make rom ZRAM_KB=1024 ZRAM_LIMIT_KB=384
 make native-n64 INDY=user@indy ZRAM_KB=1024 ZRAM_LIMIT_KB=384
@@ -208,8 +209,17 @@ make native-n64 INDY=user@indy ZRAM_KB=1024 ZRAM_LIMIT_KB=384
 `ZRAM_KB` sets the logical capacity in KiB. Zero disables the device.
 Positive sizes must be multiples of 4 up to 8192. `ZRAM_LIMIT_KB` caps
 RAM used for page contents, in multiples of 4 from 4 to the logical
-size. Lower both settings together for a device smaller than 384 KiB.
+size. Lower both settings together for a device smaller than its default RAM cap.
 `VAR_COMPRESS` controls the RAM disk independently.
+
+The [IRIX 6.5 IDO profile](dev/README.md#irix-65-source-build) defaults
+to 2560 KiB of logical swap and a 512 KiB RAM cap. Raising the logical limit allows IRIX to
+grant more reservations. The compressed store still grows one page at a
+time, up to the physical limit. Each additional 512 KiB of logical swap
+costs 5760 bytes of fixed storage for slot state, block lengths, checksums
+and the unit map. The allocator also needs space for the original 4 KiB
+page while reserving a slot. Check `peak` and `full` in the ares
+`ZRAM` report before increasing the physical limit.
 
 IRIX still selects pages, handles faults and owns the swap bitmap.
 The [swap hooks](ip64/board.patch) reserve room for one uncompressed

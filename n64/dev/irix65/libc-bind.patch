@@ -1,0 +1,158 @@
+--- a/net/gethostnam.c
++++ b/net/gethostnam.c
+@@ -127,9 +127,11 @@
+ #endif /* _LIBC_NONSHARED */
+ /* forward references */
+ static struct hostent *getanswer(querybuf *, int, int);
++#ifndef IP64
+ static void _sethtent(int);
+ static void _endhtent(void);
+ static struct hostent *_gethtent(void);
++#endif
+ 
+ static struct hostent *
+ getanswer(querybuf *answer, int anslen, int iquery)
+@@ -143,6 +145,10 @@
+ 	int haveanswer, getclass = C_ANY;
+ 	char **hap;
+ 
++	if (anslen < (int)sizeof(HEADER) || anslen > (int)sizeof(*answer)) {
++		h_errno = NO_RECOVERY;
++		return NULL;
++	}
+ 	eom = answer->buf + anslen;
+ 	/*
+ 	 * find first satisfactory answer
+@@ -159,7 +165,7 @@
+ 	bp = hostbuf;
+ 	buflen = HOSTBUFSIZ;
+ 	cp = answer->buf + sizeof(HEADER);
+-	if (qdcount) {
++	if (qdcount == 1) {
+ 		if (iquery) {
+ 			if ((n = dn_expand(answer->buf,
+ 					   eom, cp, bp,
+@@ -167,16 +173,20 @@
+ 				h_errno = NO_RECOVERY;
+ 				return ((struct hostent *) NULL);
+ 			}
++			if (eom - cp < n + QFIXEDSZ)
++				return NULL;
+ 			cp += n + QFIXEDSZ;
+ 			host.h_name = bp;
+ 			n = (int)strlen(bp) + 1;
+ 			bp += n;
+ 			buflen -= n;
+-		} else
+-			cp += __dn_skipname(cp, eom) + QFIXEDSZ;
+-		while (--qdcount > 0)
+-			cp += __dn_skipname(cp, eom) + QFIXEDSZ;
+-	} else if (iquery) {
++		} else {
++			n = __dn_skipname(cp, eom);
++			if (n < 0 || eom - cp < n + QFIXEDSZ)
++				return NULL;
++			cp += n + QFIXEDSZ;
++		}
++	} else {
+ 		if (hp->aa)
+ 			h_errno = HOST_NOT_FOUND;
+ 		else
+@@ -187,6 +197,10 @@
+ 	ap = host_aliases;
+ #else  /* _LIBC_NONSHARED */
+ 	ap = setup_host_aliases();
++	if (!ap || !h_addr_ptrs) {
++		h_errno = NO_RECOVERY;
++		return NULL;
++	}
+ #endif /* _LIBC_NONSHARED */
+ 	*ap = NULL;
+ 	host.h_aliases = host_aliases;
+@@ -198,7 +212,7 @@
+ 	haveanswer = 0;
+ 	while (--ancount >= 0 && cp < eom) {
+ 		if ((n = dn_expand(answer->buf, eom,
+-				   cp, bp, buflen)) < 0)
++				   cp, bp, buflen)) < 0 || eom - cp < n + 10)
+ 			break;
+ 		cp += n;
+ 		type = _getshort(cp);
+@@ -207,6 +221,8 @@
+  		cp += sizeof(u_int16_t) + sizeof(u_int32_t);
+ 		n = _getshort(cp);
+ 		cp += sizeof(u_int16_t);
++		if (n > eom - cp)
++			break;
+ 		if (type == T_CNAME) {
+ 			cp += n;
+ 			if (ap >= &host_aliases[MAXALIASES-1])
+@@ -226,7 +242,7 @@
+ 			host.h_name = bp;
+ 			return(&host);
+ 		}
+-		if (iquery || type != T_A)  {
++		if (iquery || type != T_A || class != C_IN || n != 4) {
+ #ifdef ALLOW_RES_DEBUG
+ 			if (_res.options & RES_DEBUG)
+ 				printf("unexpected answer type %d, size %d\n",
+@@ -257,7 +273,8 @@
+ 		bp += sizeof(align) - ((ptrdiff_t)bp % sizeof(align));
+ 
+ #ifdef sgi
+-		if (bp + n >= &hostbuf[HOSTBUFSIZ]) {
++		if (hap >= &h_addr_ptrs[MAXADDRS] ||
++		    bp + n >= &hostbuf[HOSTBUFSIZ]) {
+ #else
+ 		if (bp + n >= &hostbuf[sizeof(hostbuf)]) {
+ #endif
+@@ -268,7 +285,8 @@
+ 			break;
+ 		}
+ 		bcopy(cp, *hap++ = bp, n);
+-		bp +=n;
++		bp += n;
++		buflen = HOSTBUFSIZ - (bp - hostbuf);
+ 		cp += n;
+ 		haveanswer++;
+ 	}
+@@ -375,7 +393,7 @@
+ #endif
+ #ifdef sgi
+ 		if (_oserror() == ECONNREFUSED || _oserror() == ETIMEDOUT)
+-			h_errno = __HOST_SVC_NOT_AVAIL;
++			h_errno = TRY_AGAIN;
+ 		return ((struct hostent *) NULL);
+ #else
+ 		if (errno == ECONNREFUSED)
+@@ -418,7 +436,7 @@
+ #endif
+ #ifdef sgi
+ 		if (_oserror() == ECONNREFUSED || _oserror() == ETIMEDOUT)
+-			h_errno = __HOST_SVC_NOT_AVAIL;
++			h_errno = TRY_AGAIN;
+ #else
+ 		if (errno == ECONNREFUSED)
+ 			return (_gethtbyaddr(addr, len, type));
+@@ -435,13 +453,15 @@
+ 	hp->h_length = len;
+ 	h_addr_ptrs[0] = (char *)&host_addr;
+ 	h_addr_ptrs[1] = (char *)0;
+-	host_addr = *(struct in_addr *)addr;
++	memcpy(&host_addr, addr, sizeof(host_addr));
+ #if BSD < 43 && !defined(h_addr)	/* new-style hostent structure */
+ 	hp->h_addr = h_addr_ptrs[0];
+ #endif
+ 	return(hp);
+ }
+ 
++/* ns_hosts.c already implements the local files backend. */
++#ifndef IP64
+ static void
+ _sethtent(int f)
+ {
+@@ -570,3 +590,4 @@
+ 	_endhtent();
+ 	return (p);
+ }
++#endif

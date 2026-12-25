@@ -60,7 +60,7 @@
  	}
  	cap_surrender (ocap);
 -#ifdef DCE
-+#if defined(DCE) || defined(IP64)
++#if defined(DCE) || defined(IP64) || defined(IP64_LOGIN_ENV)
  	/*
  	 * This routine sets up the basic environment.
  	 */

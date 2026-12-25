@@ -18,7 +18,7 @@ $(D)/hinv.o: $(HINV)/hinv.c $(HINV)/sys/sbd.h n64/ip64/ip64invent.h n64/ip64/car
 $(D)/hinv.o: EXTRA := -I$(HINV) -In64/ip64 -Iout/input -Olimit 1600
 $(D)/devname.o: $(LIBC)/src/gen/devname.c $(LIBC)/inc/synonyms.h
 $(D)/devname.o: EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
-$(D)/hinv.elf: $(D)/hinv.o $(D)/devname.o
+$(D)/hinv.elf: $(D)/hinv.o
 
 # Follow Makefile.sgi. The 6.5 backend uses sysget instead of /dev/kmem.
 TOP_SRC := orig/eoe/cmd/top/top-3.4
@@ -41,14 +41,13 @@ $(TOP_OBJ): $(TOP_DIR)/.stage $(D)/compat/sys/procfs.h $(D)/compat/ctype.h $(RUL
 $(D)/sysget.o: $(LIBC)/src/sys/sysget.s orig/eoe/include/sys.s $(K)/sys/syscall.h \
     $(RULES) $(ICC) $(SDK)/62/.headers | $(D)
 	$(ICC) -cckr $(CF) -c $< -o $@
-$(D)/top.elf: $(TOP_OBJ) $(D)/sysget.o
-$(D)/top.elf: EXTRA_LIB := $(LIB)/libcurses.a
+$(D)/top.elf: $(TOP_OBJ)
 
 $(D)/w.c: orig/eoe/cmd/bsd/w.c n64/user/w.patch | $(D)
 	install -m 644 $< $@
 	git apply --directory=$(D) --whitespace=error n64/user/w.patch
 $(D)/w.o: $(D)/w.c $(D)/compat/sys/procfs.h
-$(D)/w.elf: $(D)/w.o $(D)/sysget.o
+$(D)/w.elf: $(D)/w.o
 
 $(D)/hinv.o $(D)/devname.o $(D)/w.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
 	$(ICC) $(EXTRA) -I$(D)/compat $(CF) -c $(filter %.c,$^) -o $@

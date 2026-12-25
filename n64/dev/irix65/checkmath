@@ -1,0 +1,31 @@
+#!/sbin/sh
+# Run in a private directory on the dynamic /var EFS.
+set -e
+ROOT=
+TOOLROOT=
+TMPDIR=/var
+PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+export PATH ROOT TOOLROOT TMPDIR
+work=/var/libm.$$
+mkdir "$work"
+cd "$work"
+trap 'status=$?; cd /; rm -f "$work/checkmath" "$work/checkmath.o" "$work/checkcis.o" "$work/libcis.a"; rmdir "$work"; exit "$status"' 0
+nawk 'function near(x,y) { return x > y-0.000001 && x < y+0.000001 }
+BEGIN {
+    if (!(near(sin(0.5),0.479426) && near(cos(0.5),0.877583) &&
+          near(atan2(1,1),0.785398) && near(log(2),0.693147) &&
+          near(exp(1),2.718282) && sqrt(9)==3 && 2^8==256)) exit 1
+    print "IP64 nawk math OK"
+}'
+# Exercise IDO's o32 tools on ELF input and resolve a symbol from the archive.
+as -32 -mips2 -KPIC -o checkcis.o /sdk/checkcis.s
+ar crs libcis.a checkcis.o
+ar t libcis.a | grep '^checkcis\.o$' >/dev/null
+nm libcis.a | grep ' checkcis$' >/dev/null
+size checkcis.o | grep '\.text' >/dev/null
+cc -32 -mips2 -O0 -o checkmath /sdk/checkmath.c libcis.a -lm
+before=`wc -c < checkmath`
+strip checkmath
+test `wc -c < checkmath` -lt "$before"
+echo 'IP64 o32 tools OK'
+./checkmath

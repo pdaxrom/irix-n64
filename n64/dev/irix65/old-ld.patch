@@ -1,0 +1,27 @@
+--- a/libc_impl.c
++++ b/libc_impl.c
+@@ -2606,8 +2606,22 @@
+ }
+ 
+ int wrapper_fcntl(uint8_t* mem, int fd, int cmd, uint32_t sp) {
+-    assert(0 && "fcntl not implemented");
+-    return 0;
++    /* IDO 7.1 old_ld takes a blocking o32 lock on the shared object
++       registry. The IRIX command numbers and flock layout differ. */
++    uint32_t arg = MEM_U32(sp + 8);
++    struct flock lock = {0};
++    if (cmd != 7 || MEM_U16(arg) < 1 || MEM_U16(arg) > 3) {
++        MEM_U32(ERRNO_ADDR) = EINVAL;
++        return -1;
++    }
++    lock.l_type = MEM_U16(arg) == 1 ? F_RDLCK :
++                  MEM_U16(arg) == 2 ? F_WRLCK : F_UNLCK;
++    lock.l_whence = MEM_S16(arg + 2);
++    lock.l_start = (int32_t)MEM_U32(arg + 4);
++    lock.l_len = (int32_t)MEM_U32(arg + 8);
++    int rc = fcntl(fd, F_SETLKW, &lock);
++    if (rc < 0) MEM_U32(ERRNO_ADDR) = errno;
++    return rc;
+ }
+ 
+ static void signal_handler(int signum) {

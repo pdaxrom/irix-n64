@@ -114,9 +114,47 @@ static efs_ino_t lookup(struct efs_dinode *dir, const char *name)
     errx(1, "missing EFS entry %s", name);
 }
 
+/* Check every regular file in the finished image, including non-executable
+ * DSOs and objects. SGI o32 files commonly leave the ABI field unset.
+ * n32 uses ELFCLASS32 too, but sets EF_MIPS_ABI2 in e_flags. */
+static void check_o32(const char *expected)
+{
+    unsigned count = 0;
+    for (efs_ino_t ino = EFS_ROOTINO; ino < fs->fs_ipcg * fs->fs_ncg; ++ino) {
+        struct efs_dinode di = inode(ino);
+        unsigned char h[52];
+        if ((di.di_mode & IFMT) != IFREG || di.di_size < (int)sizeof h) continue;
+        extent *list = extents(&di);
+        read_at(h, sizeof h, BBTOB(list[0].ex_bn));
+        free(list);
+        if (memcmp(h, "\177ELF", 4)) continue;
+        uint32_t flags;
+        memcpy(&flags, h + 36, sizeof flags);
+        flags = ntohl(flags);
+        unsigned abi = flags & 0xf000;
+        if (h[4] != 1 || h[5] != 2 || h[18] != 0 || h[19] != 8 ||
+            (flags & 0x20) || (abi && abi != 0x1000))
+            errx(1, "expected MIPS o32 ELF at inode %u (flags %#x)", ino, flags);
+        ++count;
+    }
+    if (!count) errx(1, "no ELF files in image");
+    if (expected) {
+        char *end;
+        unsigned long wanted = strtoul(expected, &end, 10);
+        if (!*expected || *end || count != wanted)
+            errx(1, "expected %s ELF files, found %u", expected, count);
+    }
+    printf("Verified %u MIPS o32 ELF files\n", count);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 3) errx(1, "usage: efscat image.efs /path/to/file | efscat --space image.efs");
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--check-o32")) {
+        open_image(argv[2]);
+        check_o32(argv[3]);
+        return 0;
+    }
+    if (argc != 3) errx(1, "usage: efscat image.efs /path/to/file | efscat --space image.efs | efscat --check-o32 image.efs [count]");
     if (!strcmp(argv[1], "--space")) {
         off_t bytes = open_image(argv[2]);
         printf("%s: %g KiB, %g KiB free, %d free inodes\n",

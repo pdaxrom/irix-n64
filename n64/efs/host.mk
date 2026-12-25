@@ -119,7 +119,8 @@ $(EFS_DIR)/multi.efs: $(EFS_DIR)/accounts/shadow
 $(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
 MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
 $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
-MULTI_INPUTS += $(OUT)/multi-root/root.proto $(NET_CONFIG) $(MULTI_CONFIG) \
+MULTI_CONFIG_INPUTS = $(OUT)/multi-root/root.proto $(NET_CONFIG) $(MULTI_CONFIG)
+MULTI_INPUTS += $(MULTI_CONFIG_INPUTS) \
     route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd monitors netstat
 $(MULTI_IMAGES): $(MULTI_INPUTS) $(EFS_DIR)/init ido-kernel
 
