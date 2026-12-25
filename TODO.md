@@ -51,3 +51,59 @@ the parent `make` process. Check both a fresh boot and the build sequence
 above. Verify repeated builds through the unmodified guest makefile on
 hardware and compare the ROMs with those built by
 `make ares-sdk COMPILER=mipspro73 SDK_ROOTFS_KB=49152`.
+
+## Investigation
+
+### RTL8150 FTP and N64cart ROMFS throughput
+
+V7 ran on an 8 MiB N64 with `usbmode=host`, a hub, the RTL8150 and
+the SDK root mounted read-only. All 50 passive binary FTP round trips
+through `/var/tmp` passed byte comparison with 512 KiB of random data.
+IRIX reported zero interface errors, TX queue drops, TCP retransmitted
+data packets and retransmission timeouts.
+
+| V7 measurement (KiB/s) | Into N64 or local write | Out of N64 or local read |
+| --- | ---: | ---: |
+| FTP with default 8 KiB receive and 16 KiB send buffers | 161.1 | 248.2 |
+| FTP with a 14 KiB receive buffer | 190.7 | 247.7 |
+| TCP without file I/O, default buffers | 176.1 | 257.6 |
+| RAM-backed EFS in `/var` | 3256 | 6320 |
+| N64cart ROMFS | 18.0 | 73.2 |
+
+For a 512 KiB upload, FTP to RAM takes about 3.2 s at the default rate.
+Creating the ROMFS file took 0.20 s, writing it took 28.49 s and reading
+it back took 7.00 s. The [local storage measurements](n64/ip64/romfs.md#local-storage-throughput-on-v7)
+include the PI bus and driver overhead. The raw NOR speed remains unknown.
+
+Work in priority order.
+
+- [ ] **Measure and reduce SSI overhead.** ROMFS already batches catalog
+  and map updates across 16 sectors per 64 KiB write. [The flash driver](n64/ip64/flash.c)
+  still polls SSI for each byte over PI. Time the initial sector read,
+  erase, page programming and verification separately. Prototype block
+  reads and programming in N64cart firmware. Keep sector verification
+  and SSI error handling. Compare the same 64 KiB writes and verify
+  file contents, catalog and allocation map after the test.
+- [ ] **Reduce receive latency.** During uploads, idle CPU time fell
+  from 38% to 17% with a 14 KiB receive buffer. [Frame delivery](n64/ip64/usbn.c)
+  waits one tick (10 ms) and the [USB worker](n64/ip64/usbdisk.c) can
+  wait another tick after an empty poll. Measure each delay and ACK
+  timing. Try delivering a bounded batch once PI is released and check
+  that the hub and disk still get service.
+- [ ] **Profile the transmit path.** During downloads, the N64 spent
+  about 98% of CPU ticks in the kernel and less than 1% idle. Increasing
+  the send buffer to 20 KiB gave no gain. [USB bulk transfers](n64/ip64/usbhost.c)
+  split a 1514-byte frame into 24 packets and access DPRAM one word at
+  a time. Measure packing, PI transfers and controller polling separately.
+  Test PI DMA for full packets if the cartridge supports it. Check byte
+  order, short packets and retransmissions.
+
+For the [FTP comparison](n64/ip64/console.md#rtl8150-throughput-on-v7),
+run `ifconfig usbn0 rspace 14336` before opening new connections.
+This improved uploads by 18%. Mac data retransmissions rose from 10 to
+18 over ten uploads. At 16 KiB the rate reached 196.2 KiB/s with 22
+retransmissions in just five uploads. Restore the defaults with
+`ifconfig usbn0 rspace 8192 sspace 16384`. Repeat the byte comparisons
+and check both hosts' TCP counters after each change. Keep the V7
+[NAK_POLL setting](n64/ip64/console.md#checking-the-nak-interval-on-hardware)
+as the baseline. Removing it caused five IRIX timeouts in 452 downloads.
