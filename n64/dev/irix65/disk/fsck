@@ -1,0 +1,16 @@
+#!/sbin/sh
+# An explicit type also permits checking a damaged boot sector.
+type=
+if test "$1" = -t && test "$#" -ge 3; then
+    type=$2
+    shift 2
+elif test "$#" -gt 0; then
+    for path do :; done
+    type=`/sbin/fstyp "$path"` || exit 8
+fi
+case "$type" in
+    efs) exec /sbin/fsck_efs "$@" ;;
+    fat|fat16|fat32) exec /sbin/fsck.fat "$@" ;;
+esac
+echo 'usage: fsck [-t efs|fat] [options] raw-partition' >&2
+exit 8

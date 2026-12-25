@@ -28,6 +28,9 @@
 #define MAXNAMLEN 255
 #define IFMT S_IFMT
 #define IFREG S_IFREG
+#define FSI_UNKNOWN 0xffffffffu
+struct fat_mount;
+static int write_info(struct fat_mount *, unsigned, unsigned);
 #include <fs/fat/fat_vfs.c>
 
 extern vnodeops_t fdfsvnodeops;
@@ -50,7 +53,6 @@ struct volume {
     mutex_t lock;
     vnode_t *root, *device;
     struct node *nodes;
-    unsigned info, backup, last_free;
     /* fs_fmtdirent can store 64-bit inode numbers and offsets. */
     __uint64_t dirbuf[(MAXNAMLEN + 64 + 7) / 8];
 };
@@ -648,38 +650,92 @@ read_dir(bhv_desc_t *b, uio_t *u, cred_t *cr, int *eof)
     return error == FAT_SCAN_FOUND ? 0 : error;
 }
 
-/* ReBSD maintains an exact free count. Publish it on sync in both FAT32
- * FSInfo sectors, but never overwrite an unrecognized reserved sector. */
-static int
-write_info(struct volume *m, unsigned sector)
+static unsigned
+info_word(const unsigned char *p)
 {
-    unsigned i, hint = m->fat.fm_next_free;
+    return fat_get_le16(p) | (fat_get_le16(p + 2) << 16);
+}
+
+/* Same three signatures as ReBSD fsck.fat, including the full trailer. */
+static int
+info_valid(const unsigned char *data)
+{
+    return info_word(data) == 0x41615252u &&
+           info_word(data + 484) == 0x61417272u &&
+           info_word(data + 508) == 0xaa550000u;
+}
+
+static int
+read_info(struct fat_mount *f, unsigned sector, unsigned *count, unsigned *hint)
+{
     buf_t *bp;
     unsigned char *data;
-    int error = fat_sector_get(&m->fat, sector, &bp, &data);
+    int valid;
+    if (fat_sector_get(f, sector, &bp, &data)) return 0;
+    valid = info_valid(data);
+    if (valid) {
+        *count = info_word(data + 488);
+        if (hint) *hint = info_word(data + 492);
+    }
+    brelse(bp);
+    return valid;
+}
+
+/* FAT[1] bits 27 and 26 indicate a clean shutdown and no hard I/O error.
+ * FAT32 reserves at least one data cluster for the root directory. */
+static int
+load_info(struct fat_mount *f)
+{
+    struct fat_volume *fv = &f->fm_volume;
+    unsigned count, hint, other, flags;
+    buf_t *bp;
+    unsigned char *data;
+    if (!f->fm_info || !read_info(f, f->fm_info, &count, &hint) ||
+        count >= fv->fv_cluster_count ||
+        (hint != FSI_UNKNOWN && !fat_cluster_valid(fv, hint))) return 0;
+    if (f->fm_backup && (!read_info(f, f->fm_backup, &other, NULL) ||
+                         other != count)) return 0;
+    if (fat_sector_get(f, fv->fv_fat_start, &bp, &data)) return 0;
+    flags = fat_fat_decode(fv, data + 4);
+    brelse(bp);
+    if ((flags & 0x0c000000u) != 0x0c000000u) return 0;
+    f->fm_free_clusters = count;
+    /* The hint can name an allocated cluster. ReBSD checks the FAT first. */
+    f->fm_next_free = hint == FSI_UNKNOWN ? 2u : hint;
+    return 1;
+}
+
+static int
+write_info(struct fat_mount *f, unsigned sector, unsigned count)
+{
+    unsigned i, hint = f->fm_next_free;
+    buf_t *bp;
+    unsigned char *data;
+    int error = fat_sector_get(f, sector, &bp, &data);
     if (error) return error;
-    if (bcmp(data, "RRaA", 4) || bcmp(data + 484, "rrAa", 4) ||
-        fat_get_le16(data + 510) != 0xaa55) {
+    if (!info_valid(data)) {
         brelse(bp);
         return 0;
     }
-    if (!fat_cluster_valid(&m->fat.fm_volume, hint)) hint = 0xffffffffu;
+    if (!fat_cluster_valid(&f->fm_volume, hint)) hint = FSI_UNKNOWN;
     for (i = 0; i < 4; i++) {
-        data[488+i] = m->fat.fm_free_clusters >> (8*i);
+        data[488+i] = count >> (8*i);
         data[492+i] = hint >> (8*i);
     }
-    return fat_buffer_write(&m->fat, bp);
+    return fat_buffer_write(f, bp);
 }
 
 static int
 sync_volume(struct volume *m)
 {
+    struct fat_mount *f = &m->fat;
     int error = 0;
     LOCK(m);
-    if (m->info && !m->fat.fm_read_only && m->last_free != m->fat.fm_free_clusters) {
-        error = write_info(m, m->info);
-        if (!error && m->backup) error = write_info(m, m->backup + m->info);
-        if (!error) m->last_free = m->fat.fm_free_clusters;
+    if (f->fm_info && f->fm_info_dirty && !f->fm_read_only) {
+        /* Publish the primary last, even when allocations and frees cancel. */
+        if (f->fm_backup) error = write_info(f, f->fm_backup, f->fm_free_clusters);
+        if (!error) error = write_info(f, f->fm_info, f->fm_free_clusters);
+        if (!error) f->fm_info_dirty = 0;
     }
     UNLOCK(m);
     return error;
@@ -704,6 +760,7 @@ mount_fs(vfs_t *fs, vnode_t *v, struct mounta *u, char *attr, cred_t *cr)
     vnode_t *vp, *openvp;
     daddr_t sectors;
     dev_t dev;
+    int cached;
     unsigned char *boot;
     int error, unused, mode = fs->vfs_flag & VFS_RDONLY ? FREAD : FREAD|FWRITE;
     if (!_CAP_CRABLE(cr, CAP_MOUNT_MGT)) return EPERM;
@@ -741,16 +798,21 @@ mount_fs(vfs_t *fs, vnode_t *v, struct mounta *u, char *attr, cred_t *cr)
     else if (fat_volume_parse(fv, boot, sectors) || fv->fv_total_sectors > FAT_MAX_FILE_SECTORS ||
              fv->fv_declared_sectors > sectors) error = EINVAL;
     else if (fv->fv_type == FAT_TYPE_32) {
-        m->info = fat_get_le16(boot + 48);
-        m->backup = fat_get_le16(boot + 50);
-        if (m->info >= fv->fv_reserved_sectors || m->info == m->backup) m->info = 0;
-        if (m->backup + m->info >= fv->fv_reserved_sectors) m->backup = 0;
+        unsigned info = fat_get_le16(boot + 48);
+        unsigned backup = fat_get_le16(boot + 50);
+        if (info && info < fv->fv_reserved_sectors && info != backup) {
+            m->fat.fm_info = info;
+            if (backup && backup + info < fv->fv_reserved_sectors)
+                m->fat.fm_backup = backup + info;
+        }
     }
     brelse(bp);
     if (error) goto bad;
-    error = fat_count_free_clusters(&m->fat);
-    if (error) goto bad;
-    m->last_free = m->fat.fm_free_clusters;
+    cached = load_info(&m->fat);
+    if (!cached) {
+        error = fat_count_free_clusters(&m->fat);
+        if (error) goto bad;
+    }
     mutex_init(&m->lock, MUTEX_DEFAULT, "ipfat");
     spec_mounted(vp);
     vfs_insertbhv(fs, &m->bhv, &ipfat_vfsops, m);
@@ -761,8 +823,10 @@ mount_fs(vfs_t *fs, vnode_t *v, struct mounta *u, char *attr, cred_t *cr)
     fs->vfs_bsize = fv->fv_sectors_per_cluster * FAT_SECTOR_SIZE;
     m->root = new_node(m, fs, ROOTINO);
     VN_FLAGSET(m->root, VROOT);
-    printf("ipfat: FAT%u sectors=%u cluster=%u %s\n", fv->fv_type, fv->fv_total_sectors,
-           fs->vfs_bsize, m->fat.fm_read_only ? "ro" : "rw");
+    printf("ipfat: FAT%u sectors=%u cluster=%u %s free=%u (%s)\n",
+           fv->fv_type, fv->fv_total_sectors, fs->vfs_bsize,
+           m->fat.fm_read_only ? "ro" : "rw", m->fat.fm_free_clusters,
+           cached ? "FSInfo" : "scan");
     return 0;
 bad:
     kmem_free(m, sizeof(*m));

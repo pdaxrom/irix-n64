@@ -57,7 +57,7 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make -j4 ares-usbhost` | Test [USB host mode](n64/ares/README.md#usb-host-test), including hubs, disk I/O, reconnects and boot-time role selection |
 | `make -j4 ares-umass` | Run just the IRIX raw and block I/O tests with a simulated USB flash drive behind a hub |
 | `make -j4 ares-volumes` | Exercise [USB partitions](n64/ip64/usb-storage.md), FAT16, FAT32, VFAT names, EFS and swap with MBR, GPT and backup GPT |
-| `make -j4 IRIX65=1 ares-sdk-volumes` | Mount USB filesystems and add a second swap device from the multiuser SDK shell |
+| `make -j4 IRIX65=1 ares-sdk-volumes` | Test [fdisk, GPT, mkfs, fsck](n64/ip64/usb-storage.md#disk-utilities), mounts and swap from the SDK shell |
 | `make ares-power` | Test [warm IPL3 restart, shutdown and RESET](n64/ares/README.md#power-tests) on disposable emulated flash |
 | `make ares-romfs` | Test [cartridge file access and EFS root selection](n64/ip64/romfs.md) across four ares boots |
 | `make ares-io` | Run six cartridge I/O fault tests with the minimal EFS in ares |

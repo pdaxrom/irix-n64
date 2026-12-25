@@ -21,12 +21,108 @@ the partition table, start sectors and lengths.
 The driver exposes the four primary MBR slots or the first 16 GPT slots.
 Slot numbers start at one. The [ReBSD scanner](partition.patch) checks
 GPT header and entry array CRCs and tries the backup if the primary GPT
-fails validation. It scans again on reconnect. Avoid changing the
-partition table while the drive is in use.
+fails validation. It scans again on reconnect and after a successful
+table edit. A failed whole-disk write can leave the partition nodes
+unavailable until the disk is rescanned or reconnected.
 
 Mounts and swap activation are manual. Confirm the layout independently
 before writing. A partition number alone cannot identify its contents.
 Keep raw writes away from mounted filesystems and active swap areas.
+
+## Disk utilities
+
+`make rootfs65` and `make sdk-rootfs65` include the o32 tools in
+`/sbin`. Use **raw** nodes for partitioning, formatting and checking.
+Mount and swap still use **block** nodes. The kernel rejects raw writers
+overlapping an open block device, including mounts and swap. A whole-disk
+editor needs all partitions closed. Run checks on unmounted volumes.
+
+These commands only read the disk. `fdisk -l` and `fdisk -p` select the
+GPT reader when the MBR contains a protective entry. `fstyp` prints
+`fat16`, `fat32` or `efs`. Use one partition per `fsck` invocation.
+
+```sh
+D=/hw/rdisk/usb0
+fdisk -l "$D"
+fstyp "${D}p1"
+fsck -n "${D}p1"
+```
+
+The [build rules](../dev/irix65/disk/tools.mk) use ReBSD's MBR editor,
+GPT editor and FAT utilities plus SGI's EFS formatter, EFS checker and
+large disk I/O routines. `fdisk -g` calls `gpt`. Use explicit `-g -p`
+to inspect GPT when the protective MBR is damaged. For a disk with an
+existing primary MBR, `fdisk -g -m -n "$D"` checks whether migration
+would leave room for both GPTs. Omitting `-n` writes the conversion.
+The MBR editor refuses to overwrite a protective MBR. `gpt -r "$D"`
+repairs GPT redundancy from a valid copy.
+
+**The following examples destroy data.** Choose one layout on an idle,
+expendable USB drive. Check the device path and capacity first. The MBR
+editor takes sizes in KiB. For example, this creates a new MBR and one
+64 MiB partition.
+
+```sh
+fdisk -w -n -t 0x0c "$D" 65536
+mkfs -t fat32 "${D}p1"
+```
+
+Alternatively, on a disk of at least 47 MiB, this creates the test GPT.
+GPT offsets and lengths are in 512-byte sectors. Use slots 1 through 16
+on IP64. The third partition is reserved for raw swap and needs no
+filesystem. Labels describe the intended use and do not format a volume.
+
+```sh
+fdisk -g -c "$D"
+fdisk -g -a -b 2048  -s 73728 -l FAT32 "$D" 1
+fdisk -g -a -b 75776 -s 2048  -l EFS   "$D" 2
+fdisk -g -a -b 77824 -s 8192 -t 0657fd6d-a4ab-43c4-84e5-0933c84b4f4f -l SWAP "$D" 3
+fdisk -g -a -b 86016 -s 8192  -l FAT16 "$D" 4
+fdisk -l "$D"
+mkfs -t fat32 -n DATA "${D}p1"
+mkfs -t efs "${D}p2"
+mkfs -t fat16 "${D}p4"
+sync
+```
+
+`mkfs` requires an explicit type. `mkfs -t fat` lets `mkfs.fat`
+choose the FAT width. `mkfs.fat -N` previews geometry. `fsck -n`
+detects the format before starting `fsck.fat` or `fsck_efs`. To select
+the checker manually, use `fsck -t fat -n` or `fsck -t efs -n`.
+Only use `-y` after reviewing the read-only report and backing up the
+data. The FAT checker returns 1 for corrected errors, 4 for outstanding
+errors and 8 for operational failure. Run it again with `-n` to verify.
+Large filesystems may need additional memory for the checker's maps.
+
+### Physical N64 test
+
+The drive on port 1 of the four-port hub reported 30,299,520 sectors.
+The following layout is specific to this test drive. The 47 MiB ares
+fixture uses the same slot order with smaller partitions.
+
+| Slot | Start LBA | Sectors | Size in MiB | Use |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 2,048 | 29,083,648 | 14,201 | FAT32, 8 KiB clusters |
+| 2 | 29,085,696 | 1,048,576 | 512 | EFS |
+| 3 | 30,134,272 | 131,072 | 64 | Swap, priority 1 |
+| 4 | 30,265,344 | 32,768 | 16 | FAT16, 2 KiB clusters |
+
+For this **empty** 512 MiB partition the format command was
+`mkfs -t efs -n 32768 /hw/rdisk/usb0p2`. This limits inode table
+space and checker memory. SGI's formatter rounded the request to 32,912
+inodes across 34 cylinder groups. The empty filesystem had 520,019 KiB
+available. The checker warns when free memory is below 8 MiB, which
+always applies on this console. With only the built-in compressed swap
+enabled, `fsck -n` completed all five EFS phases in 18.54 seconds on the
+lightly populated volume. More files can increase memory requirements.
+
+The same check took 1.52 seconds on FAT16 and 369.27 seconds on FAT32.
+All three checks exited with status 0. After a write, FAT32 reported
+1,815,947 free clusters through FSInfo on remount, matching the full
+check. The `user` account verified a 30,988-byte file across all three
+mounts with `cmp` before cleanup. The swap test covered enabling,
+listing and removing the 64 MiB partition. It did not force paging on
+physical media.
 
 ## Mounting filesystems
 
@@ -65,6 +161,30 @@ cat '/var/a/Long file name.txt'
 
 Use the same absolute mount point for `mount` and `umount` so the
 entry in `/etc/mtab` stays current.
+
+## FAT32 free space
+
+The mount log reports the free cluster count and its source, either
+`(FSInfo)` or `(scan)`. FAT32 uses the cached count only with valid
+signatures, a plausible count and allocation hint, matching backup
+count when configured and a clean active FAT without a recorded I/O
+error. An unknown hint is allowed. Allocation always checks FAT entries.
+FAT16 and volumes with missing or suspect counts use the full scan.
+On the 36 MiB ares partition a cold mount reads four sectors with valid
+FSInfo, compared with 568 for the original full scan.
+
+On an 8 MiB N64, the same 30,297,439-sector FAT32 partition on a
+`1005:b113` flash drive behind a `214b:7000` hub mounted read-only
+in 64 ticks at 100 Hz, including fork and exec of `mount`. The earlier
+full scan took about 50 seconds by the console clock. Both runs reported
+14,886,872 KiB available. The first 64 KiB of the test file had the
+same `cksum` after the change.
+
+Before the first FAT update after a sync, the driver writes the unknown
+count to the primary FSInfo. Sync updates the backup first and publishes
+the primary last. A read-only mount leaves both copies untouched.
+Matching but stale counts can still mislead `df`. Use `fsck -n` on an
+unmounted partition for an independent count.
 
 ## FAT permissions and rename
 
@@ -156,8 +276,8 @@ Reopen devices after reconnecting the drive.
   or permission changes. Removing or replacing a busy directory returns
   `EBUSY`.
 * The directory entry encoding limits a FAT volume to just under
-  120 GiB. Mounting scans the FAT for an exact free cluster count and
-  can take time on large volumes. FAT updates have no journal.
+  120 GiB. A fallback scan can take time on large volumes. FAT
+  updates have no journal.
 
 See the [ares volume tests](../ares/README.md#usb-partitions-and-filesystems)
 for the checks run on emulated hardware.

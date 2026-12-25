@@ -42,7 +42,9 @@ struct USBStick {
   void init() {
     scenario = std::getenv("IP64_STICK") ? std::getenv("IP64_STICK") : "flash";
     medium.reject = scenario == "hubfail";
-    if (scenario == "mbr" || scenario == "gpt" || scenario == "gptbackup" || scenario == "shell")
+    medium.admin = scenario == "admin";
+    if (scenario == "mbr" || scenario == "gpt" || scenario == "gptbackup" ||
+        scenario == "shell" || medium.admin || scenario.starts_with("fsinfo-"))
       medium.partitions();
     rw = scenario == "hubrw" || medium.reject || medium.directory;
     if (rw || scenario == "hub" || scenario == "hubplug" || scenario == "hubcycle") {
@@ -58,6 +60,44 @@ struct USBStick {
   // Run the installed administration tools from the SDK root. Each
   // command finishes before the next line is entered on the guest UART.
   std::string shell(unsigned step) {
+    if (medium.admin) {
+      auto add = [](unsigned index, const char* label, const char* type = "") {
+        const auto& part = test_volumes[index - 1];
+        return "fdisk -g -a -b " + std::to_string(part.start) + " -s " +
+          std::to_string(part.count) + " -l " + label + type + " $D " + std::to_string(index);
+      };
+      static const std::string setup[] = {
+        "D=/hw/rdisk/usb0 && fdisk -l $D",
+        "fdisk -T -t 0x0b $D 1 && fdisk -p $D",
+        "fdisk -g -m -n $D && fdisk -g -m $D && fdisk -l $D",
+        "if fdisk -d $D 1; then false; else echo PROTECTIVE-MBR; fi",
+        "fdisk -g -c $D && test ! -c ${D}p1",
+        add(1, "FAT32"), add(2, "EFS"),
+        add(3, "SWAP", " -t 0657fd6d-a4ab-43c4-84e5-0933c84b4f4f"), add(4, "OLD"),
+        "fdisk -g -d $D 4 && test ! -c ${D}p4",
+        add(4, "DATA") + " && gpt -p $D",
+        "mkfs -t fat16 -n IRIX16 ${D}p4 && fstyp ${D}p4",
+        "mkfs -t efs ${D}p2 && fstyp ${D}p2",
+        "mkfs -t fat32 -n IRIX32 ${D}p1 && fstyp ${D}p1",
+        "mkdir /var/a && mount -t fat /hw/disk/usb0p1 /var/a",
+        "if mkfs -t fat32 ${D}p1 || gpt -d $D 4; then false; else echo MOUNT-BUSY; fi",
+        "echo IP64 > /var/a/fsi && umount /var/a",
+        "mount -t efs /hw/disk/usb0p2 /var/a && echo IP64 >/var/a/test && umount /var/a",
+        "mount -t fat /hw/disk/usb0p4 /var/a && echo IP64 >/var/a/test && umount /var/a",
+        // Corrupt only the primary FSInfo of the freshly formatted test volume.
+        "dd if=/dev/zero of=${D}p1 bs=512 seek=1 count=1",
+        "fsck -n ${D}p1; test $? = 4",
+        "fsck -y ${D}p1; test $? = 1 && echo FSINFO-REPAIRED",
+        "swap -a -p 1 /hw/disk/usb0p3 && swap -l",
+        "if fdisk -g -d $D 3; then false; else echo SWAP-BUSY; fi",
+        "swap -d /hw/disk/usb0p3 && echo UMASS-REPLUG && sleep 2",
+        "fdisk -p $D && fsck -n ${D}p2 && echo EFS-CHECKED",
+        "fsck -n ${D}p4 && fsck -n ${D}p1 && echo FAT-CHECKED",
+        "echo ARES-DONE"
+      };
+      if (step >= sizeof setup / sizeof *setup) fail("USB admin test overrun");
+      return setup[step] + " || echo UMASS-FAILED\r";
+    }
     static const bool legacy = std::getenv("IP64_LEGACY_TOOLS") != nullptr;
     static const char* commands[] = {
       "mkdir /var/a /var/b /var/c",
@@ -197,7 +237,7 @@ struct USBStick {
     if (target->step < 6) {
       if (++target->step == 6 && (!hub || target == &child)) {
         ++complete;
-        medium.attach();
+        medium.attach(scenario);
       }
     } else if (usb.ram[0] == 0xa3 && (usb.ram[1] & 0xffff) == hubDesc[2]) {
       ++scans;

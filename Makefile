@@ -496,6 +496,7 @@ $(KITS):
 IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
 check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(USBH_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(OUT)/usb-test/root.proto $(PROCLAIM_SRC)/.stage
+	$(MAKE) -f n64/dev/irix65/Makefile disk-sources DISKOBJ=$(CHECK)/disk REBSD="$(REBSD)"
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/mv n64/dev/irix65/mv.patch
 	git apply --check --whitespace=error --directory=orig/eoe/lib/libdisk/src n64/dev/irix65/mountinfo.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
@@ -641,7 +642,7 @@ ido-ares-test ido-ares-io: ARES_ARGS = $(call local_ares_args,irix)
 .PHONY: ares-multi ares-sdk-multi
 .PHONY: ares-usbhost ares-umass ares-volumes ares-sdk-volumes
 ares-sdk-volumes: sdk-test-rootfs $(EFS_DIR)/probe.efs $(EFSCAT) ares-tools
-	$(MAKE) -f n64/ares/Makefile usbh-shell REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
+	$(MAKE) -f n64/ares/Makefile usbh-shell $(if $(DEV_SUFFIX),usbh-admin) REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
 	    MULTI_EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-usbhost: $(EFS_DIR)/multi-test.efs
 ares-usbhost ares-volumes: $(EFS_DIR)/probe.efs $(EFSCAT)

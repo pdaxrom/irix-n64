@@ -5,6 +5,8 @@ BIN65 := $(BUILD65)/bin
 LIB65 := $(BUILD65)/lib
 CMD65 := $(CURDIR)/orig/eoe/cmd
 INIT_FILES += $(P65)/inittab
+image: $(P65)/disk/mkfs $(P65)/disk/fsck
+TOOLS += fdisk gpt fstyp mkfs.fat fsck.fat mkfs_efs fsck_efs
 SHARED_TOOLS :=
 REPLACED_TOOLS := df du vt100 xterm ansi dumb
 LIBDIRS := lib
@@ -67,6 +69,8 @@ ln -s ../../lib/libdisk.so usr/lib/libdisk.so; \
 ln -s ../../lib/iaf usr/lib/iaf; \
 cp $(CMD65)/bsd/protocols $(CURDIR)/$(P65)/ioctl.syscon etc/; \
 cp $(addprefix $(BIN65)/,$(filter-out $(CMD_SBIN),$(TOOLS))) sbin/; \
+cp $(CURDIR)/$(P65)/disk/mkfs $(CURDIR)/$(P65)/disk/fsck sbin/; \
+chmod 755 sbin/mkfs sbin/fsck; \
 cp $(BIN65)/ifconfig $(BIN65)/ping usr/etc/;
 endef
 

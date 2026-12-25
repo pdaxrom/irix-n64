@@ -264,6 +264,8 @@ struct Cart : n::PIDevice {
       if (line == "IP64 halted") halted = true;
       if (stick.rw && line == "UMASS-REPLUG") stick.cycle = true;
       if (stick.rw && line == "UMASS-FAILED") fail("Guest USB disk test failed");
+      if (stick.medium.directory && !stick.medium.admin && line.starts_with("ipfat: FAT32 "))
+        stick.medium.mountComplete(line);
       if (line == "IP64 waiting for RESET") waiting = true;
       if (power != Power::None && (halted || waiting)) done = true;
       if (line == "ARES-DONE" || line == "# ARES-DONE") {
@@ -312,7 +314,7 @@ struct Cart : n::PIDevice {
         if (line == "IRIS console login: ") receive("root\r");
         if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
           receive((consoles.root + "\r").c_str());
-        if (line == "# " && stick.scenario == "shell") {
+        if (line == "# " && (stick.scenario == "shell" || stick.medium.admin)) {
           receive(stick.shell(prompts++).c_str());
           return;
         }
@@ -883,6 +885,7 @@ int main(int argc, char** argv) {
   // The 6.5 userland is still typing at the second TV login at 1.5B.
   if (cart.multi) budget = 2000000000ull;
   if (cart.stick.medium.directory) budget = 3000000000ull;
+  if (cart.stick.medium.admin) budget = 6000000000ull;
   if (cart.power != Cart::Power::None) budget = 1800000000ull;
   if (cart.romfsTest) budget = 900000000ull;
   if (cart.romfsTest && cart.consoles.initstate) budget = 8000000000ull;

@@ -192,7 +192,7 @@ fat_subr.o: $(USBH)/fs/fat/fat_subr.c $(USBH_DEPS)
 fat.o: $(CFG)/fat.c $(CFG)/vfat.h $(CFG)/fatmount.h $(USBH_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/fat.c -o $@
 
-usbdisk.o: $(CFG)/usbdisk.c $(CFG)/cart.h $(USBH_DEPS)
+usbdisk.o: $(CFG)/usbdisk.c $(CFG)/cart.h $(CFG)/diskio.h $(USBH_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/usbdisk.c -o $@
 
 flash.o: $(CFG)/flash.c $(CFG)/cart.h $(RULES)

@@ -171,6 +171,12 @@ rules](volumes.mk) build the ReBSD host tools and create a 47 MiB
 [test disk](volumes.h) on hub port 3. The disk holds FAT32, EFS,
 dedicated swap and FAT16 partitions. Three boots test the MBR, a GPT
 converted from that MBR and the backup GPT with a damaged primary header.
+Four additional boots vary the primary and backup FAT32 FSInfo sectors
+and the active FAT's clean bit. The fixture counts sectors read at mount,
+checks the reported free space after a replug and verifies that the
+primary count is invalidated before allocation. It exercises occupied
+and unknown hints, invalid counts, conflicting copies, a bad signature,
+an out-of-range hint and a dirty filesystem.
 All writes go to disposable emulated media.
 
 The [guest program](../tests/volumes.c) checks raw partition bounds and
@@ -203,6 +209,19 @@ mask, overwriting an existing file, `cp -p` and restoration of a read-only
 directory's mode. It adds USB swap after copying, lists it alongside zram
 and removes it before disconnecting. See
 `out/ip64-ares/irix-dev65-usbh-shell.log` with `IRIX65=1`.
+
+With `IRIX65=1` a second SDK session runs the [disk utilities](../ip64/usb-storage.md#disk-utilities).
+It edits the MBR, previews and performs GPT migration, tests protective
+MBR handling and creates a fresh GPT. It deletes and recreates a
+partition, then formats and mounts all three filesystems.
+It checks exclusion of active mounts and swap, corrupts a disposable
+FSInfo sector and tests detection, repair and read-only verification
+after reconnect. The guest GPT and individual filesystems are available
+under `out/ip64-ares/volumes/irix-dev65-admin/`. See
+`out/ip64-ares/irix-dev65-usbh-admin.log` for the guest commands.
+Set `IP64_LARGE_GPT=1` in the environment to insert a 12 GiB gap
+before the backup GPT and exercise o32 `lseek64` beyond 4 GiB. This
+mode exports only the individual filesystems to limit disk usage.
 
 The legacy 6.2 test uses a prebuilt `cp` and copies the file into a
 directory created with `mkdir`. Its prebuilt `swap` expects SGI disks in

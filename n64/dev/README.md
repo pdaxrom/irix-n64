@@ -83,10 +83,14 @@ make sdk-cart-kit65
 make ares-sdk-commands IRIX65=1
 make ares-sdk-ftp IRIX65=1
 make ares-sdk-initstate IRIX65=1
+make -j4 ares-sdk-volumes IRIX65=1
 make ares-sdk-multi IRIX65=1 ARES_VIDEO=320x240 ARES_DEPTH=16
 ```
 
 The targets ending in `65` select `IRIX65=1` automatically.
+Both source-built 6.5 images include the [USB disk utilities](../ip64/usb-storage.md#disk-utilities).
+With `usbmode=host`, use `fdisk -l /hw/rdisk/usb0` to list an attached
+drive. Partition editing and filesystem creation require an idle drive.
 By default, the native compilation tests mount the root read-only.
 Pass `ARES_ROOTRW=1` to `ares-dev65`, `ares-sdk65` or `ares-libm65`
 to exercise the cartridge's `rootrw=1` setting. Each test boots a

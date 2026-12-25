@@ -1,0 +1,905 @@
+--- a/fdisk.c
++++ b/fdisk.c
+@@ -7,11 +7,11 @@
+  */
+ 
+ #include <stdio.h>
++#include <string.h>
+ #include <unistd.h>
+ #include <stdlib.h>
+ #include <fcntl.h>
+-#include <sys/disk.h>
+-#include <ioctl.h>
++#include "media.h"
+ 
+ #include "fdisk.h"
+ 
+@@ -27,13 +27,13 @@
+ static struct fdisk_mbr disk_mbr;
+ static unsigned disk_kbytes;
+ static unsigned disk_sectors;
+-static int disk_too_large;
+ 
+ static void
+ usage(void)
+ {
+     fprintf(stderr,
+-        "usage: fdisk -p device\n"
++        "usage: fdisk -l|-p device (MBR or GPT)\n"
++        "       fdisk -g gpt-options ...\n"
+         "       fdisk -d device partition\n"
+         "       fdisk [-w] [-t type] -n device [size-kbytes]\n"
+         "       fdisk -a device partition\n"
+@@ -78,7 +78,7 @@
+ static int
+ read_mbr(int fd)
+ {
+-    if (lseek(fd, 0, SEEK_SET) < 0 ||
++    if (lseek64(fd, (off64_t)0, SEEK_SET) < 0 ||
+         read(fd, &disk_mbr, sizeof(disk_mbr)) != sizeof(disk_mbr)) {
+         fprintf(stderr, "fdisk: cannot read the 512-byte MBR\n");
+         return -1;
+@@ -89,47 +89,25 @@
+ static int
+ get_media_size(int fd)
+ {
+-    disk_sector_t sectors64;
+-    off_t current;
+-    off_t end;
+-
+-    sectors64 = 0;
+-    if (ioctl(fd, DIOCGETSECTORS64, &sectors64) == 0 && sectors64 != 0) {
+-        if (sectors64 > 0xffffffffull) {
+-            disk_too_large = 1;
+-            return -1;
+-        }
+-        disk_sectors = (unsigned)sectors64;
+-        disk_kbytes = disk_sectors >> 1;
+-        return disk_sectors != 0 ? 0 : -1;
+-    }
+-
+-    /* This fallback also makes disk-image files useful for inspection. */
+-    current = lseek(fd, 0, SEEK_CUR);
+-    end = lseek(fd, 0, SEEK_END);
+-    if (current >= 0)
+-        (void)lseek(fd, current, SEEK_SET);
+-    if (end < (off_t)FDISK_MBR_BYTES ||
+-        end / 512 > (off_t)0xffffffffu) {
+-        if (end >= (off_t)FDISK_MBR_BYTES)
+-            disk_too_large = 1;
+-        return -1;
+-    }
+-    disk_sectors = (unsigned)(end / 512);
++    struct ip64_diskinfo info;
++    if (ioctl(fd, IP64_DISK_INFO, &info) < 0) return -1;
++    disk_sectors = info.count;
+     disk_kbytes = disk_sectors >> 1;
+-    return disk_sectors != 0 ? 0 : -1;
++    return 0;
+ }
+ 
+ static int
+ write_mbr(int fd)
+ {
+-    if (lseek(fd, 0, SEEK_SET) < 0 ||
++    if (lseek64(fd, (off64_t)0, SEEK_SET) < 0 ||
+         write(fd, &disk_mbr, sizeof(disk_mbr)) != sizeof(disk_mbr)) {
+         fprintf(stderr, "fdisk: cannot write the 512-byte MBR\n");
+         return -1;
+     }
+-    sync();
+-    (void)ioctl(fd, DIOCREINIT);
++    if (ioctl(fd, IP64_DISK_RESCAN, 0) < 0) {
++        perror("fdisk: rescan");
++        return -1;
++    }
+     return 0;
+ }
+ 
+@@ -273,12 +251,19 @@
+     int opt;
+     int result;
+ 
++    if (argc > 1 && !strcmp(argv[1], "-g")) {
++        argv[1] = "gpt";
++        execv("/sbin/gpt", argv + 1);
++        perror("gpt");
++        return 1;
++    }
+     action = FDISK_ACTION_NONE;
+-    type = PTYPE_BSDFFS;
++    type = 0xb7;
+     type_seen = 0;
+     initialize = 0;
+-    while ((opt = getopt(argc, argv, "Twpdnt:a")) != -1) {
++    while ((opt = getopt(argc, argv, "Twpldnt:a")) != -1) {
+         switch (opt) {
++        case 'l':
+         case 'p':
+             if (select_action(&action, FDISK_ACTION_PRINT) != 0)
+                 return 2;
+@@ -351,21 +336,32 @@
+     }
+ 
+     open_flags = action == FDISK_ACTION_PRINT ? O_RDONLY : O_RDWR;
+-    fd = open(device, open_flags);
++    fd = disk_open(device, open_flags, WHOLE_DISK);
+     if (fd < 0) {
+         perror(device);
+         return 1;
+     }
+     result = 1;
+     if (read_mbr(fd) != 0 || get_media_size(fd) != 0) {
+-        if (disk_too_large)
+-            fprintf(stderr,
+-                "fdisk: device exceeds the MBR 32-bit LBA limit; use gpt\n");
+-        else if (disk_sectors == 0)
++        if (disk_sectors == 0)
+             fprintf(stderr, "fdisk: cannot determine device size\n");
+         goto done;
+     }
+ 
++    if (fdisk_mbr_has_signature(&disk_mbr)) {
++        unsigned i;
++        for (i = 0; i < FDISK_MBR_PARTITIONS; ++i) {
++            if (disk_mbr.fm_partitions[i].fp_type != 0xee) continue;
++            if (action == FDISK_ACTION_PRINT) {
++                close(fd);
++                execl("/sbin/gpt", "gpt", "-p", device, (char *)0);
++                perror("gpt");
++                return 1;
++            }
++            fprintf(stderr, "fdisk: protective MBR, use fdisk -g\n");
++            goto done;
++        }
++    }
+     if (initialize) {
+         fdisk_mbr_initialize(&disk_mbr);
+     } else if (fdisk_mbr_validate(&disk_mbr, disk_sectors) != 0) {
+--- a/fdisk.h
++++ b/fdisk.h
+@@ -22,13 +22,13 @@
+     unsigned char fp_end_chs[3];
+     unsigned char fp_start_lba[4];
+     unsigned char fp_sector_count[4];
+-} __attribute__((packed));
++};
+ 
+ struct fdisk_mbr {
+     unsigned char fm_bootstrap[FDISK_MBR_BOOTSTRAP_BYTES];
+     struct fdisk_partition fm_partitions[FDISK_MBR_PARTITIONS];
+     unsigned char fm_signature[2];
+-} __attribute__((packed));
++};
+ 
+ unsigned fdisk_mbr_get_le32(const unsigned char *);
+ void fdisk_mbr_put_le32(unsigned char *, unsigned);
+--- a/gpt.c
++++ b/gpt.c
+@@ -11,8 +11,7 @@
+ #include <time.h>
+ 
+ #ifndef GPT_HOST
+-#include <sys/disk.h>
+-#include <ioctl.h>
++#include "media.h"
+ #endif
+ 
+ #ifndef O_BINARY
+@@ -316,13 +315,13 @@
+ read_exact_at(int fd, gpt_lba_t lba, void *data, size_t length)
+ {
+     unsigned char *cursor;
+-    off_t offset;
++    off64_t offset;
+     ssize_t count;
+ 
+     if (lba > 0x003fffffffffffffULL)
+         return -1;
+-    offset = (off_t)(lba * GPT_SECTOR_SIZE);
+-    if (lseek(fd, offset, SEEK_SET) != offset)
++    offset = (off64_t)(lba * GPT_SECTOR_SIZE);
++    if (lseek64(fd, offset, SEEK_SET) != offset)
+         return -1;
+     cursor = (unsigned char *)data;
+     while (length != 0) {
+@@ -341,13 +340,13 @@
+ write_exact_at(int fd, gpt_lba_t lba, const void *data, size_t length)
+ {
+     const unsigned char *cursor;
+-    off_t offset;
++    off64_t offset;
+     ssize_t count;
+ 
+     if (lba > 0x003fffffffffffffULL)
+         return -1;
+-    offset = (off_t)(lba * GPT_SECTOR_SIZE);
+-    if (lseek(fd, offset, SEEK_SET) != offset)
++    offset = (off64_t)(lba * GPT_SECTOR_SIZE);
++    if (lseek64(fd, offset, SEEK_SET) != offset)
+         return -1;
+     cursor = (const unsigned char *)data;
+     while (length != 0) {
+@@ -365,27 +364,10 @@
+ static int
+ get_media_sectors(int fd, gpt_lba_t *sectors)
+ {
+-    off_t current;
+-    off_t end;
+-
+-#ifndef GPT_HOST
+-    disk_sector_t kernel_sectors;
+-
+-    kernel_sectors = 0;
+-    if (ioctl(fd, DIOCGETSECTORS64, &kernel_sectors) == 0 &&
+-        kernel_sectors != 0) {
+-        *sectors = kernel_sectors;
+-        return 0;
+-    }
+-#endif
+-    current = lseek(fd, 0, SEEK_CUR);
+-    end = lseek(fd, 0, SEEK_END);
+-    if (current >= 0)
+-        (void)lseek(fd, current, SEEK_SET);
+-    if (end < 0 || (end & (GPT_SECTOR_SIZE - 1u)) != 0)
+-        return -1;
+-    *sectors = (gpt_lba_t)end / GPT_SECTOR_SIZE;
+-    return *sectors != 0 ? 0 : -1;
++    struct ip64_diskinfo info;
++    if (ioctl(fd, IP64_DISK_INFO, &info) < 0) return -1;
++    *sectors = info.count;
++    return 0;
+ }
+ 
+ static int
+@@ -600,59 +582,6 @@
+ }
+ 
+ static int
+-prepare_device_write(int fd)
+-{
+-#ifndef GPT_HOST
+-    struct stat status;
+-
+-    if (fstat(fd, &status) != 0)
+-        return -1;
+-    if ((S_ISBLK(status.st_mode) || S_ISCHR(status.st_mode)) &&
+-        ioctl(fd, DIOCREINIT) != 0)
+-        return -1;
+-#else
+-    (void)fd;
+-#endif
+-    return 0;
+-}
+-
+-static int
+-sync_device(int fd)
+-{
+-    if (fsync(fd) != 0)
+-        return -1;
+-#ifndef GPT_HOST
+-    {
+-        struct stat status;
+-
+-        if (fstat(fd, &status) != 0)
+-            return -1;
+-        if ((S_ISBLK(status.st_mode) || S_ISCHR(status.st_mode)) &&
+-            ioctl(fd, DIOCFLUSH) != 0)
+-            return -1;
+-    }
+-#endif
+-    return 0;
+-}
+-
+-static int
+-revalidate_device(int fd)
+-{
+-#ifndef GPT_HOST
+-    struct stat status;
+-
+-    if (fstat(fd, &status) != 0)
+-        return -1;
+-    if ((S_ISBLK(status.st_mode) || S_ISCHR(status.st_mode)) &&
+-        ioctl(fd, DIOCREINIT) != 0)
+-        return -1;
+-#else
+-    (void)fd;
+-#endif
+-    return 0;
+-}
+-
+-static int
+ write_stage_failed(const char *stage)
+ {
+     int saved_errno;
+@@ -678,8 +607,7 @@
+         errno = EINVAL;
+         return write_stage_failed("validate partition entries");
+     }
+-    if (prepare_device_write(fd) != 0)
+-        return write_stage_failed("prepare disk for writing");
++    /* The raw driver excludes mounts and flushes every write. */
+     mbr_source = original_mbr;
+     if (mbr_source == 0) {
+         if (read_exact_at(fd, 0, saved_mbr, sizeof(saved_mbr)) != 0)
+@@ -699,16 +627,12 @@
+     if (write_exact_at(fd, gpt->media_sectors - 1u, sector,
+         sizeof(sector)) != 0)
+         return write_stage_failed("backup header");
+-    if (!destructive_create && sync_device(fd) != 0)
+-        return write_stage_failed("flush backup GPT");
+ 
+     if (write_exact_at(fd, 2u, gpt->entries, sizeof(gpt->entries)) != 0)
+         return write_stage_failed("primary partition array");
+     build_header(sector, gpt, 1u, 2u, entries_crc);
+     if (write_exact_at(fd, 1u, sector, sizeof(sector)) != 0)
+         return write_stage_failed("primary header");
+-    if (!destructive_create && sync_device(fd) != 0)
+-        return write_stage_failed("flush primary GPT");
+     /* Make the complete GPT durable before replacing a legacy MBR. */
+     build_pmbr(sector, gpt->media_sectors, mbr_source);
+     if (original_mbr == 0 && !destructive_create &&
+@@ -716,10 +640,8 @@
+         goto revalidate;
+     if (write_exact_at(fd, 0, sector, sizeof(sector)) != 0)
+         return write_stage_failed("protective MBR");
+-    if (sync_device(fd) != 0)
+-        return write_stage_failed("flush protective MBR");
+ revalidate:
+-    if (revalidate_device(fd) != 0)
++    if (ioctl(fd, IP64_DISK_RESCAN, 0) != 0)
+         return write_stage_failed("reload partition table");
+     return 0;
+ }
+@@ -1199,7 +1121,7 @@
+         return 2;
+     }
+     open_flags = action == GPT_ACTION_PRINT || dry_run ? O_RDONLY : O_RDWR;
+-    fd = open(device, open_flags | O_BINARY);
++    fd = disk_open(device, open_flags, WHOLE_DISK);
+     if (fd < 0) {
+         perror(device);
+         return 1;
+--- a/mkfs.fat.c
++++ b/mkfs.fat.c
+@@ -23,8 +23,7 @@
+ #include <unistd.h>
+ 
+ #ifndef MKFS_FAT_HOST
+-#include <sys/disk.h>
+-#include <sys/ioctl.h>
++#include "media.h"
+ #endif
+ 
+ #define SECTOR_SIZE             512u
+@@ -292,52 +291,21 @@
+ static int
+ media_sectors(int fd, unsigned *sectors, unsigned *hidden)
+ {
+-    off_t current;
+-    off_t end;
+-
+-    *hidden = 0;
+-#ifndef MKFS_FAT_HOST
+-    {
+-        struct diskpart64 part;
+-        disk_sector_t media;
+-
+-        media = 0;
+-        if (ioctl(fd, DIOCGETSECTORS64, &media) == 0 && media != 0) {
+-            if (media > 0xffffffffull) {
+-                errno = EFBIG;
+-                return -1;
+-            }
+-            *sectors = (unsigned)media;
+-            if (ioctl(fd, DIOCGETPART64, &part) == 0) {
+-                if (part.dp_offset > 0xffffffffull) {
+-                    errno = EFBIG;
+-                    return -1;
+-                }
+-                *hidden = (unsigned)part.dp_offset;
+-            }
+-            return 0;
+-        }
+-    }
+-#endif
+-    current = lseek(fd, (off_t)0, SEEK_CUR);
+-    end = lseek(fd, (off_t)0, SEEK_END);
+-    if (current >= 0)
+-        (void)lseek(fd, current, SEEK_SET);
+-    if (end < (off_t)SECTOR_SIZE || end % SECTOR_SIZE != 0 ||
+-        end / SECTOR_SIZE > (off_t)0xffffffffu)
+-        return -1;
+-    *sectors = (unsigned)(end / SECTOR_SIZE);
+-    return *sectors != 0 ? 0 : -1;
++    struct ip64_diskinfo info;
++    if (ioctl(fd, IP64_DISK_INFO, &info) < 0) return -1;
++    *sectors = info.count;
++    *hidden = info.start;
++    return 0;
+ }
+ 
+ static int
+ write_sector(int fd, unsigned sector, const unsigned char *data)
+ {
+-    off_t offset;
++    off64_t offset;
+     ssize_t count;
+ 
+-    offset = (off_t)sector * SECTOR_SIZE;
+-    if (lseek(fd, offset, SEEK_SET) != offset)
++    offset = (off64_t)sector * SECTOR_SIZE;
++    if (lseek64(fd, offset, SEEK_SET) != offset)
+         return -1;
+     count = write(fd, data, SECTOR_SIZE);
+     if (count != SECTOR_SIZE) {
+@@ -351,15 +319,15 @@
+ static int
+ write_zero_sectors(int fd, unsigned sector, unsigned sectors)
+ {
+-    off_t offset;
++    off64_t offset;
+     size_t bytes;
+     ssize_t count;
+     unsigned chunk;
+ 
+     if (sectors == 0)
+         return 0;
+-    offset = (off_t)sector * SECTOR_SIZE;
+-    if (lseek(fd, offset, SEEK_SET) != offset)
++    offset = (off64_t)sector * SECTOR_SIZE;
++    if (lseek64(fd, offset, SEEK_SET) != offset)
+         return -1;
+     while (sectors != 0) {
+         chunk = sectors > FORMAT_IO_SECTORS ? FORMAT_IO_SECTORS : sectors;
+@@ -511,11 +479,7 @@
+             geometry->sectors_per_cluster - 1u) < 0)
+             return -1;
+     }
+-    if (fsync(fd) < 0)
+-        return -1;
+-#ifndef MKFS_FAT_HOST
+-    (void)ioctl(fd, DIOCFLUSH);
+-#endif
++    /* IP64 flushes the device synchronously on every raw write. */
+     return 0;
+ }
+ 
+@@ -572,7 +536,7 @@
+     }
+     if (optind + 1 != argc)
+         usage();
+-    fd = open(argv[optind], options.no_write ? O_RDONLY : O_RDWR);
++    fd = disk_open(argv[optind], options.no_write ? O_RDONLY : O_RDWR, PARTITION);
+     if (fd < 0) {
+         fprintf(stderr, "%s: %s: %s\n", program_name, argv[optind],
+             strerror(errno));
+--- a/fsck.fat.c
++++ b/fsck.fat.c
+@@ -15,10 +15,7 @@
+  */
+ 
+ #include <sys/types.h>
+-#ifdef REBSD_FSCK_DEVICE_IOCTL
+-#include <sys/disk.h>
+-#include <sys/ioctl.h>
+-#endif
++#include "media.h"
+ 
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -149,38 +146,9 @@
+ static int
+ get_media_sectors(int fd, unsigned *sectors)
+ {
+-    off_t current;
+-    off_t end;
+-
+-    *sectors = 0;
+-#ifdef REBSD_FSCK_DEVICE_IOCTL
+-    {
+-        disk_sector_t sectors64;
+-
+-        sectors64 = 0;
+-        if (ioctl(fd, DIOCGETSECTORS64, &sectors64) == 0 &&
+-            sectors64 != 0) {
+-            *sectors = sectors64 > (disk_sector_t)0xffffffffu ?
+-                0xffffffffu : (unsigned)sectors64;
+-            return 0;
+-        }
+-    }
+-#endif
+-
+-    /* Regular images and host block devices commonly support SEEK_END. */
+-    current = lseek(fd, (off_t)0, SEEK_CUR);
+-    end = lseek(fd, (off_t)0, SEEK_END);
+-    if (current >= 0)
+-        (void)lseek(fd, current, SEEK_SET);
+-    if (end <= 0)
+-        return 0;
+-    if (end % FAT_SECTOR_SIZE != 0) {
+-        errno = EINVAL;
+-        return -1;
+-    }
+-    end /= FAT_SECTOR_SIZE;
+-    *sectors = end > (off_t)0xffffffffu ?
+-        0xffffffffu : (unsigned)end;
++    struct ip64_diskinfo info;
++    if (ioctl(fd, IP64_DISK_INFO, &info) < 0) return -1;
++    *sectors = info.count;
+     return 0;
+ }
+ 
+@@ -238,7 +206,7 @@
+ read_sector(struct fat_checker *checker, unsigned sector,
+     unsigned char *data)
+ {
+-    off_t offset;
++    off64_t offset;
+     ssize_t count;
+ 
+     if (sector >= checker->volume.fv_total_sectors) {
+@@ -246,8 +214,8 @@
+         operational_error(checker, "sector outside filesystem");
+         return -1;
+     }
+-    offset = (off_t)sector * FAT_SECTOR_SIZE;
+-    if (lseek(checker->fd, offset, SEEK_SET) != offset) {
++    offset = (off64_t)sector * FAT_SECTOR_SIZE;
++    if (lseek64(checker->fd, offset, SEEK_SET) != offset) {
+         operational_error(checker, "seek");
+         return -1;
+     }
+@@ -265,7 +233,7 @@
+ write_sector(struct fat_checker *checker, unsigned sector,
+     const unsigned char *data)
+ {
+-    off_t offset;
++    off64_t offset;
+     ssize_t count;
+ 
+     if (checker->read_only) {
+@@ -273,8 +241,8 @@
+         operational_error(checker, "write on read-only filesystem");
+         return -1;
+     }
+-    offset = (off_t)sector * FAT_SECTOR_SIZE;
+-    if (lseek(checker->fd, offset, SEEK_SET) != offset) {
++    offset = (off64_t)sector * FAT_SECTOR_SIZE;
++    if (lseek64(checker->fd, offset, SEEK_SET) != offset) {
+         operational_error(checker, "seek for write");
+         return -1;
+     }
+@@ -1444,7 +1412,7 @@
+     checker.options = *options;
+     checker.read_only = options->always_no;
+     flags = checker.read_only ? O_RDONLY : O_RDWR;
+-    checker.fd = open(name, flags);
++    checker.fd = disk_open(name, flags, PARTITION);
+     if (checker.fd < 0 && !checker.read_only) {
+         checker.fd = open(name, O_RDONLY);
+         if (checker.fd >= 0) {
+@@ -1462,7 +1430,7 @@
+         return FSCK_EXIT_OPERATIONAL;
+     }
+     memset(&checker.volume, 0, sizeof(checker.volume));
+-    if (lseek(checker.fd, (off_t)0, SEEK_SET) != 0 ||
++    if (lseek64(checker.fd, (off64_t)0, SEEK_SET) != 0 ||
+         read(checker.fd, checker.boot, FAT_SECTOR_SIZE) != FAT_SECTOR_SIZE) {
+         operational_error(&checker, "read boot sector");
+         close(checker.fd);
+--- a/mkfs_efs.c
++++ b/mkfs_efs.c
+@@ -8,7 +8,7 @@
+ #include <sys/dkio.h>
+ #include <sys/stat.h>
+ #include <diskinfo.h>
+-#include <mountinfo.h>
++#include "media.h"
+ #include <ustat.h>
+ 
+ #define GOOD_INODE_TOTAL(b) (b / 10 + (b > 20000 ? 1000 : b / 20))
+@@ -74,7 +74,6 @@
+ 	long *addr_cg_fsize, long *addr_cg_isize);
+ static void clear_bootblock(void);
+ static void clear_inodes(void);
+-static void clear_other_sb(void);
+ static void efs_newregfile(efs_ino_t ino, char *name);
+ static void efs_putdev(dev_t dev, union di_addr *di);
+        void error(void);
+@@ -86,10 +85,8 @@
+ static int good_cg_size(int blocks, int iblocks, int align);
+ static void init_bitmap(void);
+ static void init_sb(void);
+-static int ismounted(char *name);
+ static void parseproto(efs_ino_t parent, efs_ino_t child);
+ static void userr(void);
+-static void zap_sb(char *name);
+ 
+ static int
+ good_cg_size(int blocks, int iblocks, int align)
+@@ -234,14 +231,6 @@
+ 	  default: userr();
+ 	}
+ 
+-	/* Initial check: make sure the specified special file does not
+-	 * contain a mounted filesystem or that this partition overlaps
+-	 * a mounted partition.
+-	 */
+-
+-	if (ismounted(special))
+-	    exit(1);
+-
+ 	/* If not short_form, try to find the real device size; sanity
+ 	 * check the given fs_blocks parameter against it. */
+ 
+@@ -314,7 +303,7 @@
+ 		}
+ 	
+ 	
+-		if ((fs_fd = open(rawpath, O_RDWR)) < 0) 
++		if ((fs_fd = disk_open(rawpath, O_RDWR, PARTITION)) < 0)
+ 		{
+ 			fprintf(stderr, "%s: can't open %s: %s\n",
+ 				progname, rawpath, strerror(errno));
+@@ -324,7 +313,7 @@
+ 	}
+ 	else
+ 	{
+-		if ((fs_fd = open(special, O_RDWR)) < 0) 
++		if ((fs_fd = disk_open(special, O_RDWR, PARTITION)) < 0)
+ 		{
+ 			fprintf(stderr, "%s: can't open %s: %s\n",
+ 				progname, special, strerror(errno));
+@@ -458,7 +447,6 @@
+ getdevinfo(void)
+ {
+ 	int	heads;
+-	int	add_inodes = 0;
+ 	long long	ldevsize;
+ 
+ 	if ((ldevsize = findsize(special)) <= 0LL)
+@@ -488,18 +476,6 @@
+ 
+ 	fs_isize = GOOD_INODE_TOTAL(fs_blocks); 
+ 
+-	/*
+-	 * On root partitions > 16MB, add 512 inodes for each additional MB.
+-	 */
+-	if (is_rootpart(special))
+-	{
+-		add_inodes = (fs_blocks - 0x8000) / 4;
+-		if (add_inodes < 0)
+-			add_inodes = 0;
+-		if (add_inodes > 4096)
+-			add_inodes = 4096;
+-	}
+-	fs_isize += add_inodes;
+ 
+ 	if (user_inodes)
+ 	{
+@@ -973,9 +949,6 @@
+ 	 * a last-ditch attempt to salvage a filesystem with fsck.
+ 	 */
+ 
+-	if (!recover_option)
+-		clear_other_sb();
+-
+ 	init_sb();
+ 	/* allocate root inode */
+ 	fs->fs_tinode--;
+@@ -1033,54 +1006,10 @@
+ 	if (!isatty(0)) return;  /* don't hang if stdin isn't a tty! */
+ 	printf("%s: is %s correct? (y/n?) ", progname, special);
+ 	fflush(stdout);
+-	gets(rb);
++	if (!fgets(rb, sizeof(rb), stdin)) exit(1);
+ 	if ((*rb != 'y') && (*rb != 'Y')) exit(0);
+ }
+ 
+-/* ismounted()
+- *
+- * Checks to see if named partition is already mounted, part of
+- * a logical volume, or reserved via a raw entry in fstab.
+- * Uses the mnt_check routines in libdisk.
+- */
+-static int
+-ismounted(char *name)
+-{
+-	mnt_check_state_t *check_state;
+-	int ret;
+-
+-	if (mnt_check_init(&check_state) == -1) {
+-	    fprintf(stderr,"%s: unable to call mnt_check_init() for %s, mount checks disabled.\n",
+-		    progname, name);
+-	    return 0;
+-	}
+-
+-	ret = mnt_find_mount_conflicts(check_state, name);
+-
+-	if (ret > 0) {
+-	    if (mnt_causes_test(check_state, MNT_CAUSE_MOUNTED)) {
+-		fprintf(stderr, "%s: %s is already in use.\n",
+-			progname, name);
+-	    } else if (mnt_causes_test(check_state, MNT_CAUSE_OVERLAP)) {
+-		fprintf(stderr, "%s: %s overlaps partition already in use.\n",
+-			progname, name);
+-	    } else {
+-		mnt_causes_show(check_state, stderr, progname);
+-	    }
+-	    (void) fprintf(stderr, "\n");
+-	    mnt_plist_show(check_state, stderr, progname);
+-	    (void) fprintf(stderr, "\n");
+-	    (void) fflush(stderr);
+-	}
+-
+-	mnt_check_end(check_state);
+-
+-	if (ret < 0)
+-	        return 0;
+-
+-	return ret;
+-}
+-
+ static void
+ userr(void)
+ {
+@@ -1094,87 +1023,6 @@
+ }
+ 
+ 
+-/*	clear out any potential superblocks in partitions which have their
+-	superblock overlapped by the one we are making.
+-	This is primarily for the benefit of the
+-	disk tools, so that we don't tell the user one of the overlapped
+-	partitions is a valid mount point.  It's only an issue when the
+-	other partition had a filesystem, and none of the info we write
+-	happens to clobber it.
+-	If we can't do it for some reason, be silent about it, since this
+-	is just icing on the cake...
+-	Also, only try on regular disks, not floppies & logical volumes.
+-*/
+-static void
+-clear_other_sb(void)
+-{
+-	struct stat sb;
+-	unsigned token;
+-	struct ptinfo *pt;
+-	struct ustat ustatarea;
+-
+-	/* libdisk.a code needs to have name starting with /dev/rdsk */
+-	if(stat(special, &sb) == -1)
+-		return;
+-
+-	if (!rawpath)
+-		rawpath = findrawpath(special);
+-
+-	if (!rawpath) return;	/* too bad... */
+-		
+-	if((token=setdiskinfo(rawpath, "/etc/fstab", 0)) == 0)
+-		return;
+-	while(pt = getpartition(token)) {
+-		struct stat sb2;
+-		if(stat(partname(rawpath, pt->ptnum), &sb2) == 0 &&
+-			sb2.st_rdev == sb.st_rdev) {
+-			struct ptinfo **pover;
+-			for(pover=pt->overlaps; pover && *pover; pover++) {
+-				char *pn;
+-				if(stat((pn=partname(rawpath, (*pover)->ptnum)), &sb2) == 0) {
+-					if(ustat(sb2.st_rdev,&ustatarea) == 0) {
+-						fprintf(stderr,
+-						  "%s overlaps a mounted filesystem on partition %d\n",
+-						  special, (*pover)->ptnum);
+-						exit(1);
+-					}
+-					if(((*pover)->pstartblk+EFS_SUPERBOFF) >= pt->pstartblk &&
+-						((*pover)->pstartblk+EFS_SUPERBOFF) <= (pt->pstartblk+pt->psize))
+-						zap_sb(pn);
+-				}
+-			}
+-			enddiskinfo(token);
+-			return;
+-		}
+-	}
+-	enddiskinfo(token);
+-}
+-
+-/*	zap a superblock on an overlapped partition; see comments at
+-	clear_other_sb().
+-*/
+-static void
+-zap_sb(char *name)
+-{
+-	struct efs e;
+-	int fd;
+-
+-	bzero(&e, sizeof(e));
+-	fd = open(name, O_WRONLY);
+-	if(fd == -1) {	/* shouldn't happen, but perhaps done by non-super user */
+-		return;
+-	}
+-
+-	/* it's conceivable that this could fail if a vh is bad, since the
+-		sb isn't necessarily inside the fs we are making */
+-	if(lseek(fd, (long) EFS_SUPERBOFF, 0) == EFS_SUPERBOFF)
+-		(void)write(fd, (char *) &e, BBTOB(BTOBB(sizeof(e))));
+-	/* Clear the block at 0, it might be an old xfs filesystem sb */
+-	if(lseek(fd, (long) 0, 0) == 0)
+-		(void)write(fd, (char *) &e, BBTOB(BTOBB(sizeof(e))));
+-	close(fd);
+-}
+-
+ /* kept as a seperate function, because of things like mkfs proto to
+  * a file, where we can't use the writeb call, since that only works
+  * with devices.
+--- a/fsck_efs.c
++++ b/fsck_efs.c
+@@ -16,6 +16,7 @@
+ #include <sys/fs/xfs_inum.h>
+ #include <sys/fs/xfs_sb.h>
+ #include <diskinfo.h>
++#include "media.h"
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <invent.h>
+@@ -1071,7 +1072,6 @@
+ 	int cgibytes;
+ 	int totsz;
+ 	int sbstate;
+-	xfs_sb_t xfs_sb;
+ 	long long ldevsize;
+ 
+ 	replsb = 0;
+@@ -1104,7 +1104,7 @@
+ 			rawpath = dev;
+ 		}
+ 		use_blkio = 1;
+-		if ((dfile.rfdes = open(rawpath,O_RDONLY)) < 0) 
++		if ((dfile.rfdes = disk_open(rawpath, O_RDONLY, PARTITION)) < 0)
+ 		{
+ 			iderror("%s: %s\n", rawpath, strerror(errno));
+ 			if (one_arg)
+@@ -1114,7 +1114,7 @@
+ 		}
+ 		if (!nflag)
+ 		{
+-			if ((dfile.wfdes = open(rawpath,O_WRONLY)) < 0)
++			if ((dfile.wfdes = disk_open(rawpath, O_WRONLY, PARTITION)) < 0)
+ 			{
+ 				iderror("Can't open %s for writing: %s\n",
+ 					 rawpath, strerror(errno));
+@@ -1133,7 +1133,7 @@
+ 	else
+ 	{
+ 		use_blkio = 0;	/* don't use readb/writeb: maybe BLK device */
+-		if ((dfile.rfdes = open(dev,O_RDONLY)) < 0) 
++		if ((dfile.rfdes = disk_open(dev, O_RDONLY, PARTITION)) < 0)
+ 		{
+ 			iderror("%s: %s\n", dev, strerror(errno));
+ 			if (one_arg)
+@@ -1143,7 +1143,7 @@
+ 		}
+ 		if (!nflag)
+ 		{
+-			if ((dfile.wfdes = open(dev,O_WRONLY)) < 0)
++			if ((dfile.wfdes = disk_open(dev, O_WRONLY, PARTITION)) < 0)
+ 			{
+ 				iderror("Can't open %s for writing: %s\n",
+ 					dev, strerror(errno));
+@@ -1223,16 +1223,6 @@
+ 	    (!IS_EFS_MAGIC(superblk.fs_magic)) ||
+ 	    ((sbstate = sb_sizecheck(&superblk)) != SB_OK))
+ 	{
+-		if (getsuperblk_xfs(dev, &xfs_sb))
+-		{
+-			idprintf("%s contains an XFS filesystem; running fsck is unnecessary.\n", dev);
+-			closefiles();
+-			if (one_arg)
+-				exit(FATALEXIT);
+-			else
+-				return (NO);
+-		}
+-
+ 		if (sbstate == SB_TOOBIG)
+ 		{
+ 			closefiles();

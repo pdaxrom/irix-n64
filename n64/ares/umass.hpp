@@ -4,8 +4,13 @@
 struct USBMedium {
   static constexpr unsigned block = 512;
   unsigned sectors = 8192, probes = 0;
+  // Insert a hole just before the backup GPT for the o32 large seek test.
+  // The drive still needs only the original 47 MiB of host memory.
+  unsigned gap = 0;
   unsigned dirtyBegin = 0, dirtyEnd = 0;
   unsigned volumeWrites[4]{}, volumeReads[4]{};
+  unsigned mountSectors = 0, expectedFree = 0, infoLBA = 0, fatLBA = 0;
+  bool mounted = false, scan = false, admin = false;
   const char *directory = nullptr;
   static constexpr unsigned first = 273, blocks = 3;
   static constexpr unsigned page = 1024, pageBlocks = 8;
@@ -29,10 +34,21 @@ struct USBMedium {
     saved.resize(sectors * block);
     if (!file || std::fread(saved.data(), 1, saved.size(), file) != saved.size() ||
         std::fgetc(file) != EOF || std::fclose(file)) fail("Bad partition fixture");
+    auto large = std::getenv("IP64_LARGE_GPT");
+    if (admin && large && !std::strcmp(large, "1")) {
+      gap = 12 * 1024 * 2048;
+      sectors += gap;
+    }
   }
 
   void checkVolumes() const {
     if (!changed || !flushes) fail("Missing replug or SCSI sync");
+    if (admin && !gap) {
+      auto path = std::string(directory) + "/disk.img";
+      auto file = std::fopen(path.c_str(), "wb");
+      if (!file || std::fwrite(saved.data(), block, sectors, file) != sectors ||
+          std::fclose(file)) fail("Cannot save guest GPT");
+    }
     for (unsigned i = 0; i < 4; ++i) {
       auto& v = test_volumes[i];
       std::fprintf(stderr, "umass %s reads=%u writes=%u\n", v.name, volumeReads[i], volumeWrites[i]);
@@ -45,21 +61,74 @@ struct USBMedium {
     }
   }
 
-  void attach() {
+  static unsigned le(const u8 *a) {
+    return unsigned(a[0]) | (unsigned(a[1]) << 8) | (unsigned(a[2]) << 16) | (unsigned(a[3]) << 24);
+  }
+
+  // Faults affect only the emulated medium. Save a clean reference count
+  // before injection and check the two copies published by the guest.
+  void fsinfo(const std::string& scenario) {
+    auto first = test_volumes[0].start;
+    auto boot = cache.data() + first * block;
+    auto word = [](const u8* p) { return p[0] | (unsigned(p[1]) << 8); };
+    auto put = [](u8* p, unsigned v) {
+      for (unsigned i = 0; i < 4; ++i) p[i] = u8(v >> (8*i));
+    };
+    fatLBA = first + word(boot + 14);
+    infoLBA = first + word(boot + 48);
+    unsigned backup = infoLBA + word(boot + 50);
+    if (infoLBA <= first || backup <= infoLBA || backup >= fatLBA ||
+        fatLBA >= first + test_volumes[0].count) fail("Bad FAT32 test geometry");
+    auto a = cache.data() + block * infoLBA;
+    auto b = cache.data() + block * backup;
+    expectedFree = le(a + 488);
+    if (expectedFree == 0xffffffff || std::memcmp(a + 488, b + 488, 8))
+      fail("Missing or inconsistent FAT32 FSInfo on disk");
+    mountSectors = 0;
+    mounted = scan = false;
+    if (scenario == "fsinfo-hint") {
+      // The root cluster is allocated. A valid hint can still point to it.
+      put(a + 492, changed ? 0xffffffff : le(boot + 44));
+    } else if (scenario == "fsinfo-count") {
+      for (auto p : {a, b}) put(p + 488, changed ? 0xfffffffe : 0xffffffff);
+      scan = true;
+    } else if (scenario == "fsinfo-backup") {
+      put(a + 488, 1);
+      if (changed) {
+        put(b + 488, 1);
+        a[508] ^= 1;  // Invalid signature despite the trailing 55 aa.
+      }
+      scan = true;
+    } else if (scenario == "fsinfo-dirty") {
+      if (changed) {
+        cache[block * fatLBA + 7] &= ~8u;  // Clear FAT[1] clean shutdown.
+        for (auto p : {a, b}) put(p + 488, 1);
+      } else put(a + 492, 1);  // Reserved cluster.
+      scan = true;
+    }
+  }
+
+  void mountComplete(const std::string& line) {
+    std::fprintf(stderr, "FAT32 mount %s sectors read=%u\n", changed ? "ro" : "rw", mountSectors);
+    if (line.find(" free=" + std::to_string(expectedFree) + (scan ? " (scan)" : " (FSInfo)")) ==
+        std::string::npos) fail("Wrong FAT32 free count or mount path");
+    if (scan ? mountSectors <= 4 : mountSectors != 4) fail("Unexpected FAT32 mount I/O");
+    mounted = true;
+  }
+
+  void attach(const std::string& scenario) {
     if (saved.empty()) {
       saved.resize(sectors * block);
       for (unsigned i = 0; i < saved.size(); ++i) saved[i] = initial(i);
     }
     cache = saved;
+    if (directory && !admin) fsinfo(scenario);
     dirty = false;
     phase = CBW;
     tag = inPID = outPID = 0;
   }
 
   void command(const u8 *p) {
-    auto le = [](const u8 *a) {
-      return unsigned(a[0]) | (unsigned(a[1]) << 8) | (unsigned(a[2]) << 16) | (unsigned(a[3]) << 24);
-    };
     op = p[15];
     unsigned length = le(p + 8);
     if (le(p) != 0x43425355 || le(p+4) == tag || !le(p+4) || p[13] ||
@@ -110,12 +179,22 @@ struct USBMedium {
           ++i;
         }
         if (op == 0x2a) {
-          if (changed || i == 4) {
+          bool table = admin && (lba + count <= 34 || lba >= sectors - 33);
+          if (changed || (i == 4 && !table)) {
             std::fprintf(stderr, "Unexpected write LBA %u blocks %u\n", lba, count);
             fail("Write outside partition or after read-only remount");
           }
-          ++volumeWrites[i];
-        } else if (i < 4 && (changed || i == 2)) ++volumeReads[i];
+          if (!admin && lba == fatLBA && le(saved.data() + block * infoLBA + 488) != 0xffffffff)
+            fail("FAT update before durable FSInfo invalidation");
+          if (i < 4) ++volumeWrites[i];
+        } else {
+          if (!mounted && i == 0) mountSectors += count;
+          if (i < 4 && (changed || i == 2)) ++volumeReads[i];
+        }
+      }
+      if (gap) {
+        if (lba >= sectors - 33) lba -= gap;
+        else if (lba + count > TEST_USB_SECTORS - 33) fail("Unexpected I/O in sparse GPT gap");
       }
       if (op == 0x28) {
         ++reads;
@@ -187,7 +266,8 @@ struct USBMedium {
 
   void check(unsigned total, bool rw) const {
     if (luns != total || inquiries != total || capacities != total || modes != 2*total ||
-        probes != total || phase != CBW || dirty) fail("Incomplete SCSI probe or pending transfer");
+        (admin ? probes <= total : probes != total) || phase != CBW || dirty)
+      fail("Incomplete SCSI probe or pending transfer");
     if (directory) return checkVolumes();
     if (!rw) {
       if (reads != probes || writes || flushes) fail("Unexpected disk I/O during enumeration");

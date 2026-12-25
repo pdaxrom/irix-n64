@@ -16,16 +16,18 @@
  #include <fs/fat/fat.h>
  
  #define FAT_FILE_INO_BASE           16u
-@@ -42,6 +44,8 @@
+@@ -42,6 +44,10 @@
  static const unsigned char fat_dotdot_name[] = "..         ";
  
  struct fat_mount {
 +    struct fat_lfn *fm_lfn;
 +    char fm_name[MAXNAMLEN + 1];
++    unsigned fm_info, fm_backup;
++    int fm_info_dirty;
      int fm_used;
      int fm_read_only;
      struct mount *fm_mount;
-@@ -57,6 +61,8 @@
+@@ -57,6 +63,8 @@
      unsigned fl_checksum;
      unsigned fl_expected;
      int fl_valid;
@@ -34,7 +36,7 @@
  };
  
  typedef int (*fat_scan_fn)(struct fat_mount *, const unsigned char *,
-@@ -77,8 +83,10 @@
+@@ -77,8 +85,10 @@
      int ff_found;
  };
  
@@ -45,7 +47,7 @@
  static void
  fat_zero(void *vptr, size_t length)
  {
-@@ -89,6 +97,7 @@
+@@ -89,6 +99,7 @@
          *ptr++ = 0;
  }
  
@@ -53,7 +55,7 @@
  void
  fatattach(int unit)
  {
-@@ -108,6 +117,17 @@
+@@ -108,6 +119,17 @@
      return (struct fat_mount *)mp->m_data;
  }
  
@@ -71,7 +73,7 @@
  static int
  fat_sector_get(struct fat_mount *fmp, unsigned sector, struct buf **bpp,
      unsigned char **datap)
-@@ -119,7 +139,7 @@
+@@ -119,7 +141,7 @@
      if (fmp == 0 || bpp == 0 || datap == 0 ||
          sector >= fmp->fm_volume.fv_total_sectors)
          return EIO;
@@ -80,7 +82,7 @@
      if ((bp->b_flags & B_ERROR) != 0) {
          brelse(bp);
          return EIO;
-@@ -128,21 +148,20 @@
+@@ -128,21 +150,20 @@
          brelse(bp);
          return EIO;
      }
@@ -104,7 +106,7 @@
  
      if (bp == 0)
          return EINVAL;
-@@ -150,9 +169,7 @@
+@@ -150,9 +171,7 @@
          brelse(bp);
          return EROFS;
      }
@@ -115,7 +117,34 @@
  }
  
  static int
-@@ -421,6 +438,7 @@
+@@ -257,6 +276,13 @@
+     if (fmp == 0 || fmp->fm_read_only ||
+         !fat_cluster_valid(&fmp->fm_volume, cluster))
+         return fmp != 0 && fmp->fm_read_only ? EROFS : EINVAL;
++    /* Invalidate the primary count before the first FAT change after sync. */
++    if (fmp->fm_info && !fmp->fm_info_dirty) {
++        error = write_info(fmp, fmp->fm_info, FSI_UNKNOWN);
++        if (error)
++            return error;
++        fmp->fm_info_dirty = 1;
++    }
+     if (fmp->fm_volume.fv_fat_mirrored) {
+         first = 0;
+         count = fmp->fm_volume.fv_fat_count;
+@@ -266,8 +292,11 @@
+     }
+     for (i = 0; i < count; ++i) {
+         error = fat_cluster_write_copy(fmp, first + i, cluster, value);
+-        if (error)
++        if (error) {
++            /* A partial update can leave the in-memory count inaccurate. */
++            fmp->fm_info = 0;
+             return error;
++        }
+     }
+     return 0;
+ }
+@@ -421,6 +450,7 @@
      return (unsigned)data[0] | ((unsigned)data[1] << 8);
  }
  
@@ -123,7 +152,7 @@
  static time_t
  fat_timestamp(unsigned date, unsigned clock)
  {
-@@ -450,6 +468,7 @@
+@@ -450,6 +480,7 @@
      return seconds + adjustment;
  }
  
@@ -131,7 +160,7 @@
  static void
  fat_lfn_store(struct fat_lfn *lfn, const unsigned char *entry,
      unsigned ordinal)
-@@ -517,6 +536,13 @@
+@@ -517,6 +548,13 @@
              return EINVAL;
          name[length++] = (char)(0xc0u | (value >> 6));
          name[length++] = (char)(0x80u | (value & 0x3fu));
@@ -145,7 +174,7 @@
      } else {
          if (value >= 0xd800u && value <= 0xdfffu)
              return EINVAL;
-@@ -546,7 +572,12 @@
+@@ -546,7 +584,12 @@
          value = lfn->fl_chars[i];
          if (value == 0 || value == 0xffffu)
              break;
@@ -159,7 +188,7 @@
              return EINVAL;
      }
      if (length == 0)
-@@ -563,7 +594,7 @@
+@@ -563,7 +606,7 @@
      struct buf *bp;
      unsigned char *data;
      const unsigned char *entry;
@@ -168,7 +197,7 @@
      unsigned length;
      unsigned slot;
      int error;
-@@ -583,6 +614,8 @@
+@@ -583,6 +626,8 @@
          }
          if (entry[11] == FAT_ATTR_LONG_NAME) {
              fat_lfn_add(lfn, entry);
@@ -177,7 +206,7 @@
              continue;
          }
          if (!fat_dirent_is_visible(entry)) {
-@@ -590,7 +623,8 @@
+@@ -590,7 +635,8 @@
              continue;
          }
          if (fat_lfn_name(lfn, entry, name, &length) != 0) {
@@ -187,7 +216,7 @@
              if (error < 0) {
                  fat_lfn_reset(lfn);
                  continue;
-@@ -610,7 +644,7 @@
+@@ -610,7 +656,7 @@
  fat_scan_directory(struct fat_mount *fmp, ino_t ino, fat_scan_fn callback,
      void *arg)
  {
@@ -196,7 +225,7 @@
      unsigned cluster;
      unsigned sector;
      unsigned next;
-@@ -619,12 +653,12 @@
+@@ -619,12 +665,12 @@
      int ended;
      int error;
  
@@ -211,7 +240,7 @@
                  callback, arg, &ended);
              if (error || ended)
                  return error;
-@@ -642,7 +676,7 @@
+@@ -642,7 +688,7 @@
              return EIO;
          sector = fat_cluster_first_sector(&fmp->fm_volume, cluster);
          for (i = 0; i < fmp->fm_volume.fv_sectors_per_cluster; ++i) {
@@ -220,7 +249,7 @@
                  callback, arg, &ended);
              if (error || ended)
                  return error;
-@@ -716,6 +750,11 @@
+@@ -716,6 +762,11 @@
      if (ip->i_size < 0 ||
          (unsigned long long)ip->i_size > 0xffffffffULL)
          return EFBIG;
@@ -232,7 +261,7 @@
      error = fat_file_location(ip->i_number, &sector, &slot);
      if (error)
          return error;
-@@ -1229,6 +1268,7 @@
+@@ -1229,6 +1280,7 @@
      return 0;
  }
  
@@ -240,7 +269,7 @@
  static int
  fat_pad_dirblock(struct fat_dir_build *build, unsigned count)
  {
-@@ -1482,6 +1522,7 @@
+@@ -1482,6 +1534,7 @@
      return 0;
  }
  
@@ -248,7 +277,7 @@
  static int
  fat_read_file(struct inode *ip, struct uio *uio)
  {
-@@ -1533,7 +1574,7 @@
+@@ -1533,7 +1586,7 @@
          error = fat_sector_get(fmp, sector, &bp, &data);
          if (error)
              return error;
@@ -257,7 +286,7 @@
          brelse(bp);
          if (error)
              return error;
-@@ -1608,21 +1649,19 @@
+@@ -1608,21 +1661,19 @@
          sector = fat_cluster_first_sector(&fmp->fm_volume, cluster) +
              within / FAT_SECTOR_SIZE;
          offset = within & (FAT_SECTOR_SIZE - 1u);
@@ -284,7 +313,7 @@
          if (error) {
              brelse(bp);
              break;
-@@ -1772,6 +1811,7 @@
+@@ -1772,6 +1823,7 @@
      return fat_chain_free(fmp, tail);
  }
  
@@ -292,7 +321,7 @@
  static int
  fat_rwip(struct inode *ip, struct uio *uio, int ioflag)
  {
-@@ -2226,3 +2266,4 @@
+@@ -2226,3 +2278,4 @@
      fat_namematch,
      VFSOPS_BLOCK_DEVICE,
  };

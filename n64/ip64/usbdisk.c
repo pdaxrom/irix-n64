@@ -7,6 +7,7 @@
 #include <sys/conf.h>
 #include <sys/buf.h>
 #include <sys/errno.h>
+#include <sys/file.h>
 #include <sys/hwgraph.h>
 #include <sys/kmem.h>
 #include <sys/sema.h>
@@ -15,6 +16,7 @@
 #include <disk/disk.h>
 #include <disk/disk.c> /* ReBSD partition discovery on the USB service thread */
 #include "cart.h"
+#include "diskio.h"
 
 extern void flush_cache(void);
 int ipumdevflag = D_MP;
@@ -25,12 +27,15 @@ static struct disk_attach_args media;
 struct slice {
     dev_t block, raw;
     unsigned start, count;
+    unsigned char block_open, raw_open, raw_writer;
     char name[12];
 };
 static struct slice slices[1 + DISK_PARTITIONS];
 static vertex_hdl_t diskdir, rawdir;
 static lock_t qlock;
-static sv_t work;
+static sv_t work, rescanned;
+static dev_t rescan = NODEV;
+static int scan_error, changed;
 static buf_t *head, *tail;
 
 void
@@ -38,6 +43,7 @@ ipum_queue_init(void)
 {
     spinlock_init(&qlock, "umass");
     sv_init(&work, SV_DEFAULT, "umass");
+    sv_init(&rescanned, SV_DEFAULT, "uscan");
 }
 
 static void
@@ -65,31 +71,26 @@ add_slice(unsigned i, unsigned start, unsigned count)
     p->block = vhdl_to_dev(b);
     p->raw = vhdl_to_dev(r);
     p->start = start;
+    p->block_open = p->raw_open = p->raw_writer = 0;
     p->count = count;
     return 0;
 }
 
-int
-disk_attach(const struct disk_attach_args *args, unsigned *handle)
+static int
+discover(const struct disk_attach_args *args, int initial)
 {
     struct disk_softc *sc;
     disk_sector_t start, count;
     unsigned i;
-    int s;
-    if (media.da_arg || !args->da_sector_count || args->da_sector_size != BBSIZE ||
-        args->da_sector_count > 0xffffffffu)
-        return ENXIO;
-    if (!diskdir && hwgraph_path_add(hwgraph_root, "disk", &diskdir) != GRAPH_SUCCESS)
-        return ENXIO;
-    if (!rawdir && hwgraph_path_add(hwgraph_root, "rdisk", &rawdir) != GRAPH_SUCCESS)
-        return ENXIO;
+    int error = 0;
     /* Run discovery directly on the backend. Waiting on the IRIX strategy
      * queue here would wait for the very thread executing this callback. */
     sc = kmem_zalloc(sizeof(*sc), KM_SLEEP);
     sc->ds_ops = args->da_ops;
     sc->ds_arg = args->da_arg;
     sc->ds_sector_count = args->da_sector_count;
-    if (disk_revalidate(sc) || add_slice(0, 0, (unsigned)sc->ds_sector_count)) {
+    if (disk_revalidate(sc) ||
+        (initial && add_slice(0, 0, (unsigned)sc->ds_sector_count))) {
         kmem_free(sc, sizeof(*sc));
         return EIO;
     }
@@ -98,6 +99,7 @@ disk_attach(const struct disk_attach_args *args, unsigned *handle)
                               &start, &count) || !start) continue;
         if (add_slice(i, (unsigned)start, (unsigned)count)) {
             printf("umass: cannot register partition %u\n", i);
+            error = ENXIO;
             continue;
         }
         printf("umass: %s %s start=%u sectors=%u\n", slices[i].name,
@@ -106,13 +108,41 @@ disk_attach(const struct disk_attach_args *args, unsigned *handle)
             (unsigned)start, (unsigned)count);
     }
     kmem_free(sc, sizeof(*sc));
+    return error;
+}
+
+int
+disk_attach(const struct disk_attach_args *args, unsigned *handle)
+{
+    int s;
+    if (media.da_arg || !args->da_sector_count || args->da_sector_size != BBSIZE ||
+        args->da_sector_count > 0xffffffffu)
+        return ENXIO;
+    if (!diskdir && hwgraph_path_add(hwgraph_root, "disk", &diskdir) != GRAPH_SUCCESS)
+        return ENXIO;
+    if (!rawdir && hwgraph_path_add(hwgraph_root, "rdisk", &rawdir) != GRAPH_SUCCESS)
+        return ENXIO;
+    if (discover(args, 1) && !slices[0].count) return EIO;
     s = mutex_spinlock(&qlock);
+    changed = 0;
     media = *args;
     *handle = slices[0].block;
     mutex_spinunlock(&qlock, s);
     printf("umass: /hw/disk/usb0 /hw/rdisk/usb0 sectors=%u bytes=%u\n",
            (unsigned)args->da_sector_count, args->da_sector_size);
     return 0;
+}
+
+static void
+remove_slices(struct slice *p)
+{
+    for (; p <= slices + DISK_PARTITIONS; ++p) {
+        if (!p->count) continue;
+        binval(p->block);
+        remove_node(diskdir, dev_to_vhdl(p->block), p->name);
+        remove_node(rawdir, dev_to_vhdl(p->raw), p->name);
+        p->count = 0;
+    }
 }
 
 static void
@@ -127,11 +157,15 @@ void
 disk_detach(unsigned handle, void *arg)
 {
     buf_t *bp, *next;
-    struct slice *p;
     int s;
     if (arg != media.da_arg || handle != slices[0].block) return;
     s = mutex_spinlock(&qlock);
     media.da_arg = 0;
+    if (rescan != NODEV) {
+        scan_error = ENXIO;
+        rescan = NODEV;
+        sv_signal(&rescanned);
+    }
     bp = head;
     head = tail = 0;
     mutex_spinunlock(&qlock, s);
@@ -142,13 +176,7 @@ disk_detach(unsigned handle, void *arg)
         bp->av_forw = 0;
         complete(bp, ENXIO);
     }
-    for (p = slices; p <= slices + DISK_PARTITIONS; ++p) {
-        if (!p->count) continue;
-        binval(p->block);
-        remove_node(diskdir, dev_to_vhdl(p->block), p->name);
-        remove_node(rawdir, dev_to_vhdl(p->raw), p->name);
-        p->count = 0;
-    }
+    remove_slices(slices);
 }
 
 static struct slice *
@@ -171,10 +199,76 @@ blocks(dev_t dev)
 int
 ipumopen(dev_t *dev, int flags, int otype, cred_t *cred)
 {
-    return blocks(*dev) ? 0 : ENXIO;
+    struct slice *p, *q;
+    int raw, writer, error = 0;
+    int s = mutex_spinlock(&qlock);
+    p = region(*dev);
+    if (!p) { error = ENXIO; goto out; }
+    raw = *dev == p->raw;
+    writer = raw && (flags & FWRITE);
+    /* specfs closes each vertex on its last close, including mounts and
+     * swap. Keep the block cache and raw writers mutually exclusive. */
+    if (p != slices && changed) { error = EBUSY; goto out; }
+    for (q = slices; q <= slices + DISK_PARTITIONS; ++q) {
+        if (!q->count || p->start >= q->start + q->count ||
+            q->start >= p->start + p->count) continue;
+        if ((writer && (q->block_open || (p == slices && q != p && q->raw_open))) ||
+            (q->raw_writer && (!raw || writer || (q == slices && q != p)))) {
+            error = EBUSY;
+            goto out;
+        }
+    }
+    if (!raw) p->block_open = 1;
+    else {
+        p->raw_open = 1;
+        if (writer) p->raw_writer = 1;
+    }
+out:
+    mutex_spinunlock(&qlock, s);
+    return error;
 }
 
-int ipumclose(dev_t dev, int flags, int otype, cred_t *cred) { return 0; }
+int
+ipumclose(dev_t dev, int flags, int otype, cred_t *cred)
+{
+    int s = mutex_spinlock(&qlock);
+    struct slice *p = region(dev);
+    if (p) {
+        if (dev == p->raw) p->raw_open = p->raw_writer = 0;
+        else p->block_open = 0;
+    }
+    mutex_spinunlock(&qlock, s);
+    return 0;
+}
+
+int
+ipumioctl(dev_t dev, int cmd, void *arg, int flags, cred_t *cr, int *rval)
+{
+    struct ip64_diskinfo info;
+    int s = mutex_spinlock(&qlock);
+    struct slice *p = region(dev);
+    int error = 0;
+    if (!p || dev != p->raw) error = ENXIO;
+    else if (cmd == IP64_DISK_INFO) {
+        info.start = p->start;
+        info.count = p->count;
+        mutex_spinunlock(&qlock, s);
+        return copyout(&info, arg, sizeof(info)) ? EFAULT : 0;
+    } else if (cmd != IP64_DISK_RESCAN) error = ENOTTY;
+    else if (p != slices || !(flags & FWRITE)) error = EINVAL;
+    else if (rescan != NODEV) error = EBUSY;
+    else if (changed) {
+        rescan = dev;
+        sv_signal(&work);
+        while (rescan == dev) {
+            sv_wait(&rescanned, PZERO, &qlock, s);
+            s = mutex_spinlock(&qlock);
+        }
+        error = scan_error;
+    }
+    mutex_spinunlock(&qlock, s);
+    return error;
+}
 
 int
 ipumsize(dev_t dev)
@@ -240,6 +334,18 @@ ipum_service(void)
     char *data;
 
     s = mutex_spinlock(&qlock);
+    if (rescan != NODEV) {
+        mutex_spinunlock(&qlock, s);
+        remove_slices(slices + 1);
+        error = discover(&media, 0);
+        s = mutex_spinlock(&qlock);
+        if (!error) changed = 0;
+        scan_error = error;
+        rescan = NODEV;
+        mutex_spinunlock(&qlock, s);
+        sv_signal(&rescanned);
+        return;
+    }
     bp = head;
     if (!bp) {
         wait.tv_sec = 0;
@@ -268,6 +374,9 @@ ipum_service(void)
         if (bp->b_flags & B_READ)
             error = media.da_ops->dbo_read(media.da_arg, lba, count, data);
         else {
+            /* Never reopen old partition offsets after a whole-disk edit,
+             * even if the editor exits before requesting a rescan. */
+            if (bp->b_edev == slices[0].raw) changed = 1;
             error = media.da_ops->dbo_write(media.da_arg, lba, count, data);
             if (!error) error = media.da_ops->dbo_flush(media.da_arg);
         }

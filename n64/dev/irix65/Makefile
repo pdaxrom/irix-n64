@@ -46,6 +46,7 @@ include $(P)/libm.mk
 include $(P)/commands.mk
 include $(P)/terminfo.mk
 include $(P)/link.mk
+include $(P)/disk/tools.mk
 
 # These programs also serve smaller images that have a different libc.
 # Keep both the object tree and the header selection local to this image.
@@ -159,6 +160,7 @@ verify:
 	    test "$$("$(EFSCAT)" "$(EFS)" "$$1")" = "$$2" || { echo "Bad link at $$1" >&2; exit 1; }; \
 	}; \
 	check_file /unix "$(KERNEL)"; \
+	for p in mkfs fsck; do check_file "/sbin/$$p" "$(P)/disk/$$p"; done; \
 	for p in $(PROGRAMS); do \
 	    case $$p in \
 	        ftp|head) path=/usr/bsd/$$p;; \
