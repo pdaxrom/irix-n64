@@ -74,12 +74,13 @@ change, rename and delete files, including files created by other users.
 FAT stores no Unix ownership or mode bits. The driver reports owner and
 group 0, directories as `0777` and files as `0666` by default.
 
-IRIX `cp` tries to apply the source mode with `chmod` when it creates a
-file. The FAT driver returns `EOPNOTSUPP` for a per-file mode change.
-If `cp` reports `Cannot change target mode`, check the copy with `cmp`.
-The destination retains the mount permissions and may be more widely
-readable or writable than the source. Choose the mount mask before
-copying private files.
+The [source-built IRIX 6.5 cp](../dev/irix65/mv.patch) passes the source
+mode to `creat`, as ReBSD does. Ordinary `cp` and `cp -r` work on both FAT
+variants. The destination uses the mount permissions and may be more
+widely accessible than the source. Choose the mount mask before copying
+private files. Use EFS to preserve Unix permissions. An explicit
+`chmod` on FAT returns `EOPNOTSUPP` and `cp -p` can report metadata
+errors even if the data was copied. Check file contents with `cmp`.
 
 Use `-o` to set the owner, group and permission mask for the entire
 volume. Use decimal IDs and an octal mask. For example, on an unmounted
@@ -114,6 +115,11 @@ the whole disk or a partition containing files to this command.
 swap -a -p 1 /hw/disk/usb0p3
 swap -l
 ```
+
+The source-built IRIX 6.5 `swap` uses `libdisk` to check for overlapping
+partitions. [The library](../dev/irix65/mountinfo.patch) first asks the
+kernel whether the XLV volume manager is available. This avoids allocating
+nearly 6 MiB of XLV buffers on IP64 before the new swap device is active.
 
 The example adds 8192 blocks of 512 bytes. The IRIX pager addresses the
 partition directly. No EFS file or mount point is needed.

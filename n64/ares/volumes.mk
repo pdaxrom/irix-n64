@@ -53,11 +53,17 @@ usbh-shell: $(VOL)/gpt.img $(VOL)/fsck.fat $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAG
 	@set -eu; dir=$(VOL)/$(ARES_IMAGE)-shell; mkdir -p $$dir; \
 	log=$(B)/$(ARES_IMAGE)-$@; \
 	$(LOGIN_ENV) IP64_INITSTATE=2 IP64_USBMODE=host IP64_STICK=shell \
+	    $(if $(filter 1,$(IRIX65)),,IP64_LEGACY_TOOLS=1) \
 	    IP64_VOLUME_IMAGE=$< IP64_VOLUME_OUTPUT=$$dir \
 	    $(B)/ip64 "$(PIF)" $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin U $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -14 $$log.log; tail -4 $$log.trace; exit 1; }; \
-	for line in user FAT-MASK-OK IRIX16 IRIX32 IP64-USB ARES-DONE; do grep -q "^$$line" $$log.log; done; \
+	for line in user FAT-CP-OK FAT-MASK-OK IRIX16 IRIX32 IP64-USB ARES-DONE; do grep -q "^$$line" $$log.log; done; \
+	if grep -F 'Cannot change target mode' $$log.log; then exit 1; fi; \
+	grep -q '^-rwxr-x--- .* /var/new' $$log.log; \
+	grep -q '^-rw------- .* /var/existing' $$log.log; \
+	grep -q '^-rwxr-x--x .* /var/copy' $$log.log; \
+	grep -q '^dr-xr-xr-x .* /var/dircopy' $$log.log; \
 	grep -q '^drwx------ .*user .* /var/b/upload' $$log.log; \
 	$(VOL)/fsck.fat -n $$dir/fat16; $(VOL)/fsck.fat -n $$dir/fat32; \
 	$(EFSCAT) $$dir/efs /irix.txt | grep -qx IP64-USB; \
-	echo "PASS ares SDK shell mount, umount, swap, USB replug and file reads"
+	echo "PASS ares SDK shell FAT copies, EFS modes, swap and USB replug"

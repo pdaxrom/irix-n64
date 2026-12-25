@@ -1,0 +1,133 @@
+diff --git a/mv.c b/mv.c
+--- a/mv.c
++++ b/mv.c
+@@ -438,7 +438,7 @@
+ 	register int c, i, ovrwrt = 0;
+ 	char *sp;
+ 	int sourceexists, targetexists;
+-	int from, to,     oflg;
++	int from, to, retry;
+ 	int ct, wc, wc_b4;
+ 	struct utimbuf times;
+ 	struct stat64 s1, s2, s3;
+@@ -1030,11 +1030,8 @@
+ 			}
+ 		}
+ 	}
+-	/*
+-	 * Save a flag to indicate target existed.
+-	 */
+-	if(!mve && !pflag)
+-		oflg = access(target, F_OK|EFF_ONLY_OK);
++	/* Only -f needs to know whether a failed creat can be retried. */
++	retry = fflag && ISREG(s1) && access(target, F_OK|EFF_ONLY_OK) == 0;
+ 	/*
+ 	 * Attempt to create a target.
+ 	 */
+@@ -1045,10 +1042,12 @@
+ 		 */
+ 		(void)unlink(target);
+ 	}
++	/* creat applies the umask to new files and leaves existing modes alone. */
++	newmode = FMODE(s1) & MODEBITS;
+ again:
+-	if ((to = creat(target, 0666)) < 0) 
++	if ((to = creat(target, newmode)) < 0)
+ 	{
+-		if(!oflg && fflag && ISREG(s1))
++		if (retry)
+ 		{
+ 			if(unlink(target) < 0)
+ 			{
+@@ -1058,7 +1057,7 @@
+ 				  target);
+ 				return(1);
+ 			}
+-			oflg = 1;
++			retry = 0;
+ 			goto again;
+ 		}
+ 		else
+@@ -1112,21 +1111,8 @@
+ 	}
+ #endif
+ 
+-	/*
+-	 * If we created a target, or are mv'ing,
+-	 * set target permissions to the source
+-	 * before any copying so that any partially copied
+-	 * file will have the source's permissions (at most)
+-	 * or umask permissions whichever is the most restrictive.
+-	 */
+-
+-	if (oflg || mve || pflag) {
+-		newmode = FMODE(s1);
+-		if (cpy && oflg && !pflag) {
+-			mode_t mask = umask(0);
+-			umask(mask);
+-			newmode &= ~mask;
+-		}
++	/* Only mv and cp -p must override the creation mode. */
++	if (mve || pflag) {
+ 		if(chmod(target, newmode)<0)
+ 			_sgi_nl_error(SGINL_SYSERR2, cmd_label,
+ 			    gettxt(_SGI_DMMX_xpg_mv_chmod,
+@@ -1405,9 +1391,8 @@
+ 			    target, FUSER(s1), FGROUP(s1));
+ 			newmode &= ~(S_ISUID|S_ISGID);
+ 		}
+-	}
+-	if (oflg || mve || pflag)
+ 		chmod(target, newmode);	/* Do this now: chown strips S_ISUID/S_ISGID */
++	}
+ 	return(0);
+ }
+ 
+@@ -1454,7 +1439,8 @@
+ 	register dirent64_t *dp;
+ 	int errs = 0;
+ 	struct stat64 t_sbuf, f_sbuf;
+-	int made_dir = 0;
++	int fixmode = 0;
++	mode_t dmode;
+ 	char fromname[MAXPATHLEN+1];
+ 
+ 	fold = opendir(from);
+@@ -1468,11 +1454,13 @@
+ 		umask(mask);
+ 		if(pflag)
+ 			mask=0;
+-		made_dir = 1;
+ 		FMODE(f_sbuf) = 0;
+ 		if (stat64(from, &f_sbuf) < 0)
+ 			Error1(from);
+-		if (mkdir(to, FMODE(f_sbuf)&(~mask)|S_IRWXU) < 0) {
++		dmode = FMODE(f_sbuf) & MODEBITS & ~mask;
++		/* Request temporary owner access while filling the directory. */
++		fixmode = pflag || (dmode & S_IRWXU) != S_IRWXU;
++		if (mkdir(to, dmode | S_IRWXU) < 0) {
+ 			Error1(to);
+ 			closedir(fold);
+ 			return(1);
+@@ -1485,16 +1473,14 @@
+ 		dp = readdir64(fold);
+ 		if (dp == NULL) {
+ 			closedir(fold);
+-			if (made_dir) {
+-				mode_t mask = umask(0);
+-				umask(mask);
+-				if(pflag)
+-					mask=0;
+-				if (chmod(to, FMODE(f_sbuf)&(~mask)) < 0) {
++			if (fixmode) {
++				/* Only -p requires a filesystem with per-file modes. */
++				if (chmod(to, dmode) < 0 &&
++				    (pflag || errno != EOPNOTSUPP)) {
+ 					_sgi_nl_error(SGINL_SYSERR2, cmd_label,
+ 					    gettxt(_SGI_DMMX_xpg_mv_chmod,
+ 					    "%s: Cannot change target mode to (%o)"),
+-					    to, FMODE(f_sbuf)&(~mask));
++					    to, dmode);
+ 					errs++;
+ 				} else if (pflag) {
+ 					if(utime(to, timep) < 0)

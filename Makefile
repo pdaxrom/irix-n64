@@ -496,6 +496,8 @@ $(KITS):
 IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
 check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(USBH_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(OUT)/usb-test/root.proto $(PROCLAIM_SRC)/.stage
+	git apply --check --whitespace=error --directory=orig/eoe/cmd/mv n64/dev/irix65/mv.patch
+	git apply --check --whitespace=error --directory=orig/eoe/lib/libdisk/src n64/dev/irix65/mountinfo.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd/telnetd n64/user/telnetd.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/bsd n64/user/w.patch

@@ -196,9 +196,18 @@ The host checks both exported FAT volumes with `fsck.fat -n` and reads
 
 The second target logs into the multiuser SDK image over UART. It uses
 the [default and private mounts](../ip64/usb-storage.md#fat-permissions-and-rename)
-on GPT, runs `mkdir` and `mv` as `user`, lists USB swap alongside zram
-and checks file contents after reconnect. Its log is
+on GPT. As `user` it runs `mkdir`, `mv`, `cp` to FAT32 and `cp -r` from
+FAT32 to FAT16. It rejects mode warnings even when `cp` exits successfully
+and compares both copies after reconnect. On EFS it checks the creation
+mask, overwriting an existing file, `cp -p` and restoration of a read-only
+directory's mode. It adds USB swap after copying, lists it alongside zram
+and removes it before disconnecting. See
 `out/ip64-ares/irix-dev65-usbh-shell.log` with `IRIX65=1`.
+
+The legacy 6.2 test uses a prebuilt `cp` and copies the file into a
+directory created with `mkdir`. Its prebuilt `swap` expects SGI disks in
+`/dev/rdsk`. Only this test uses `-i` to skip the overlap check on the
+emulator's dedicated swap partition. The 6.5 test runs the normal check.
 
 ### USB control transfers
 

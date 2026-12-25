@@ -58,6 +58,7 @@ struct USBStick {
   // Run the installed administration tools from the SDK root. Each
   // command finishes before the next line is entered on the guest UART.
   std::string shell(unsigned step) {
+    static const bool legacy = std::getenv("IP64_LEGACY_TOOLS") != nullptr;
     static const char* commands[] = {
       "mkdir /var/a /var/b /var/c",
       "mount -t fat /hw/disk/usb0p1 /var/a && mount -t fat -o uid=100,gid=100,umask=077 /hw/disk/usb0p4 /var/b",
@@ -65,14 +66,26 @@ struct USBStick {
       "su user -c 'whoami && mkdir /var/a/upload /var/b/upload && echo IRIX32 >/var/a/tmp && echo IRIX16 >/var/b/tmp'",
       "su user -c 'mv /var/a/tmp \"/var/a/upload/Long file name.txt\" && mv /var/b/tmp \"/var/b/upload/Long file name.txt\"'",
       "ls -ld /var/a/upload /var/b/upload",
+      "su user -c 'cp /etc/sys_id \"/var/a/upload/IRIX data.bin\"'",
+      // The prebuilt 6.2 cp requires chmod on newly copied directories.
+      legacy ? "su user -c 'mkdir /var/b/tree && cp \"/var/a/upload/IRIX data.bin\" /var/b/tree'" :
+               "su user -c 'cp -r /var/a/upload /var/b/tree'",
+      "echo mode >/var/src && chmod 751 /var/src && (umask 027 && cp /var/src /var/new) && ls -l /var/new",
+      "echo old >/var/existing && chmod 600 /var/existing && cp /var/src /var/existing && ls -l /var/existing",
+      "(umask 077 && cp -p /var/src /var/copy) && ls -l /var/copy && cmp /var/src /var/existing",
+      "mkdir /var/d && chmod 555 /var/d && cp -r /var/d /var/dircopy && ls -ld /var/dircopy",
       "umount /var/b && mount -t fat -o umask=022 /hw/disk/usb0p4 /var/b",
       "su user -c 'test -r /var/b/upload && test ! -w /var/b/upload && echo FAT-MASK-OK'",
       "echo IP64-USB >/var/c/irix.txt && sync",
       "umount /var/a && umount /var/b && umount /var/c",
-      "swap -a -p 1 /hw/disk/usb0p3 && swap -l && swap -d /hw/disk/usb0p3",
+      // Only the disposable test disk has a known, disjoint swap partition.
+      // The 6.2 binary expects SGI /dev/rdsk for its overlap check.
+      legacy ? "swap -a -i -p 1 /hw/disk/usb0p3" : "swap -a -p 1 /hw/disk/usb0p3",
+      "swap -l && swap -d /hw/disk/usb0p3",
       "echo UMASS-REPLUG && sleep 2",
       "mount -r -t fat /hw/disk/usb0p1 /var/a && mount -r -t fat /hw/disk/usb0p4 /var/b",
       "mount -r -t efs /hw/disk/usb0p2 /var/c",
+      "cmp /etc/sys_id '/var/a/upload/IRIX data.bin' && cmp /etc/sys_id '/var/b/tree/IRIX data.bin' && echo FAT-CP-OK",
       "cat '/var/a/upload/Long file name.txt' '/var/b/upload/Long file name.txt' /var/c/irix.txt",
       "umount /var/a && umount /var/b && umount /var/c && cat /etc/mtab && echo ARES-DONE"
     };

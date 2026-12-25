@@ -1,0 +1,47 @@
+diff --git a/mountinfo.c b/mountinfo.c
+--- a/mountinfo.c
++++ b/mountinfo.c
+@@ -2338,13 +2338,17 @@
+     xlv_tab_plex_t          *plex;
+     xlv_tab_subvol_t        *subvol;
+ 
+-    subvol = malloc(sizeof(xlv_tab_subvol_t));
+-    bzero(subvol, sizeof(xlv_tab_subvol_t));
++    subvol = calloc(1, sizeof(*subvol));
++    if (subvol == NULL)
++	return NULL;
+     plexsize = sizeof(xlv_tab_plex_t) +
+       (sizeof(xlv_tab_vol_elmnt_t) * (XLV_MAX_VE_PER_PLEX-1));
+     for ( i = 0; i < XLV_MAX_PLEXES; i ++ ) {
+-	plex = malloc( plexsize );
+-	bzero(plex, plexsize );
++	plex = calloc(1, plexsize);
++	if (plex == NULL) {
++	    xlv_free_subvol_space(subvol);
++	    return NULL;
++	}
+ 	plex->max_vol_elmnts = XLV_MAX_VE_PER_PLEX;
+ 	subvol->plex[i] = plex;
+     }
+@@ -2633,17 +2637,15 @@
+     dev_t dev;
+     uint_t uustatus;
+ 
++    /* Probe XLV before allocating the maximum-size volume description. */
++    if (syssgi(SGI_XLV_ATTR_CURSOR, &cursor) < 0)
++	return(0);
++
+     if ((vol = xlv_get_vol_space()) == NULL) {
+ 	fprintf(stderr, "mnt_check_xlv_claims(): can't malloc()\n");
+ 	exit(1);
+     }
+ 
+-    if (0 > syssgi(SGI_XLV_ATTR_CURSOR, &cursor)) {
+-	/* no xlv_cursor -> no xlv vols */
+-	/* actually xlv not loaded? */
+-	return(0);
+-    }
+-
+     req.attr = XLV_ATTR_VOL;
+     req.ar_vp = vol;
+ 

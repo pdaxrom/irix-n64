@@ -71,13 +71,19 @@ $(B)/diff/%.o: EXTRA := -Dsparc
 $(B)/make/%.o: EXTRA := -DMKDEBUG -DOLDVPATH -I$(C)/make
 $(B)/sh/%.o: EXTRA := -DACCT
 
-# The original n32 command passes a 64-bit off_t to printf("%lld").
+PATCHED_C := $(B)/mv/mv.c $(B)/swap/swap.c $(B)/libdisk/src/mountinfo.c
+$(B)/mv/mv.c: $(C)/mv/mv.c $(P)/mv.patch
+# The original n32 swap command passes a 64-bit off_t to printf("%lld").
 $(B)/swap/swap.c: $(C)/swap/swap.c $(P)/swap.patch
+$(B)/libdisk/src/mountinfo.c: $(L)/libdisk/src/mountinfo.c $(P)/mountinfo.patch
+$(PATCHED_C):
 	@mkdir -p $(@D)
 	install -m 644 $< $@
-	git apply --directory=$(@D) --whitespace=error $(P)/swap.patch
-$(B)/swap/swap.o: $(B)/swap/swap.c $(P)/Makefile $(MSG) | setup
-	$(ICC) $(ICCFLAGS) -c $< -o $@
+	git apply --directory=$(@D) --whitespace=error $(filter %.patch,$^)
+$(PATCHED_C:.c=.o): $(B)/%.o: $(B)/%.c $(P)/Makefile $(MSG) | setup
+	$(ICC) $(ICCFLAGS) $(EXTRA) -c $< -o $@
+$(B)/libdisk/src/mountinfo.o: $(P)/libraries.mk $(D)/include/libc_synonyms.h
+$(B)/libdisk/src/mountinfo.o: EXTRA := -I$(INC)
 
 # byacc's skeleton includes stdlib.h after the grammar actions. Make its
 # declarations visible before expr uses malloc, free and exit.
