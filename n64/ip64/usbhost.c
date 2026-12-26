@@ -1,6 +1,6 @@
 /*
  * IP64 host controller for the ReBSD USB core and hub driver. A single
- * IRIX service thread owns all pipes and runs deferred exploration and
+ * IRIX service thread owns all pipes and handles exploration, HID,
  * disk and network I/O. Only short register sequences run with PI masked.
  */
 #include <sys/types.h>
@@ -73,10 +73,15 @@
 #define ACK_REC         0x40000000u
 
 extern usb_error_t ipnet_register(struct usb_core *);
+extern usb_error_t iphid_register(struct usb_core *);
+extern int iphid_inventory(inventory_t *);
+extern int iphid_ticks(int);
 extern int ipnet_service(void);
 extern struct usb_pipe *ipnet_rx_pipe, *ipnet_tx_pipe;
 
-#if USB_MAX_HUBS > 15
+/* Hubs and HID interfaces share the controller's periodic IN slots. */
+#define PERIODIC_SLOTS 15
+#if USB_MAX_HUBS > PERIODIC_SLOTS
 #error RP2040 supports fifteen periodic endpoints
 #endif
 
@@ -92,7 +97,7 @@ static struct {
     struct usb_bus bus;
     struct usb_root_hub root;
     unsigned speed, change, notify, sie;
-    struct periodic intr[USB_MAX_HUBS + 1]; /* hardware slots start at 1 */
+    struct periodic intr[PERIODIC_SLOTS + 1]; /* hardware slots start at 1 */
     unsigned bulk_pid[USB_MAX_PIPES];
 } host;
 
@@ -501,7 +506,7 @@ static unsigned
 pipe_slot(struct usb_pipe *pipe)
 {
     unsigned i;
-    for (i = 1; i <= USB_MAX_HUBS; ++i)
+    for (i = 1; i <= PERIODIC_SLOTS; ++i)
         if (host.intr[i].pipe == pipe) return i;
     return 0;
 }
@@ -612,7 +617,7 @@ poll_bus(struct usb_hcd *hc)
             host.notify = 0;
         return;
     }
-    for (i = 1; i <= USB_MAX_HUBS; ++i) {
+    for (i = 1; i <= PERIODIC_SLOTS; ++i) {
         x = host.intr[i].xfer;
         if (!x || !(ready & IEP_DONE(i))) continue;
         lock_pi();
@@ -725,6 +730,7 @@ ip64_usb_inventory(inventory_t *item)
     struct usb_device *dev;
     unsigned hub, cls, i;
     int s;
+    if (item->inv_type == INV_IP64_HID) return iphid_inventory(item);
     if (item->inv_type != INV_IP64_USB) return 1;
     if (item->inv_unit >= USB_MAX_DEVICES) return 0;
     s = splhi();
@@ -762,6 +768,7 @@ worker(void *arg)
     error = uhub_register(core);
     if (!error) error = umass_register(core);
     if (!error) error = ipnet_register(core);
+    if (!error) error = iphid_register(core);
     if (!error) error = usb_bus_start(core, &host.bus, &host.hcd, sleep_ms, 0);
     if (!error) error = usb_root_hub_start(&host.root, &host.bus, root_event, 0);
     if (error) {
@@ -775,7 +782,7 @@ worker(void *arg)
     for (;;) {
         usb_task_run_pending();
         report_devices(core);
-        ipum_service(ipnet_service());
+        ipum_service(iphid_ticks(ipnet_service()));
         poll_bus(&host.hcd);
     }
 }

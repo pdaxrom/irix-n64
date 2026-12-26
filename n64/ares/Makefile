@@ -184,6 +184,34 @@ DEV = $(if $(filter 1,$(WITH_N64)),$(SDK_DIR),$(DEV_DIR))
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
 LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
 
+.PHONY: hid hid-direct
+hid hid-direct: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
+	@set -eu; umask 077; log=$(B)/$@; \
+	tmp=$$(mktemp -d $(B)/hid.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	$(B)/pack $(EFS) $$tmp/cart.bin; \
+	$(LOGIN_ENV) IP64_INITSTATE=2 IP64_USBMODE=host IP64_STICK=$@ \
+	    $(B)/ip64 "$(PIF)" $(ROM).z64 $$tmp/cart.bin U $(PI_CYCLES) >$$log.log 2>$$log.trace || \
+	    { tail -30 $$log.log; tail $$log.trace; exit 1; }; \
+	tail -28 $$log.log; grep '^USB $@ ' $$log.trace; grep -q '^ARES-DONE' $$log.log; \
+	if test "$@" = hid-direct; then \
+	    grep -q '^USB HID keyboard: device 1 interface 0 (/hw/ukbd0)' $$log.log; \
+	    grep -q '^USB HID mouse: device 1 interface 0 (/hw/umouse0)' $$log.log; \
+	    grep -q '^umouse0: buttons=0x00000001 delta=7,-1 wheel=1 reports=4' $$log.log; \
+	    grep -q '^ukbd0: modifiers=0x00 keys= reports=4' $$log.log; exit 0; \
+	fi; \
+	if grep -q '^HID-FAILED' $$log.log; then exit 1; fi; \
+	grep -q '^USB HID keyboard: device 2 interface 0 (/hw/ukbd0)' $$log.log; \
+	grep -q '^USB HID mouse: device 2 interface 1 (/hw/umouse0)' $$log.log; \
+	grep -q '^USB HID gamepad: device 2 interface 3 (/hw/ugamepad0)' $$log.log; \
+	grep -q '^USB HID mouse: device 2 interface 0 (/hw/umouse0)' $$log.log; \
+	grep -q '^umouse0: buttons=0x00000005 delta=-5,7 wheel=-1 reports=1' $$log.log; \
+	grep -q '^umouse0: buttons=0x00000005 delta=0,0 wheel=0 reports=1' $$log.log; \
+	grep -q '^umouse1: buttons=0x00000002 delta=1,-1 wheel=0 reports=1' $$log.log; \
+	grep -q '^ugamepad0: buttons=0x00000801 hat=2 axes=-20,100,' $$log.log; \
+	grep -q '^HID-PRIVATE' $$log.log; grep -q '^HID-REMOVED' $$log.log; \
+	grep -q '^umouse0: buttons=0x00000001 delta=10,-3 wheel=0 reports=2' $$log.log; \
+	grep -q '^ukbd0: modifiers=0x00 keys= reports=6' $$log.log
+
 .PHONY: audio
 audio: LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_CART_USB=$(CART_USB) \
                    IP64_VIDEO=$(or $(ARES_VIDEO),320x240) IP64_DEPTH=$(or $(ARES_DEPTH),16)

@@ -101,7 +101,7 @@ DEV_INPUTS = $(if $(DEV_SUFFIX),$(MULTI_CONFIG_INPUTS) $(PROCLAIM_SRC)/.stage $(
 DEV_TOOLS = $(NET_TOOLS) $(MULTI_TOOLS) $(TERMINFO_FILES)
 DEV_USER_TOOLS = $(if $(DEV_SUFFIX),$(patsubst $(OUT)/ip64-user/%,$(OUT)/dev/irix65/ip64-user/%,$(DEV_TOOLS)),$(DEV_TOOLS))
 DEV65_GOALS := rootfs65 ares-rootfs65 sdk-rootfs65 sdk-cart-kit65 check-sdk-headers65 ares-sdk65 ares-dev65 ares-libm65
-DEV65_GOALS += audio-test-rootfs ares-audio
+DEV65_GOALS += audio-test-rootfs ares-audio ares-hid
 .PHONY: $(DEV65_GOALS)
 ifeq ($(IRIX65),1)
 DEV_IMAGES += rootfs65
@@ -121,6 +121,9 @@ ares-audio: audio-test-rootfs ares-tools
 	$(MAKE) -f n64/ares/Makefile audio ARES_IMAGE=$(DEV_IMAGE) \
 	    EFS=out/audio/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 DEV65_DIR = $(if $(SYSTEM_ONLY),$(SYSTEM65_DIR),$(SDK_DIR))
+ares-hid: rootfs-test65 ares-tools test-hid
+	$(MAKE) -f n64/ares/Makefile hid hid-direct ARES_IMAGE=$(DEV_IMAGE) \
+	    EFS=$(SYSTEM65_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-rootfs65: rootfs-test65 ares-tools
 	$(MAKE) -f n64/ares/Makefile commands ARES_IMAGE=$(DEV_IMAGE) \
 	    EFS=$(SYSTEM65_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
@@ -265,12 +268,14 @@ $(OUT)/usbecm.c: $(USB_SRC) n64/ip64/usbecm.patch | $(OUT)
 	grep -q 'n64_irq_mask |= 0x0801' $@
 
 USBH_FILES = usb.h usb_desc.h usb_limits.h usbvar.h usbdi.h usb_hcd.h usb_task.h uhub.h \
-             usb_subr.c usb_task.c usb_core.c uhub.c umass.h umassvar.h umass.c umass_bbb.c
+             usb_subr.c usb_task.c usb_core.c uhub.c umass.h umassvar.h umass.c umass_bbb.c usbhid.h
+USBH_INPUT = $(addprefix $(REBSD)/sys/input/,kbd.h kbdmap.c)
 DISK_FILES = $(addprefix $(REBSD)/sys/disk/,disk.h disk.c disk_subr.c)
 FAT_FILES = $(addprefix $(REBSD)/sys/fs/fat/,fat.h fat_vfs.c fat_subr.c)
-$(USBH_STAGE): $(addprefix $(REBSD)/sys/usb/,$(USBH_FILES)) $(DISK_FILES) $(FAT_FILES) \
+$(USBH_STAGE): Makefile $(addprefix $(REBSD)/sys/usb/,$(USBH_FILES)) $(USBH_INPUT) $(DISK_FILES) $(FAT_FILES) \
               n64/ip64/usbdesc.patch n64/ip64/umass.patch n64/ip64/partition.patch n64/ip64/fat.patch | $(OUT)
-	mkdir -p $(@D)/usb $(@D)/disk $(@D)/fs/fat
+	mkdir -p $(@D)/usb $(@D)/disk $(@D)/fs/fat $(@D)/input
+	cp $(USBH_INPUT) $(@D)/input/
 	cp $(addprefix $(REBSD)/sys/usb/,$(USBH_FILES)) $(@D)/usb/
 	cp $(DISK_FILES) $(@D)/disk/
 	cp $(FAT_FILES) $(@D)/fs/fat/
@@ -542,6 +547,12 @@ $(OUT)/usb-host.c: $(OUT)/usbecm.c n64/tests/usb.patch
 	git apply --directory=$(OUT)/usb-test --whitespace=nowarn n64/tests/usb.patch
 	mv $(OUT)/usb-test/usbecm.c $@
 
+.PHONY: test-hid
+test-hid: | $(OUT)
+	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/hid.c \
+	    n64/ip64/hidreport.c -o $(OUT)/test-hid
+	$(OUT)/test-hid
+
 .PHONY: test-varcomp
 test-varcomp: $(RAMCOMP_STAGE)
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -DIP64_VAR_KB=$(DEV_VAR_KB) \
@@ -550,7 +561,7 @@ test-varcomp: $(RAMCOMP_STAGE)
 
 # Recent N64cart checkouts also supply the manager's host-testable SRAM encoder.
 MANAGER_ENV := $(wildcard $(N64CART)/rom/src/core/bootenv.c)
-test-cart: $(OUT)/usb-host.c $(USBH_STAGE) $(OUT)/test-root $(FONT) | $(OUT)
+test-cart: test-hid $(OUT)/usb-host.c $(USBH_STAGE) $(OUT)/test-root $(FONT) | $(OUT)
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 -idirafter "$(dir $(FONT))" n64/tests/video.c -o $(OUT)/test-video
 	$(OUT)/test-video
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/bootenv.c \

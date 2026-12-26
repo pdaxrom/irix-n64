@@ -10,6 +10,8 @@
 #include <sys/uio.h>
 #include <machine/joybus.h>
 #include "ip64invent.h"
+#include "hidinput.h"
+#include "cart.h"
 #include "video.h"
 
 #define PORTS N64_JOYBUS_PORT_COUNT
@@ -32,6 +34,7 @@ ipjb_register(void)
         hwgraph_chmod(v, i / PORTS == KBD ? 0600 : 0444);
         devices[i] = vhdl_to_dev(v);
     }
+    if (ip64_usb_host) iphid_nodes();
     if (!ip64_fb_width) return;
     if (hwgraph_path_add(hwgraph_root, "joybus", &v) != GRAPH_SUCCESS)
         panic("IP64 cannot register Joybus");
@@ -69,7 +72,9 @@ index_of(dev_t dev)
 int
 ipjbopen(dev_t *dev, int flags, int otype, cred_t *cr)
 {
-    return index_of(*dev) < 0 ? ENXIO : 0;
+    if (index_of(*dev) >= 0) return 0;
+    if (iphid_index(*dev) < 0) return ENXIO;
+    return flags & FWRITE ? EACCES : 0;
 }
 
 int ipjbclose(dev_t dev, int flags, int otype, cred_t *cr) { return 0; }
@@ -119,7 +124,7 @@ ipjbread(dev_t dev, uio_t *uio, cred_t *cr)
     union sample data;
     unsigned size;
     int error, i = index_of(dev);
-    if (i < 0) return ENXIO;
+    if (i < 0) return iphid_read(iphid_index(dev), uio);
     if (!uio->uio_resid) return 0;
     error = sample(i, commands[i / PORTS], &data, &size, uio->uio_resid);
     if (error) return error;
@@ -132,7 +137,7 @@ ipjbioctl(dev_t dev, int cmd, void *arg, int flags, cred_t *cr, int *rval)
     union sample data;
     unsigned size, led;
     int error, i = index_of(dev);
-    if (i < 0) return ENXIO;
+    if (i < 0) return iphid_index(dev) >= 0 ? ENOTTY : ENXIO;
     if (cmd == N64KBDIOC_SETLED && i / PORTS == KBD) {
         if (!(flags & FWRITE)) return EBADF;
         if (copyin(arg, &led, sizeof(led))) return EFAULT;

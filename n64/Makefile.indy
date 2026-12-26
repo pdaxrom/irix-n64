@@ -16,7 +16,7 @@ VAR_KB=128
 VAR_COMPRESS=0
 ZRAM_KB=0
 ZRAM_LIMIT_KB=384
-BOARD=bootenv.o si.o joybus.o romfs.o flash.o usbecm.o usbn.o usbhost.o usbnet.o usb_subr.o usb_task.o usb_core.o uhub.o umass.o umass_bbb.o disk_subr.o fat_subr.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o ai.o
+BOARD=bootenv.o si.o joybus.o romfs.o flash.o usbecm.o usbn.o usbhost.o usbnet.o usbhid.o hidreport.o kbdmap.o usb_subr.o usb_task.o usb_core.o uhub.o umass.o umass_bbb.o disk_subr.o fat_subr.o entry.o early.o IP64.o cache.o cart.o sync_o32.o video.o ai.o
 VAROBJS=vardisk.o ram.o $(BASE)/../out/cartstore.o $(BASE)/../out/rom_restart.o
 VECTORS=-u utlbmiss -u first_address -u VEC_tlbmiss -u VEC_tlbmod -u VEC_addrerr -u VEC_ibe -u VEC_dbe -u VEC_trap -u VEC_cpfault -u VEC_int -u VEC_unexp -u VEC_nofault -u VEC_breakpoint -u VEC_fpe -u _physmem_start
 CPU=-u icode -u resume -u _hook_exceptions -u getrand -u dumptlb -u invaltlb -u atomicAddInt -u __ll_div -u __ll_mul -u __ll_bit_extract -u __ll_bit_insert -u ust_init -u in_cksum_sub -u hwperf_init -u bcopy -u bitlock_set -u tlbdropin -u otherprda -u tlbwired -u baerror -u cause_desc -u startrtclock
@@ -168,6 +168,16 @@ usbn.o: $(CFG)/usbn.c $(CFG)/cart.h $(CFG)/ip64invent.h $(RULES)
 
 USBH=$(BASE)/../out/usbh
 USBH_DEPS=$(USBH)/.stage $(RULES)
+HID_DEPS=$(CFG)/hidinput.h $(CFG)/hidreport.h $(CFG)/include/sys/ip64hid.h
+usbhid.o: $(CFG)/usbhid.c $(CFG)/ip64invent.h $(HID_DEPS) $(USBH_DEPS)
+	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/usbhid.c -o $@
+
+hidreport.o: $(CFG)/hidreport.c $(HID_DEPS) $(RULES)
+	/usr/bin/cc $(KCFLAGS) -c $(CFG)/hidreport.c -o $@
+
+kbdmap.o: $(USBH)/input/kbdmap.c $(USBH_DEPS)
+	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(USBH)/input/kbdmap.c -o $@
+
 usbhost.o: $(CFG)/usbhost.c $(CFG)/cart.h $(CFG)/ip64invent.h $(USBH_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/usbhost.c -o $@
 
@@ -234,8 +244,8 @@ ai.o: $(CFG)/ai.c $(CFG)/kdsp.h $(CFG)/video.h $(CFG)/cart.h
 kdsp.o: $(CFG)/kdsp.c $(CFG)/kdsp.h $(CFG)/include/sys/hdsp.h $(CFG)/include/dmedia/audio.h
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/kdsp.c -o $@
 
-joy.o: $(CFG)/joy.c $(CFG)/video.h $(INPUT_DEPS)
+joy.o: $(CFG)/joy.c $(CFG)/video.h $(HID_DEPS) $(INPUT_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(CFG)/joy.c -o $@
 
-cartuart.o: $(CFG)/cartuart.c $(CFG)/video.h $(INPUT_DEPS)
+cartuart.o: $(CFG)/cartuart.c $(CFG)/video.h $(HID_DEPS) $(INPUT_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(CFG)/cartuart.c -o $@

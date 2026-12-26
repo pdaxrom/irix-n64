@@ -1,0 +1,88 @@
+--- a/n64input.c
++++ b/n64input.c
+@@ -9,6 +9,8 @@
+ #include <unistd.h>
+ 
+ #include <machine/joybus.h>
++#include <invent.h>
++#include "hidinfo.h"
+ 
+ static void
+ usage(void)
+@@ -18,6 +20,7 @@
+     fprintf(stderr, "       n64input mouse [port]\n");
+     fprintf(stderr, "       n64input kbd [port]\n");
+     fprintf(stderr, "       n64input kbd-led port value\n");
++    fprintf(stderr, "       n64input ukbd|umouse|ugamepad [unit]\n");
+     exit(1);
+ }
+ 
+@@ -97,6 +100,7 @@
+ static void
+ do_list(void)
+ {
++    inventory_t *p;
+     struct n64joybus_port info;
+     int port;
+     int fd;
+@@ -112,6 +116,42 @@
+         printf("port%d: id=0x%04x status=0x%02x %s\n",
+             port, info.identifier, info.status, id_name(info.identifier));
+     }
++    if (setinvent() < 0) return;
++    while ((p = getinvent()) != NULL)
++        if (p->inv_class == INV_MISC && p->inv_type == INV_IP64_HID)
++            show_hid(p);
++    endinvent();
++}
++
++static int
++hid_sample(unsigned kind, unsigned unit)
++{
++    struct ip64_hid_state s;
++    char path[32];
++    unsigned i;
++    int fd;
++    if (unit >= IP64_HID_UNITS) usage();
++    sprintf(path, "/hw/%s%u", hid_nodes[kind-1], unit);
++    fd = open(path, O_RDONLY);
++    if (fd < 0 || read(fd, &s, sizeof(s)) != sizeof(s)) {
++        perror(path);
++        if (fd >= 0) close(fd);
++        return 1;
++    }
++    close(fd);
++    printf("%s%u: ", hid_nodes[kind-1], unit);
++    if (kind == IP64_HID_KEYBOARD) {
++        printf("modifiers=0x%02x keys=", s.keys[28]);
++        for (i = 4; i < 224; ++i)
++            if (IP64_KEY_DOWN(&s, i)) printf(" 0x%02x", i);
++    } else if (kind == IP64_HID_MOUSE) {
++        printf("buttons=0x%08x delta=%d,%d wheel=%d", s.buttons, s.dx, s.dy, s.wheel);
++    } else {
++        printf("buttons=0x%08x hat=%d axes=", s.buttons, s.hat);
++        for (i = 0; i < 8; ++i) printf("%s%d", i ? "," : "", s.axis[i]);
++    }
++    printf(" reports=%u\n", s.sequence);
++    return 0;
+ }
+ 
+ static void
+@@ -192,6 +232,7 @@
+ main(int argc, char **argv)
+ {
+     int port;
++    unsigned i;
+ 
+     if (argc < 2)
+         usage();
+@@ -212,6 +253,9 @@
+ 
+     if (argc != 2 && argc != 3)
+         usage();
++    for (i = 0; i < IP64_HID_TYPES; ++i)
++        if (!strcmp(argv[1], hid_nodes[i]))
++            return hid_sample(i+1, argc == 3 ? parse_uint(argv[2]) : 0);
+     port = argc == 3 ? parse_port(argv[2]) : 0;
+ 
+     if (strcmp(argv[1], "joypad") == 0)

@@ -94,6 +94,29 @@ first line includes process startup. `max_warm_us` covers the remaining
 contention. See [hardware measurements](../ip64/console.md#uart-input-during-cartridge-reads)
 for the additional effect of writes on a physical cartridge.
 
+### USB HID test
+
+Run `make test-hid` for the [decoder tests](../tests/hid.c) alone.
+`make ares-hid` runs them and boots the multiuser IRIX 6.5 test image.
+The [receiver](hid.hpp) first exposes separate non-boot keyboard, mouse
+and gamepad interfaces, an unrelated vendor collection and a boot mouse
+with an invalid descriptor. This also exercises five periodic IN slots
+including the hub. IRIX checks inventory, raw state, delta consumption
+and keyboard permissions over UART.
+
+After removal, the model checks that only the hub retained a slot. It
+inserts a low-speed keyboard with an absolute touchpad on the same port.
+Both applications share an endpoint and interleave numbered reports
+without Boot Protocol. The test checks low-speed preambles, endpoint
+intervals and DATA toggles. It decodes the TV framebuffer and requires
+`IRIS login: usbhid` from the two keyboards in sequence. The tests use
+synthetic descriptors and leave physical devices untouched.
+
+The direct low-speed case runs without a hub or Joybus keyboard. It
+checks keep-alive framing and a keyboard and mouse sharing a single
+unnumbered eight-byte report. The TV must show `Hi` with the correct
+Shift state while the mouse accumulates motion, wheel and buttons.
+
 ### USB host test
 
 Run `make -j4 ares-usbhost` on macOS with the minimal and multiuser EFS

@@ -56,6 +56,7 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make ares-multi` | Test simultaneous logins, Joybus input and all four [video modes](n64/ip64/console.md#video-modes) |
 | `make ares-net` | Test USB Ethernet with the network EFS in ares |
 | `make -j4 ares-usbhost` | Test [USB host mode](n64/ares/README.md#usb-host-test), including hubs, disk I/O, reconnects and boot-time role selection |
+| `make test-hid`, `make ares-hid` | Test [USB keyboards, mice, touchpads and gamepads](n64/ip64/console.md#usb-hid-input), including composite receivers and hotplug on the 8 MiB machine |
 | `make -j4 ares-umass` | Run just the IRIX raw and block I/O tests with a simulated USB flash drive behind a hub |
 | `make -j4 ares-volumes` | Exercise [USB partitions](n64/ip64/usb-storage.md), FAT16, FAT32, VFAT names, EFS and swap with MBR, GPT and backup GPT |
 | `make -j4 IRIX65=1 ares-sdk-volumes` | Test [fdisk, GPT, mkfs, fsck](n64/ip64/usb-storage.md#disk-utilities), mounts and swap from the SDK shell |

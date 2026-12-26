@@ -51,7 +51,7 @@ cp $(CURDIR)/n64/ip64/cart.h $(CURDIR)/n64/ip64/ip64invent.h usr/include/; \
 mkdir -p usr/include/dmedia; \
 cp $(CURDIR)/n64/ip64/include/audio.h usr/include/; \
 cp $(CURDIR)/n64/ip64/include/dmedia/audio.h usr/include/dmedia/; \
-cp $(CURDIR)/n64/ip64/include/sys/hdsp.h usr/include/sys/; \
+cp $(CURDIR)/n64/ip64/include/sys/hdsp.h $(CURDIR)/n64/ip64/include/sys/ip64hid.h usr/include/sys/; \
 cp $(CURDIR)/out/input/machine/joybus.h usr/include/machine/; \
 cp $(BUILD65)/include/msgs/uxsgicore.h usr/include/msgs/;
 endef

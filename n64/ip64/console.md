@@ -3,7 +3,8 @@
 ## Build and boot
 
 Use the [network root inputs](../efs/README.md#prepare-the-input-files-once)
-and a ReBSD tree with `sys/mips/n64/{si,joybus}.{c,h}` and
+and a ReBSD tree with `sys/mips/n64/{si,joybus}.{c,h}`,
+`sys/input/{kbd.h,kbdmap.c}`, `sys/usb/` and
 `src/cmd/n64input/n64input.c`. The default checkout is
 `$HOME/Work/N64/retrobsd`. Override it with `REBSD=/path/to/retrobsd`.
 
@@ -29,7 +30,7 @@ terminals. Each getty restarts on logout.
 | Line | Input | Initial size |
 | --- | --- | --- |
 | `/dev/ttyd1` | N64cart UART, 115200 8N1, local echo and flow control off | 80 × 24 |
-| `/dev/tport` | First Randnet-compatible keyboard on a controller port | See below |
+| `/dev/tport` | First Randnet-compatible keyboard and attached [USB HID keyboards](#usb-hid-input) in host mode | See below |
 
 The UART remains the system console. Boot output also appears on TV until
 the first open of `tport`. Opening a new TV session clears its screen.
@@ -387,6 +388,7 @@ hinv -v -t ai
 hinv -d n64ai -u 0
 hinv -d usbn
 hinv -t usb
+hinv -t hid
 hinv -t joybus
 hinv -t joybus -u 4
 ```
@@ -468,6 +470,79 @@ The example uses the gamepad on the first port, the mouse on the second
 and the keyboard on the fourth. The device names are `/dev/joypad0`,
 `/dev/mouse1` and `/dev/kbd3`. The N64cart USB connection remains
 available for CDC ECM networking.
+
+## USB HID input
+
+Select [`usbmode=host`](bootenv.md) and use a powered adapter or hub.
+USB keyboards feed the TV console alongside Joybus keyboards. UART
+keeps its own login. The TV uses the ReBSD US keyboard map, including
+Shift, Control, Caps Lock, cursor keys and Backspace. Holding a key
+through repeated state reports generates a single press.
+
+Use `lsusb -t` for the physical topology and `hinv -t hid` for the
+functions currently attached. The device address links the two views.
+For example, a receiver with two interfaces may appear as
+
+```text
+USB HID keyboard: device 2 interface 0 (/hw/ukbd0)
+USB HID mouse: device 2 interface 1 (/hw/umouse0)
+```
+
+An integrated touchpad can share both the address and interface number
+with the keyboard. The [interface driver](usbhid.c) reads the HID report
+descriptor for each interface. The [decoder](hidreport.c) tracks Input
+fields by application collection and Report ID. A keyboard or mouse
+with subclass and protocol zero uses its declared report format. If
+descriptor parsing fails, only an interface advertising a boot keyboard
+or mouse can switch to its fixed boot format via `SET_PROTOCOL`.
+
+```sh
+n64input list
+n64input ukbd 0
+n64input umouse 0
+n64input ugamepad 0
+```
+
+Each command samples the current state. Raw keyboard reads require
+root. The mouse and gamepad nodes are readable by ordinary users.
+The three unit ranges each run from 0 to 3 and are independent of
+Joybus port numbers. Check inventory again after unplugging devices.
+An empty slot returns `ENODEV` on read.
+
+In the 6.5 SDK, include `<sys/ip64hid.h>` and read one
+[`struct ip64_hid_state`](include/sys/ip64hid.h) from the selected
+`/hw` node. The structure uses native byte order. `sequence` counts
+reports for this function since attachment.
+
+* Keyboard state uses the HID keyboard usage bitmap, including modifiers.
+* Mouse motion and vertical wheel deltas accumulate until a read consumes
+  them for all readers. Buttons retain their last state. Absolute touchpad
+  input tracks the first contact and starts a fresh baseline after lift.
+* Gamepads and joysticks expose up to 32 buttons, eight raw axes and
+  a hat switch. A centered hat reads as -1.
+
+The driver supports up to eight applications per interface and one
+interrupt IN endpoint per interface. A report must fit a single packet
+of up to 64 bytes including any ID. The report descriptor limit is
+2048 bytes. Multitouch gestures, vendor-specific protocols such as
+XInput, output effects and keyboard LED updates are outside this driver.
+
+### Composite receiver on hardware
+
+On an 8 MiB NTSC N64 with kernel `12260833` and the 48 MiB IDO 7.1 SDK
+image, the `214b:7000` hub carried a flash drive on port 1, an RTL8150
+on port 2 and a `062a:4101` receiver on port 3. The receiver exposed a
+keyboard on interface 0 (IN 0x81, 8 bytes) and a mouse on interface 1
+(IN 0x82, 7 bytes). Both interfaces advertise boot capability. See the
+[ares tests](../ares/README.md#usb-hid-test) for non-boot devices.
+
+The TV echoed `Usb64` while a separate UART login sampled the mouse.
+The left button changed from 1 to 0, both axes moved and the wheel
+reported motion. Two consecutive reads by `user` at sequence 550 gave
+motion (370, 17) and then (0, 0). The raw keyboard denied that account
+access. Moving the receiver to port 4 restored both functions as
+`ukbd0` and `umouse0`. The first 65 mouse reports there accumulated
+motion (-34, -45). The keyboard received 14 reports after reconnection.
 
 ## Hardware check
 

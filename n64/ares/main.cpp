@@ -359,6 +359,10 @@ struct Cart : n::PIDevice {
         if (line == "IRIS console login: ") receive("root\r");
         if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
           receive((consoles.root + "\r").c_str());
+        if (stick.hid.enabled && line == "# ") {
+          receive(stick.hid.shell(prompts++, stick.cycle));
+          return;
+        }
         if (audio.path && line == "# ") {
           switch (prompts++) {
           case 0: receive("hinv -v -c audio; printdevs; getrate N64AI; echo\r"); break;
@@ -981,6 +985,10 @@ int main(int argc, char** argv) {
       else if (std::strcmp(mode, "dns")) fail("Unknown NTP test mode");
     }
     cart.consoles.attach(path, cart.romfsTest && !std::strcmp(cart.romfsTest, "rw"));
+    if (cart.stick.hid.direct) {
+      n::controllerPort4.device.reset();
+      cart.consoles.kbd = nullptr;
+    }
   }
   node->power();
   // With no Vulkan backend the frontend owns the extra bits of RDRAM.
@@ -1056,6 +1064,9 @@ int main(int argc, char** argv) {
     }
   }
   memory.report();
+  if (cart.stick.hid.enabled &&
+      !cart.consoles.text().ends_with(cart.stick.hid.direct ? "IRIS login: Hi\n" : "IRIS login: usbhid\n"))
+    fail("Missing composite USB keyboard input on TV");
   if (audio.path) {
     if (!cart.consoles.text().ends_with("IRIS login:\n")) fail("Missing TV login after playback");
     audio.verify(cart.consoles.hires);

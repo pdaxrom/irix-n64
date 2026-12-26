@@ -39,7 +39,7 @@ and looking up the selected EFS image.
 | `rootrw` | `0` for read-only EFS or `1` to request writes inside the EFS image | `0` |
 | `rootatime` | `0` skips automatic access-time updates on cartridge EFS. `1` restores normal IRIX updates on a writable root | `0` |
 | `initstate` | `s` for single-user or `2` for multiuser | The image's `initdefault`, normally `2` |
-| `usbmode` | `device` for CDC ECM, `host` for USB disks, hubs and Ethernet adapters, `off` to disable USB | `device` |
+| `usbmode` | `device` for CDC ECM, `host` for USB disks, hubs, Ethernet adapters and [HID input](console.md#usb-hid-input), `off` to disable USB | `device` |
 
 Omit a storage key to use its default. The first path component
 follows the second slash directly. An alternate image can live in a

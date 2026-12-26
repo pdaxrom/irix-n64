@@ -16,6 +16,7 @@
 #define INV_IP64_ZRAM      0x640b  /* INV_DISK, logical KiB */
 #define INV_IP64_CART_IO   0x640c  /* INV_MISC, cartridge feature bits */
 #define INV_IP64_USB       0x640d  /* INV_MISC, USB address, VID:PID */
+#define INV_IP64_HID       0x640e  /* INV_MISC, kind, unit, USB address:interface */
 
 /* USB units are device addresses. The controller word describes the
  * route from the root port, including speed and descriptor class. */

@@ -15,6 +15,7 @@
 #include <sys/hwgraph.h>
 #include <sys/invent.h>
 #include "ip64invent.h"
+#include "hidinput.h"
 #include "cart.h"
 #include <machine/joybus.h>
 #include "video.h"
@@ -61,13 +62,14 @@ dev_t get_cons_dev(int unit) { return unit == 1 ? uart->dev : NODEV; }
 static int
 ipcu_ready(struct ipcu_line *line)
 {
-    return line == video ? n64keyboard_console_poll() : n64_readable();
+    return line == video ? n64keyboard_console_poll() || iphid_ready() : n64_readable();
 }
 
 static int
 ipcu_getc(struct ipcu_line *line)
 {
-    return line == video ? n64keyboard_console_getc() : n64_getc();
+    if (line != video) return n64_getc();
+    return n64keyboard_console_poll() ? n64keyboard_console_getc() : iphid_getc();
 }
 
 /* Bit zero selects the line. Increment by two on open to reject stale
@@ -141,6 +143,7 @@ ipcuopen(queue_t *rq, dev_t *dev, int flag, int sflag, cred_t *cred)
         if (line->timer) streams_untimeout(line->timer);
         rq->q_ptr = WR(rq)->q_ptr = NULL;
     } else if (line == video) {
+        iphid_console(1);
         ip64_video_private = 1;
         ip64_video_clear();
     }
@@ -154,7 +157,10 @@ ipcuclose(queue_t *rq, int flag, cred_t *cred)
     ipcu_flow(line, 0);
     line->port = NULL;
     streams_untimeout(line->timer);
-    if (line == video) n64keyboard_console_close();
+    if (line == video) {
+        iphid_console(0);
+        n64keyboard_console_close();
+    }
     rq->q_ptr = WR(rq)->q_ptr = NULL;
     return 0;
 }

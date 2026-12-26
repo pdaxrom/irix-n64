@@ -135,8 +135,12 @@ $(D)/ia.o: orig/eoe/lib/libiaf/src/ia.c
 $(D)/deflt.o: orig/eoe/lib/libcmd/src/deflt.c
 $(D)/cap_env.o: $(LIBC)/src/mls/cap_env.c
 $(D)/cap_env.o: EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
-$(D)/n64input.o: $(REBSD)/src/cmd/n64input/n64input.c out/input/.stage
-$(D)/n64input.o: EXTRA := -Iout/input
+$(D)/n64input.c: $(REBSD)/src/cmd/n64input/n64input.c n64/user/n64input.patch | $(D)
+	install -m 644 $< $@
+	git apply --directory=$(D) --whitespace=error n64/user/n64input.patch
+$(D)/n64input.o: $(D)/n64input.c out/input/.stage
+$(D)/n64input.o: EXTRA := -Iout/input -In64/ip64 -In64/user
+$(D)/n64input.o $(D)/hinv.o: n64/user/hidinfo.h n64/ip64/ip64invent.h n64/ip64/include/sys/ip64hid.h
 
 # SGI installs the kernel's procfs ABI under both include paths.
 $(D)/compat/sys/procfs.h $(D)/compat/procfs/procfs.h: $(K)/fs/procfs/procfs.h

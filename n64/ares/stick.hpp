@@ -1,10 +1,11 @@
-// Synthetic full-speed root peripheral, optionally a hub with a flash
-// drive on a downstream port. Only the guest chooses bus addresses and
-// initiates transactions.
+// Synthetic peripherals on the root port or a downstream hub port.
+// Only the guest chooses bus addresses and initiates transactions.
 #include "umass.hpp"
 #include "usbnet.hpp"
+#include "hid.hpp"
 struct USBStick {
   USBNet nic;
+  USBHID hid;
   USBMedium medium;
   bool rw = false, cycle = false;
   std::string scenario;
@@ -65,7 +66,11 @@ struct USBStick {
         device[8] = 0xda; device[9] = 0x0b; device[10] = 0x50; device[11] = 0x81;
       }
     }
-    if (rw || nic.enabled || scenario == "hub" || scenario == "hubplug" || scenario == "hubcycle") {
+    hid.direct = scenario == "hid-direct";
+    hid.enabled = hid.direct || scenario == "hid";
+    if (hid.enabled) hid.attach(false);
+    if (hid.direct) return;
+    if (rw || nic.enabled || hid.enabled || scenario == "hub" || scenario == "hubplug" || scenario == "hubcycle") {
       hub = true;
       inserted = scenario != "hubplug";
       change = inserted ? 1 : 0;
@@ -170,7 +175,14 @@ struct USBStick {
       fail("Bad periodic hub endpoint, interval, buffer or toggle");
     armed = true;
     if (phase != Setup || scans <= notifications) return;
-    if (nic.enabled) {
+    if (hid.enabled) {
+      if (!cycle || notifications == 2) return;
+      cycle = false;
+      if (!inserted) {
+        if (r[0x54/4] != 2) fail("Stale periodic endpoint after HID detach");
+        hid.attach(true);
+      }
+    } else if (nic.enabled) {
       if (!cycle || notifications == 2 || nic.nak || ram[0x100/4] != 0xa0000180) return;
       cycle = false;
       if (!inserted) {
@@ -213,7 +225,7 @@ struct USBStick {
     if (power != 0x1e) fail("Hub not powered");
     if (request == 0xa3 && !value && length == sizeof portStatus) {
       portStatus[0] = index == port ? unsigned(inserted) | (enabled ? 2 : 0) : 0;
-      portStatus[1] = 1;
+      portStatus[1] = index == port && hid.combined ? 3 : 1;
       portStatus[2] = index == port ? change : 0;
       payload = portStatus;
       return;
@@ -235,6 +247,8 @@ struct USBStick {
     length = usb.ram[1] >> 16;
     bool downstream = hub && root.address && address != root.address;
     bool isHub = hub && !downstream;
+    if (hid.enabled && bool(usb.regs[0x4c/4] & 0x40) != (downstream && hid.combined))
+      fail("Incorrect control preamble for HID port speed");
     if (downstream && (!enabled || change || now - childResetAt < 10*ms))
       fail("Downstream request before port reset and recovery");
     target = downstream ? &child : &root;
@@ -249,12 +263,14 @@ struct USBStick {
       unsigned next = downstream ? 2 : 1;
       const unsigned req[] = {0x01000680,(next << 16) | 0x0500,0x01000680,
                               0x02000680,0x02000680,0x00010900};
-      auto cfg = isHub ? hubConfig : nic.enabled ? nic.config() : config;
-      const unsigned len[] = {8,0,18,9,isHub ? 25u : nic.enabled ? unsigned(cfg[2]) : 32u,0};
+      auto cfg = isHub ? hubConfig : nic.enabled ? nic.config() : hid.enabled ? hid.config.data() : config;
+      const unsigned len[] = {8,0,18,9,isHub || nic.enabled || hid.enabled ? unsigned(cfg[2]) : 32u,0};
       if (request != req[step] || index || length != len[step]) fail("Unexpected USB setup packet");
       payload = step < 3 ? (isHub ? hubDevice : device) : cfg;
     } else if (isHub) {
       classRequest(request & 0xffff, request >> 16, index);
+    } else if (hid.enabled) {
+      payload = hid.setup(request, index, length);
     } else if (nic.enabled) {
       payload = nic.setup(request, index, length);
     } else if (request == 0xfea1 && !index && length == 1) {
@@ -271,7 +287,7 @@ struct USBStick {
     if (target->step < 6) {
       if (++target->step == 6 && (!hub || target == &child)) {
         ++complete;
-        if (!nic.enabled) medium.attach(scenario);
+        if (!nic.enabled && !hid.enabled) medium.attach(scenario);
       }
     } else if (usb.ram[0] == 0xa3 && (usb.ram[1] & 0xffff) == hubDesc[2]) {
       ++scans;
@@ -292,6 +308,8 @@ struct USBStick {
     }
     ++polls;
     if (hub && present) interrupt(usb);
+    if (hid.direct && root.step == 6) hid.poll(usb, root.address);
+    if (hid.enabled && inserted && child.step == 6) hid.poll(usb, child.address);
     if (scenario == "empty") return;
     // On N64cart a full-speed drive did not register with just the
     // pull-downs enabled. Do not announce it until the host starts SOF.
@@ -306,7 +324,7 @@ struct USBStick {
       }
       present = true;
       connectedAt = n::cpu.profile.cpuCycles;
-      r[0x50/4] |= 0x200;
+      r[0x50/4] |= hid.direct ? 0x100 : 0x200;
       r[0x8c/4] |= 1;
     } else if (!unplugged && ((scenario == "replug" && phase == Data) ||
                (scenario == "hubcycle" && armed && scans == 1 &&
@@ -379,7 +397,8 @@ struct USBStick {
     if (!(value & 1)) return;
     r[0x4c/4] &= ~1u;
     bool bulk = ram[0x100/4] == 0xa8000180;
-    if (bulkAt || !present || !resets || now - resetAt < 10*ms || !(value & 0x200) ||
+    bool framing = hid.direct ? (value & 0x600) == 0x400 : bool(value & 0x200);
+    if (bulkAt || !present || !resets || now - resetAt < 10*ms || !framing ||
         prev != (value & ~1u) || (!bulk && ram[0x100/4] != 0xa0000180) ||
         (r[0x50/4] & 0x40000) || (r[0x58/4] & 1))
       fail("Bad host transaction, address, recovery interval or stale completion");
@@ -497,7 +516,8 @@ struct USBStick {
     std::fprintf(stderr, "USB %s resets=%u transactions=%u complete=%u aborts=%u "
                  "port-resets=%u scans=%u reports=%u\n", scenario.c_str(), resets,
                  transactions, complete, aborts, portResets, scans, notifications);
-    if (!nic.enabled) medium.check(scenario == "other" ? 0 : complete, rw);
+    if (hid.enabled) hid.verify();
+    else if (!nic.enabled) medium.check(scenario == "other" ? 0 : complete, rw);
     if (scenario == "empty") {
       if (!polls || resets || transactions || aborts) fail("Empty port failed");
     } else if (scenario == "timeout" || scenario == "stall" || scenario == "invalid") {
@@ -505,7 +525,7 @@ struct USBStick {
           root.step != 4 || aborts : transactions != 1 || aborts != 1))
         fail("USB error recovery failed");
     } else if (hub) {
-      unsigned events = rw || nic.enabled ? 2 : scenario == "hubplug" ? 3 : 0;
+      unsigned events = rw || nic.enabled || hid.enabled ? 2 : scenario == "hubplug" ? 3 : 0;
       unsigned boots = scenario == "hubcycle" ? 2 : 1;
       if (resets != boots || aborts || root.step != 6 || !described || !enabled || change ||
           complete != (events ? 2u : boots) || portResets != complete || !armed ||

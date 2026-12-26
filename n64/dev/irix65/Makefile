@@ -206,7 +206,7 @@ verify:
 	    $(abspath out/dev/inst) $(IDO_MEDIA)/c_eoe.idb $(IDO_MEDIA)/c_eoe.sw usr/lib/libexc.so; \
 	    $(abspath out/dev/inst) $(IDO_MEDIA)/compiler_dev.idb $(IDO_MEDIA)/compiler_dev.sw $(addprefix usr/lib/,$(IDO_TOOLS)); \
 	    $(abspath out/dev/inst) $(OS_MEDIA)/ultra.idb $(OS_MEDIA)/ultra.dev $(OS_ELF) usr/lib/libultra_rom.a); \
-	for h in audio.h dmedia/audio.h sys/hdsp.h; do check_file /usr/include/$$h n64/ip64/include/$$h; done; \
+	for h in audio.h dmedia/audio.h sys/hdsp.h sys/ip64hid.h; do check_file /usr/include/$$h n64/ip64/include/$$h; done; \
 	check_file /usr/sbin/showprods "$(T)/showprods"; \
 	check_file /sdk/altone.c "$(P)/altone.c"; \
 	for f in $(IDO_ELF) $(OS_ELF) usr/lib/libultra_rom.a; do check_file "/$$f" "$$tmp/$$f"; done; \
