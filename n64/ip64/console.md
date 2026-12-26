@@ -549,6 +549,12 @@ access. Moving the receiver to port 4 restored both functions as
 `ukbd0` and `umouse0`. The first 65 mouse reports there accumulated
 motion (-34, -45). The keyboard received 14 reports after reconnection.
 
+Holding a USB keyboard key on the TV console produced repeated characters
+on the same N64 with `irix-ip64.z64` built from commit `314e293`. The SDK
+EFS was unchanged. Both kernels reported `12260833` in `uname -a`.
+To identify the tested ROM, run `cksum /romfs/irix-ip64.z64`. Its
+checksum was `769275400` and its size was 2,064,384 bytes.
+
 ## Hardware check
 
 On an 8 MiB NTSC N64, N64cart Manager 2.0 (`ea098ef`, firmware 1.13)
