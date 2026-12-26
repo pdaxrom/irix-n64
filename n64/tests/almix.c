@@ -134,6 +134,7 @@ main(void)
     ALconfig cfg = alNewConfig();
     ALport x, y, z, w;
     ALpv pv, filter;
+    ALparamInfo info;
     ALvalue ids[4];
     ALfixed db[2];
     int i, r, s, line;
@@ -166,9 +167,14 @@ main(void)
     CHECK(alQueryValues(OUT, AL_PORTS, ids, 1, &filter, 1) == 4);
     CHECK(ids[0].i == r && ids[1].i == -1);
     CHECK(!ALgetparams(AL_DEFAULT_DEVICE, check, 10) && check[7] == 4 && check[9] == 0);
+    /* The sample clock belongs to the output device, shared by all four ports. */
     pv.param = AL_RATE;
+    CHECK(alGetParamInfo(r, AL_RATE, &info) < 0);
+    CHECK(alGetParams(r, &pv, 1) == 0 && pv.sizeOut == AL_INVALID_PARAM);
     pv.value.ll = alIntToFixed(44100);
+    CHECK(alSetParams(r, &pv, 1) == 0 && pv.sizeOut == AL_INVALID_PARAM);
     CHECK(alSetParams(OUT, &pv, 1) < 0);
+    CHECK(alGetParams(OUT, &pv, 1) == 1 && pv.value.ll == alIntToFixed(32000));
 
     /* Four, two and one live source in the same pair of DMA buffers.
      * Clipping after each add would break the cancellation in block one. */

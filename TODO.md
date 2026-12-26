@@ -54,6 +54,38 @@ hardware and compare the ROMs with those built by
 
 ## Investigation
 
+### Audio sample-rate conversion (deferred)
+
+- [ ] Evaluate conversion in the application before `alWriteFrames`.
+  Keep the [mixer](n64/ip64/audio.md#mixer) on the IRIX AL model described
+  in `alResources(3dm)`, `alOpenPort(3dm)` and `alParams(3dm)`. Every port
+  on one device uses its clock. Applications should query `AL_RATE` on
+  the output device. Keep the direct path for matching rates.
+
+An experimental KDSP converter ran on an 8 MiB NTSC N64 in ares. It used
+linear interpolation for upsampling and interval averages for downsampling.
+The estimates below count emulated CPU cycles spent in `kdsp.o` during
+playback as a fraction of the playback time. They exclude application
+costs. Neither prototype is in the shipped kernel.
+
+| Four stereo streams at 48 kHz output | First prototype | 32-frame batches with fixed-point reciprocals |
+| --- | ---: | ---: |
+| All inputs at 48 kHz | 34.9% | 23.5% |
+| Inputs at 8, 22.05, 32 and 44.1 kHz | 70.1% | 35.3% |
+
+The first version left a gap of 121 frames. Batching eliminated that gap
+in the 48 kHz run. At 32 kHz output with 16, 22.05, 44.1 and 48 kHz
+inputs, the first mismatch occurred at frame 2,560. Check whether a
+writer blocked on one full ring before feeding the next. The cause
+remains unconfirmed.
+
+For a repeatable test, write 20 ms stereo ramps in turn to four
+4,096-frame queues for 400 ms. Compare the DAC samples before host
+resampling with an independent reference. Check phase continuity across
+ring wraps, partial final blocks, simultaneous DMA and network activity,
+and total CPU use on hardware. Use `make ares-audio` as the shared-clock
+regression test.
+
 ### RTL8150 FTP and N64cart ROMFS throughput
 
 V7 ran on an 8 MiB N64 with `usbmode=host`, a hub, the RTL8150 and

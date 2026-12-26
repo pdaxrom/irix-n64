@@ -53,9 +53,13 @@ AL 1 clients can use `AL_LEFT_SPEAKER_GAIN`, `AL_RIGHT_SPEAKER_GAIN`
 and `AL_SPEAKER_MUTE_CTL`. Speaker levels run from 0 (silent) to 255
 (unity). Adjusting a legacy speaker level clears the master mute.
 
-All ports share one sample rate. Set `AL_RATE` before opening the first
-port. A different rate is rejected until the last port closes. A fifth
-open fails with `AL_BAD_NO_PORTS`.
+All ports share the output device's sample rate, as described in
+`alResources(3dm)` and `alOpenPort(3dm)`. Read `AL_RATE` from
+`AL_DEFAULT_OUTPUT` or the device ID. A port ID has no `AL_RATE`
+parameter. On IP64, set the device rate before opening the first port.
+A different rate is rejected until the last port closes. Applications
+with a different source rate must convert their data before writing.
+A fifth open fails with `AL_BAD_NO_PORTS`.
 
 ## Build a native application
 

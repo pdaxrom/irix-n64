@@ -195,7 +195,6 @@ parameter(int resource, ALpv *p, int set)
         case AL_RESOURCE: p->value.i = resource; break;
         case AL_NAME:
         case AL_LABEL: text = port->name; break;
-        case AL_RATE: p->value.ll = (long long)rate << 32; break;
         default: return 0;
         }
         goto result;
@@ -237,6 +236,8 @@ parameter(int resource, ALpv *p, int set)
     case AL_WORDSIZE: p->value.i = 16; break;
     case AL_DEFAULT_OUTPUT: p->value.i = OUTPUT; break;
     case AL_RATE:
+        /* IRIX AL ports run on their device's clock (alResources(3dm)). */
+        if (!dev && resource != MASTER) return 0;
         p->value.ll = (long long)(resource == MASTER ? output->clock() : rate) << 32;
         break;
     case AL_RATE_FRACTION_N: p->value.i = 1; break;
@@ -350,10 +351,10 @@ describe(ALparamInfo *info)
         info->min.i = info->max.i = info->initial.i = output->channels;
         return 0;
     }
-    if (info->param != AL_RATE) return EINVAL;
+    if (!dev || info->param != AL_RATE) return EINVAL;
     strcpy(info->name, "rate");
     info->elementType = AL_FIXED_ELEM;
-    if (dev) info->operations |= AL_SET_OP;
+    info->operations |= AL_SET_OP;
     info->initial.ll = (long long)output->default_rate << 32;
     r = output->rates;
     info->min.ll = (long long)*r << 32;
