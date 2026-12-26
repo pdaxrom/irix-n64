@@ -223,7 +223,7 @@ romfs.o: $(CFG)/romfs.c $(CFG)/cart.h $(CFG)/bootenv.h $(RULES)
 romfsdrv.o: $(CFG)/romfsdrv.c $(CFG)/cartstore.h $(CFG)/cart.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/romfsdrv.c -o $@
 
-romdisk.o: $(CFG)/romdisk.c $(CFG)/cart.h $(CFG)/cartstore.h $(RULES)
+romdisk.o: $(CFG)/romdisk.c $(CFG)/cart.h $(CFG)/cartstore.h $(CFG)/diskio.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/romdisk.c -o $@
 
 INPUT=$(BASE)/../out/input

@@ -2,7 +2,9 @@
 #include <sys/errno.h>
 #include <sys/IP64.h>
 extern unsigned ip64_root_bytes;
-extern int ip64_efs_rw;
+extern const char *ip64_usb_root;
+extern int ip64_root_writable;
+extern void ip64_register_raw_root(void);
 extern void ip64_prepare_root(void);
 extern void n64_stop(void), ip64_wait_for_init(void), ip64_root_report(unsigned, unsigned);
 
@@ -26,6 +28,12 @@ ip64_before_root(void)
         panic("IP64 missing hwgraph root disk");
     hwgraph_vertex_unref(dev_to_vhdl(dev));
     ip64_progress(0);
+    ip64_register_raw_root();
+    if (ip64_usb_root) {
+        extern char arg_rootrw[];
+        ip64_root_writable = !strcmp(arg_rootrw, "1");
+        return;
+    }
     if (!ip64_root_bytes) {
         ip64_progress(1);
         n64_stop();
@@ -37,7 +45,7 @@ static void
 ip64_after_root(void)
 {
     if (!rootdir || rootdir->v_type != VDIR || rootvfs->vfs_dev != rootdev ||
-        !!(rootvfs->vfs_flag & VFS_RDONLY) == ip64_efs_rw || strcmp(rootfstype, "efs"))
+        !(rootvfs->vfs_flag & VFS_RDONLY) || strcmp(rootfstype, "efs"))
         panic("IP64 invalid root mount");
     ip64_progress(2);
 }

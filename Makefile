@@ -101,7 +101,7 @@ DEV_INPUTS = $(if $(DEV_SUFFIX),$(MULTI_CONFIG_INPUTS) $(PROCLAIM_SRC)/.stage $(
 DEV_TOOLS = $(NET_TOOLS) $(MULTI_TOOLS) $(TERMINFO_FILES)
 DEV_USER_TOOLS = $(if $(DEV_SUFFIX),$(patsubst $(OUT)/ip64-user/%,$(OUT)/dev/irix65/ip64-user/%,$(DEV_TOOLS)),$(DEV_TOOLS))
 DEV65_GOALS := rootfs65 ares-rootfs65 sdk-rootfs65 sdk-cart-kit65 check-sdk-headers65 ares-sdk65 ares-dev65 ares-libm65
-DEV65_GOALS += audio-test-rootfs ares-audio ares-hid
+DEV65_GOALS += audio-test-rootfs ares-audio ares-hid ares-usbroot
 .PHONY: $(DEV65_GOALS)
 ifeq ($(IRIX65),1)
 DEV_IMAGES += rootfs65
@@ -124,6 +124,9 @@ DEV65_DIR = $(if $(SYSTEM_ONLY),$(SYSTEM65_DIR),$(SDK_DIR))
 ares-hid: rootfs-test65 ares-tools test-hid
 	$(MAKE) -f n64/ares/Makefile hid hid-direct ARES_IMAGE=$(DEV_IMAGE) \
 	    EFS=$(SYSTEM65_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
+ares-usbroot: sdk-test-rootfs ares-tools
+	$(MAKE) -f n64/ares/Makefile usbroot REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
+	    EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-rootfs65: rootfs-test65 ares-tools
 	$(MAKE) -f n64/ares/Makefile commands ARES_IMAGE=$(DEV_IMAGE) \
 	    EFS=$(SYSTEM65_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
@@ -619,7 +622,7 @@ $(OUT)/net-rootfs.tgz: $(OUT)/net-root/root.proto $(NET_CONFIG) $(OUT)/net-root/
 $(OUT)/rootfs.tgz $(OUT)/net-rootfs.tgz: $(POWER_STAGE) n64/efs/inittab.power | $(OUT)
 	@$(MAKE) native-check-indy
 	umask 077; $(TAR) -cf - $(if $(filter %.stage,$^),$(NET_CONFIG) $(PROCLAIM_INPUTS)) -C $(dir $<) root.proto $(if $(filter %.stage,$^),inittab) \
-	    -C $(abspath n64/efs) inittab.power -C $(abspath $(POWER_DIR)) $(POWER_CMDS) | \
+	    -C $(abspath n64/efs) inittab.power -C $(abspath $(POWER_DIR)) $(notdir $(POWER_SCRIPTS)) | \
 	    $(SSH) "$(INDY)" 'set -e; umask 077; cd $(TREE)/ip64; mkdir root-$$$$; cd root-$$$$; \
 	    $(if $(filter %.stage,$^),mkdir -p n64/efs $(PROCLAIM_SRC);) \
 	    tar xmf -; mv root.proto proto; if test -f n64/efs/netstart; then \

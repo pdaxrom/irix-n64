@@ -325,7 +325,7 @@ void ip64_checkpoint(void)
 
     /* The no-disk smoke test exercises K2 and both interrupt paths.
      * A real boot has no reason to allocate a test page or wait for ticks. */
-    if (ip64_root_bytes) {
+    if (ip64_root_bytes || ip64_usb_root) {
         /* Arm PIF pre-NMI before the first writable root transaction. */
         n64_irq_mask |= SR_IBIT5;
         ip64_free_pages = global_freemem_calculate(0);

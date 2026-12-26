@@ -92,3 +92,58 @@ usbh-shell: $(VOL)/gpt.img $(VOL)/fsck.fat $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAG
 	$(VOL)/fsck.fat -n $$dir/fat16; $(VOL)/fsck.fat -n $$dir/fat32; \
 	$(EFSCAT) $$dir/efs /irix.txt | grep -qx IP64-USB; \
 	echo "PASS ares SDK shell FAT copies, EFS modes, swap and USB replug"
+
+# The only disk here is a private regular file. Start with an empty GPT
+# partition, let the guest format it, and boot the result with empty NOR.
+.PHONY: usbroot
+usbroot: $(VOL)/gpt $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(EFSCAT)
+	@set -eu; umask 077; \
+	tmp=$$(mktemp -d $(VOL)/usbroot.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	disk=$$tmp/disk.img; raw=$$tmp/root.efs; device=/hw/disk/usb0p2; \
+	dd if=/dev/zero of=$$disk bs=1048576 count=0 seek=514 2>/dev/null; \
+	$(VOL)/gpt -c $$disk && $(VOL)/gpt -a -b 2048 -s 1048576 -l EFS $$disk 2; \
+	$(B)/pack $(EFS) $$tmp/cart.bin; $(B)/pack --empty $$tmp/empty.bin; \
+	export $(LOGIN_ENV) IP64_INITSTATE=2 IP64_USBMODE=host IP64_VOLUME_OUTPUT=$$tmp IP64_VOLUME_IMAGE=$$disk; \
+	unset IP64_ROOT IP64_ROOTRW IP64_ROOTDELAY IP64_ROOTWAIT; \
+	run_usb_root() { \
+	    log=$(B)/$(ARES_IMAGE)-$$1; echo "ares USB $$1"; \
+	    IP64_STICK=$$1 $(B)/ip64 "$(PIF)" $(ROM).z64 $$tmp/$$2.bin U $(PI_CYCLES) \
+	      >$$log.log 2>$$log.trace || { tail -20 $$log.log; tail -6 $$log.trace; exit 1; }; \
+	    if test "$$2" = empty; then \
+	        grep -q "^IP64 root on $$device" $$log.log; grep -q '^IRIS console login: root' $$log.log; \
+	        grep -q '^/hw/disk/root .*efs ' $$log.log; \
+	    fi; \
+	}; \
+	run_usb_root root-copy cart; \
+	for line in DRY-RUN-OK COPY-OK NONEMPTY-REJECTED FSCK-OK 'IP64 halted'; do grep -q "^$$line" $$log.log; done; \
+	grep -q '^efscopy: destination is not empty' $$log.log; \
+	$(EFSCAT) --compare $(EFS) $$raw; $(EFSCAT) --space $$raw; \
+	dd if=$$raw of=$$disk bs=1048576 seek=1 conv=notrunc 2>/dev/null; \
+	$(EFSCAT) --dirty-super $$raw >$$tmp/dirty; \
+	dd if=$$tmp/dirty of=$$disk bs=512 seek=2049 conv=notrunc 2>/dev/null; \
+	export IP64_ROOT=$$device; \
+	export IP64_ROOTDELAY=1 IP64_ROOTWAIT=2; run_usb_root empty cart; \
+	grep -q '^IP64 root delay 1 seconds' $$log.log; grep -q '(rootwait=2)' $$log.log; \
+	grep -q "^IP64 USB root unavailable: $$device" $$log.log; \
+	export IP64_ROOTDELAY=2 IP64_ROOTWAIT=0; run_usb_root root-ro empty; \
+	grep -q '^IP64 root delay 2 seconds' $$log.log; grep -q '(rootwait=0)' $$log.log; \
+	grep -q '^EFS root mounted read-only' $$log.log; \
+	grep -q 'FREE BLK COUNT WRONG' $$log.log; \
+	if grep -q '^EFS root mounted read-write' $$log.log; then exit 1; fi; \
+	unset IP64_ROOTDELAY IP64_ROOTWAIT; \
+	run_usb_root root-fail empty; \
+	grep -q '^Root check failed' $$log.log; \
+	if grep -q '^EFS root mounted read-write' $$log.log; then exit 1; fi; \
+	run_usb_root root-rw empty; \
+	grep -q '(rootwait=15)' $$log.log; \
+	grep -q '^EFS root mounted read-only' $$log.log; \
+	grep -q 'fsck: checking /hw/rdisk/root' $$log.log; \
+	grep -q '^EFS root mounted read-write' $$log.log; grep -q '^CC-OK' $$log.log; \
+	$(EFSCAT) $$raw /usb-proof | grep -qx USB-PERSISTED; \
+	dd if=$$raw of=$$disk bs=1048576 seek=1 conv=notrunc 2>/dev/null; \
+	export IP64_ROOTRW=0 IP64_ROOTWAIT=; run_usb_root root-verify empty; \
+	grep -q '^IP64 SRAM rootrw=0' $$log.log; \
+	grep -q '^USB-PERSISTED' $$log.log; grep -q 'rootwait=forever' $$log.log; \
+	grep -q 'Filesystem is clean' $$log.log; grep -q 'Phase 5 - Check Free List' $$log.log; \
+	if grep -q 'FREE BLK COUNT WRONG' $$log.log; then exit 1; fi; \
+	echo "PASS ares efscopy, 512 MiB USB EFS, rootwait, read-only fsck, repair, remount, IDO and persistence"

@@ -306,6 +306,15 @@ struct Cart : n::PIDevice {
       if (line == "WARM-PERSISTED" && boots == 2) persisted = true;
       if (line == "IP64 RESET pre-NMI") ++resets;
       if (line == "IP64 halted") halted = true;
+      if (stick.medium.rootDisk && halted) done = true;
+      if (stick.scenario == "root-copy") {
+        if (line == "FORMATTED" || line == "COPY-OK") {
+          stick.medium.rootInodeHints(line == "FORMATTED");
+          stick.medium.guard = true;
+        }
+        if (line == "DRY-RUN-OK") stick.medium.guard = false;
+      }
+      if (stick.scenario == "empty" && halted && std::getenv("IP64_ROOT")) done = true;
       if (stick.rw && line == "UMASS-REPLUG") stick.cycle = true;
       if (stick.nic.enabled && line == "NIC-CHANGE") stick.cycle = true;
       if (stick.rw && line == "UMASS-FAILED") fail("Guest USB disk test failed");
@@ -400,7 +409,7 @@ struct Cart : n::PIDevice {
           }
           return;
         }
-        if (line == "# " && (stick.scenario == "shell" || stick.medium.admin)) {
+        if (line == "# " && (stick.scenario == "shell" || stick.medium.admin || stick.medium.rootDisk)) {
           receive(stick.shell(prompts++).c_str());
           return;
         }
@@ -988,7 +997,8 @@ int main(int argc, char** argv) {
       else if (!std::strcmp(mode, "offline")) cart.timeMode = EchoPeer::TimeMode::Offline;
       else if (std::strcmp(mode, "dns")) fail("Unknown NTP test mode");
     }
-    cart.consoles.attach(path, cart.romfsTest && !std::strcmp(cart.romfsTest, "rw"));
+    cart.consoles.attach(path, cart.stick.scenario == "root-rw" || cart.stick.scenario == "root-fail" ||
+                               (cart.romfsTest && !std::strcmp(cart.romfsTest, "rw")));
     if (cart.stick.hid.direct) {
       n::controllerPort4.device.reset();
       cart.consoles.kbd = nullptr;
@@ -1007,6 +1017,7 @@ int main(int argc, char** argv) {
   if (cart.multi) budget = 2000000000ull;
   if (cart.stick.medium.directory) budget = 3000000000ull;
   if (cart.stick.medium.admin) budget = 6000000000ull;
+  if (cart.stick.medium.rootDisk) budget = 20000000000ull;
   if (cart.readers) budget = 3000000000ull;
   if (cart.power != Cart::Power::None) budget = 1800000000ull;
   if (cart.romfsTest) budget = 900000000ull;
@@ -1139,7 +1150,11 @@ int main(int argc, char** argv) {
     if (cart.usbWrites || cart.usb.stage || cart.usb.pending()) fail("Masked USB controller was used");
   } else if (cart.mode == 'U' && !cart.stick.scenario.empty()) {
     if (cart.usb.ctl || cart.usb.stage || cart.usb.pending()) fail("ECM active in host mode");
+    if (cart.stick.medium.rootDisk && !cart.stick.medium.readOnly && !cart.halted)
+      fail("USB root test did not halt");
     cart.stick.check();
+    if (cart.stick.scenario == "empty" && std::getenv("IP64_ROOT"))
+      return cart.halted && !cart.panic && !cart.prompts ? 0 : 1;
     if (cart.stick.nic.enabled) cart.stick.nic.check(cart.usb.peer);
   } else if (cart.mode == 'U' && cart.usbMode == "off") {
     if (cart.usb.ctl || cart.usb.stage || cart.usb.regs[CartUSB::main/4])

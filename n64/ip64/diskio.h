@@ -10,4 +10,8 @@ struct ip64_diskinfo {
 
 #define IP64_DISK_INFO   _IOR('U', 40, struct ip64_diskinfo)
 #define IP64_DISK_RESCAN _IO('U', 41)
+/* A separate endpoint for fsck. It is never a disk or a partition
+ * accepted by fdisk, mkfs or efscopy. */
+#define IP64_ROOT_SIZE   _IOR('U', 42, unsigned)
+#define IP64_ROOT_CHECK  _IO('U', 43)
 #endif

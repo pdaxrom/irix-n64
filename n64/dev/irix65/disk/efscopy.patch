@@ -1,0 +1,153 @@
+--- a/efscopy.c
++++ b/efscopy.c
+@@ -21,6 +21,12 @@
+  */
+ static char ident[] = "@(#) efscopy.c $Revision: 1.2 $";
+ 
++#ifdef IP64_COPY
++#include "copyio.h"
++#define PROGNAME "efscopy"
++EFS_MOUNT *tomp[1];
++int indirfewer;
++#else
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ #include <time.h>
+@@ -81,6 +87,8 @@
+ struct aiocb asuper[TOMAX];
+ struct aiocb abit[TOMAX];
+ 
++#endif
++
+ void addextents(extent *, int , efs_daddr_t , int, int);
+ void indiroffsets(extent *, int , char *);
+ int writefs(EFS_MOUNT *frommp, efs_ino_t maxinum, int blkcount, FILE *p);
+@@ -98,6 +106,7 @@
+ void flushcopy(int whichbuf, efs_daddr_t bn, int nbytes);
+ int ifmountedfail(char *name);
+ 
++#ifndef IP64_COPY
+ main(int argc, char **argv)
+ {
+ 	char *fromfile, *tofile;
+@@ -483,6 +492,8 @@
+ }
+ 
+ 
++#endif
++
+ /*
+  * make both: 1) the efs_dinode (in todp) and 2) the extents
+  */
+@@ -514,7 +525,9 @@
+ 				(nfound % EFS_MAXEXTENTLEN ? 1 : 0) +
+ 				oldnumex;
+ 
+-		if (toex + newnumex > lastex) {
++		if (newnumex > EFS_MAXEXTENTS)
++			copy_error("too many destination extents");
++		if (newnumex > lastex - toex) {
+ 			/*
+  			 * Allocate space for indir extents by disk blocks.
+ 			 */
+@@ -548,7 +561,7 @@
+ 				indirblks = newindirblks;
+ 			}
+ 			lastex = (extent *)
+-				((char *)toex + BBSIZE * indirblks - 1);
++				((char *)toex + BBSIZE * indirblks);
+ 		}
+ 
+ 		/*
+@@ -581,6 +594,8 @@
+ 			int newex = nfound/EFS_MAXINDIRBBS +
+ 				(nfound % EFS_MAXINDIRBBS ? 1 : 0);
+ 
++			if (numindirex + newex > EFS_DIRECTEXTENTS)
++				copy_error("too many indirect extents");
+ 			/* we do the offsets below */
+ 			addextents(iex + numindirex, 0, bn, nfound,
+ 							EFS_MAXINDIRBBS);
+@@ -620,6 +635,7 @@
+ #endif
+ 	while (len) {
+ 		int thislen = MIN(len, maxexlen);
++		ex->ex_magic = 0;
+ 		ex->ex_offset = offset;
+ 		ex->ex_bn = bn;
+ 		ex->ex_length = thislen;
+@@ -647,7 +663,7 @@
+ 	iex++;
+ 	for (; iex < end; iex++) {
+ 		iex->ex_offset = ((extent *)(ex + nblocks * BBSIZE))->ex_offset;
+-		nblocks = iex->ex_length;
++		nblocks += iex->ex_length;
+ 	}
+ }
+ 
+@@ -695,6 +711,7 @@
+ }
+ 
+ 
++#ifndef IP64_COPY
+ /*
+  * write-buffered copy
+  *
+@@ -876,6 +893,8 @@
+  * but we assume this is used for dirblks, links and indirect extents which
+  * is minimal data compared to file data (copyed by excopy/copy)
+  */
++#endif
++
+ void
+ exdatacopy(char *data, int tofd, extent *toex, int nblocks)
+ {
+@@ -893,6 +912,7 @@
+ 	}
+ }
+ 
++#ifndef IP64_COPY
+ void
+ datacopy(int tofd, char *data, efs_daddr_t tobn, int nb)
+ {
+@@ -952,13 +972,16 @@
+ /*
+  * dirt simple allocator -- a cg-aware counter
+  */
++#endif
++
+ efs_daddr_t
+ dalloc(EFS_MOUNT *mp, int nblocks, int *nfound)
+ {
+ 	static int freebn, cgfree, cgno;
+ 	int foundbn;
+ 
+-	if (freebn == 0) { /* happens once first time */
++	if (mp->m_fs->fs_tfree == CAPACITYBLKS(mp->m_fs)) {
++		cgno = 0;
+ 		freebn = EFS_CGIMIN(mp->m_fs, 0) + mp->m_fs->fs_cgisize;
+ 		cgfree = mp->m_fs->fs_cgfsize - mp->m_fs->fs_cgisize;
+ 	}
+@@ -969,6 +992,9 @@
+ 		nblocks = cgfree;
+ 	}
+ 
++	if (nblocks <= 0 || nblocks > mp->m_fs->fs_tfree)
++		copy_error("destination out of space");
++	mp->m_fs->fs_tfree -= nblocks;
+ 	*nfound = nblocks;
+ 
+ 	cgfree -= nblocks;
+@@ -992,6 +1018,7 @@
+ 	}
+ }
+ 
++#ifndef IP64_COPY
+ /*
+  * kick off an aio_write of buf to blk+nblks for each of nfd aiocb's
+  */
+@@ -1131,3 +1158,4 @@
+ 	fclose(fp);
+ }
+ #endif
++#endif

@@ -2,20 +2,23 @@
 
 One kernel can boot multiple EFS images. Keep each as an ordinary MISC
 file in N64cart ROMFS. The default works with an empty SRAM save.
+The same ROM can [boot from a USB EFS partition](usb-storage.md#booting-from-usb)
+with `usbmode=host`. In that case no ROMFS file is pinned as the root.
 
 | SRAM setting | Effect |
 | --- | --- |
 | `root=romfs://irix.efs` | Boot the top-level `irix.efs` file (default) |
 | `root=romfs://dev/sdk.efs` | Boot `sdk.efs` in the cartridge's `dev` directory |
 | `rootrw=0` | Mount EFS read-only (default) |
-| `rootrw=1` | Request a writable EFS mount on the selected image |
+| `rootrw=1` | Request repair and a writable remount after the boot check |
 | `rootatime=1` | Restore automatic access-time writes to the selected writable EFS |
 
 By default (`rootatime=0`), reading directories, loading programs and
 reading files on the cartridge root leave their access times unchanged.
 This avoids delayed sector erases from otherwise read-only activity.
 Explicit timestamp changes, writes, modification times and status changes
-retain normal EFS behavior. The setting leaves USB disks and `/var` alone.
+retain normal EFS behavior. The setting also applies to a USB root.
+Other USB mounts and `/var` retain their own settings.
 Actual writes can still delay the console during flash programming.
 
 These are [IP64ENV1 settings](bootenv.md). The manager can supply the
@@ -37,6 +40,40 @@ and 255 bytes for the entire value. Empty components, `.` and `..` are invalid. 
 magic. A selected file that is missing or fails these checks stops boot.
 Look for the selected path and the actual EFS mount mode on UART.
 `kernname=/unix` still identifies the matching kernel inside EFS.
+
+## Checking the root at boot
+
+The kernel always mounts the selected EFS read-only first. A valid
+superblock with an unclean state can reach init if the files needed
+for startup are readable. An invalid checksum or geometry can prevent
+the initial mount. Keep a separate bootable image for offline repairs.
+
+The `fs::sysinit` entry runs [`/etc/bcheckrc`](../efs/bcheckrc) before
+single-user or multiuser startup. On the IRIX 6.5 system and SDK images,
+`/sbin/sgikopt rootrw` selects the policy for both USB and cartridge roots.
+
+| Boot setting | Check on `/hw/rdisk/root` | Result |
+| --- | --- | --- |
+| Omitted or `rootrw=0` | `fsck -t efs -c -n` | Report problems without writing. Keep `/` read-only. |
+| `rootrw=1` | `fsck -t efs -c -g` | Attempt safe repairs and request RW only on success. |
+
+The IRIX EFS checker skips the scan on a clean filesystem (`-c`). For
+a dirty filesystem, gentle mode (`-g`) stops if a repair risks data loss.
+The dedicated raw root node lets the checker access the selected disk
+while the filesystem is read-only. The mounted USB partition stays
+protected against ordinary raw writes.
+
+After a successful check with `rootrw=1`, the script runs `uadmin 4 0`
+(`A_REMOUNT`). The kernel checks the boot permission, rereads the on-disk
+superblock and requires a clean state and matching geometry. Only then
+does it report `EFS root mounted read-write after check`. A failed check
+or remount leaves the root read-only. Inspect the console log before
+attempting an offline repair.
+
+Update the kernel and root image together. Older images without the
+sysinit entry stay read-only. Rebuilt minimal and legacy images without
+`fsck_efs` rely on the kernel's clean-superblock check for remount.
+They require offline repair after an unclean shutdown.
 
 ## Using /romfs
 
@@ -194,6 +231,7 @@ file mode prohibits them or the catalog fails validation.
 
 ### Switch a used SDK root back to read-only
 
+The following workaround applies to legacy IRIX 6.2 images.
 On a writable SDK root, IRIX 6.2 `init` can replace the original
 `/dev/console` and `/dev/systty` links with the `cn` device (58, 0).
 On the next read-only boot, the shell's `>/dev/console` redirections

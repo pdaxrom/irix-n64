@@ -251,6 +251,41 @@ The model checks the programmed transactions. Physical bus reset timing,
 signalling, power and cable compatibility need a
 [hardware test](../ip64/bootenv.md#usb-mode).
 
+### USB root test
+
+Run `make -j6 ares-usbroot` with the [IRIX 6.5 SDK inputs](../dev/README.md#inputs).
+The test uses the 8 MiB machine, temporary accounts and a file-backed
+USB drive. It never opens a physical disk. Allow several minutes for
+the guest to transfer the system through the emulated hub.
+
+1. Boot the cartridge SDK read-only. Create EFS in a 512 MiB GPT
+   partition in slot 2. Set inode allocation hints in the free bitmap
+   as seen on a previously used USB drive. Run [efscopy](../ip64/usb-storage.md#booting-from-usb)
+   first with `-n`, then with `-v`. Reject a second copy onto the populated
+   partition. Run `fsck -n` and halt. The model rejects writes outside
+   the partition, during the dry run and after the copy completes. It
+   also checks that the copy cleared the old inode hints.
+2. Compare allocated inode numbers, metadata and contents against the
+   original image on the host. Set `EFS_DIRTY` and an incorrect free
+   block count with a valid checksum on the USB copy.
+3. Set `root=/hw/disk/usb0p2`, `rootdelay=1` and `rootwait=2`. Withhold
+   the drive and require a halt even with a bootable EFS in ROMFS.
+4. Empty ROMFS for all remaining boots. Boot the drive directly with
+   `rootdelay=2 rootwait=0` and no `rootrw`. Require the checker to report
+   the wrong count and the drive to see zero writes.
+5. Boot with `rootrw=1` through the hub and fail the repair write.
+   Require a failed check, a working login and a read-only root.
+6. Boot with `rootrw=1` and a working drive. Check the initial RO mount,
+   automatic repair and RW remount. Build and execute `hello` with IDO
+   at `-O2`, write `/usb-proof` and halt. Check the file on the host.
+7. Reboot with explicit `rootrw=0` and an empty `rootwait` value. Connect the hub
+   after 17 emulated seconds, require a clean EFS and read back the file.
+   Force a separate `fsck -n` scan to verify the corrected free block count.
+
+The UART logs and SCSI counts are in `out/ip64-ares/irix-dev65-root-*`
+and `out/ip64-ares/irix-dev65-empty.*`. The temporary disk is removed
+when the test exits.
+
 ### USB partitions and filesystems
 
 ```sh

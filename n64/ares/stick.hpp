@@ -47,10 +47,12 @@ struct USBStick {
 
   void init() {
     scenario = std::getenv("IP64_STICK") ? std::getenv("IP64_STICK") : "flash";
-    medium.reject = scenario == "hubfail";
+    medium.reject = scenario == "hubfail" || scenario == "root-fail";
     medium.admin = scenario == "admin";
+    medium.rootDisk = scenario.starts_with("root-");
+    medium.readOnly = scenario == "root-ro" || scenario == "root-verify" || scenario == "root-fail";
     if (scenario == "mbr" || scenario == "gpt" || scenario == "gptbackup" ||
-        scenario == "shell" || medium.admin || scenario.starts_with("fsinfo-"))
+        scenario == "shell" || medium.admin || medium.rootDisk || scenario.starts_with("fsinfo-"))
       medium.partitions();
     rw = scenario == "hubrw" || medium.reject || medium.directory;
     nic.inject = scenario == "rtlfault";
@@ -69,7 +71,7 @@ struct USBStick {
     hid.direct = scenario == "hid-direct";
     hid.enabled = hid.direct || scenario == "hid";
     if (hid.enabled) hid.attach(false);
-    if (hid.direct) return;
+    if (hid.direct || scenario == "root-ro") return;
     if (rw || nic.enabled || hid.enabled || scenario == "hub" || scenario == "hubplug" || scenario == "hubcycle") {
       hub = true;
       inserted = scenario != "hubplug";
@@ -83,6 +85,30 @@ struct USBStick {
   // Run the installed administration tools from the SDK root. Each
   // command finishes before the next line is entered on the guest UART.
   std::string shell(unsigned step) {
+    if (medium.rootDisk) {
+      static const char* install[] = {
+        "D=/hw/rdisk/usb0p2 && S=/romfs/irix.efs && mkfs -t efs -n 32768 $D && echo FORMATTED",
+        "efscopy -n $S $D && echo DRY-RUN-OK",
+        "efscopy -v $S $D && echo COPY-OK",
+        "if efscopy $S $D; then false; else echo NONEMPTY-REJECTED; fi",
+        "fsck -n $D && echo FSCK-OK",
+        "sync && halt"
+      };
+      static const char* boot[] = {
+        "df -k / && ls -l /hw/disk/root && ls /romfs && test ! -f /romfs/irix.efs && uname -a",
+        "cd /var && TMPDIR=/var make -f /sdk/Makefile OPT=-O2 hello && ./hello && echo CC-OK",
+        "echo USB-PERSISTED >/usb-proof && sync && halt"
+      };
+      std::string command;
+      if (scenario == "root-copy" && step < sizeof install / sizeof *install) command = install[step];
+      else if (scenario == "root-rw" && step < sizeof boot / sizeof *boot) command = boot[step];
+      else if (!step && scenario == "root-ro") command = "df -k / && test -x /usr/bin/cc && echo ARES-DONE";
+      // The IRIX shell aborts the current command list on a redirection error.
+      else if (!step && scenario == "root-fail") command = "if (echo test >/usb-proof); then echo UMASS-FAILED; else df -k / && echo ARES-DONE; fi";
+      else if (!step && scenario == "root-verify") command = "cat /usb-proof && df -k / && fsck -t efs -n /hw/rdisk/root && echo ARES-DONE";
+      else fail("Unexpected USB root prompt");
+      return command + " || echo UMASS-FAILED\r";
+    }
     if (medium.admin) {
       auto add = [](unsigned index, const char* label, const char* type = "") {
         const auto& part = test_volumes[index - 1];
@@ -312,6 +338,8 @@ struct USBStick {
     if (hid.direct && root.step == 6) hid.poll(usb, root.address);
     if (hid.enabled && inserted && child.step == 6) hid.poll(usb, child.address);
     if (scenario == "empty") return;
+    // Announce the hub after the normal 15-second root timeout has expired.
+    if (scenario == "root-verify" && n::cpu.profile.cpuCycles < 17000*ms) return;
     // On N64cart a full-speed drive did not register with just the
     // pull-downs enabled. Do not announce it until the host starts SOF.
     if (!present && !(r[CartUSB::sie/4] & 0x200)) return;
@@ -533,7 +561,7 @@ struct USBStick {
           root.step != 4 || aborts : transactions != 1 || aborts != 1))
         fail("USB error recovery failed");
     } else if (hub) {
-      unsigned events = rw || nic.enabled || hid.enabled ? 2 : scenario == "hubplug" ? 3 : 0;
+      unsigned events = (rw && !medium.rootDisk) || nic.enabled || hid.enabled ? 2 : scenario == "hubplug" ? 3 : 0;
       unsigned boots = scenario == "hubcycle" ? 2 : 1;
       if (resets != boots || aborts != unsigned(hid.stalled) ||
           root.step != 6 || !described || !enabled || change ||

@@ -352,7 +352,7 @@
  
  	if (is_specified(arg_initfile)) {
  		/*
-@@ -1909,239 +1734,23 @@
+@@ -1909,239 +1734,35 @@
  			      (char *) icode_file);
  	}
  
@@ -592,6 +592,10 @@
 +    {
 +        vertex_hdl_t block, console, tty;
 +        extern void ip64_devices_register(void);
++        extern const char *ip64_usb_root;
++        extern dev_t ipum_rootdev(const char *);
++        extern char arg_rootdelay[];
++        int seconds = atoi(arg_rootdelay);
 +        ip64_devices_register();
 +        if (hwgraph_char_device_add(hwgraph_root,
 +                "console", "cn", &console) != GRAPH_SUCCESS)
@@ -601,6 +605,14 @@
 +                "tty", "sy", &tty) != GRAPH_SUCCESS)
 +            panic("IP64 cannot register controlling tty");
 +        hwgraph_chmod(tty, 0666);
++        if (seconds) {
++            printf("IP64 root delay %d seconds\n", seconds);
++            delay(seconds * HZ);
++        }
++        if (ip64_usb_root) {
++            rootdev = ipum_rootdev(ip64_usb_root);
++            return;
++        }
 +        if (hwgraph_block_device_add(hwgraph_root,
 +                "disk/root", "iprd", &block) != GRAPH_SUCCESS)
 +            panic("IP64 cannot register root disk");
@@ -940,9 +952,130 @@
  		pn_free(&dpn);
  		return error;
  	}
+@@ -239,6 +246,8 @@
+ {
+ 	int error;
+ 	static int efsrootdone;
++	extern int ip64_begin_remount(void);
++	extern void ip64_end_remount(int);
+ 	struct cred *cr = get_current_cred();
+ 
+ 	switch (why) {
+@@ -254,7 +263,7 @@
+ 		break;
+ 	  case ROOT_REMOUNT:
+ 		ASSERT(bdp);
+-		vfs_setflag(vfsp, VFS_REMOUNT);
++		if (!(vfsp->vfs_flag & VFS_RDONLY)) return EBUSY;
+ 		break;
+ 	  case ROOT_UNMOUNT:
+ 		/*
+@@ -276,7 +285,24 @@
+ 	error = vfs_lock(vfsp);
+ 	if (error)
+ 		goto bad;
++	if (why == ROOT_REMOUNT) {
++		error = ip64_begin_remount();
++		if (error) {
++			vfs_unlock(vfsp);
++			return error;
++		}
++		vfs_setflag(vfsp, VFS_REMOUNT);
++	}
+ 	error = efs_mountfs(vfsp, bdp, rootdev, why, NULL, cr);
++	if (why == ROOT_REMOUNT) {
++		vfs_clrflag(vfsp, VFS_REMOUNT);
++		if (error) {
++			vfs_setflag(vfsp, VFS_RDONLY);
++			bhvtoefs(bdp)->fs_readonly = 1;
++			bhvtoefs(bdp)->fs_fmod = 0;
++		}
++		ip64_end_remount(error);
++	}
+ 	if (error) {
+ 		vfs_unlock(vfsp);
+ 		goto bad;
+@@ -313,7 +339,7 @@
+ 	      (error == EROFS) ? "write-protected device" : msg);
+ }
+ 
+-static int efs_checksb(struct efs *);
++static int efs_checksb(struct efs *, int);
+ 
+ static int
+ efs_mountfs(
+@@ -420,16 +446,25 @@
+ 		goto  bad;
+ 	}
+ 
+-	/*
+-	 * Check superblock consistency unless mounting root.  Remount
+-	 * of root has already checked dirtyness.  Return ENOSPC to clue
+-	 * mount into the need for an fsck.
+-	 * XXX shouldn't remount of root do whole efs_checksb?
+-	 */
+-	if (why == NONROOT_MOUNT && !efs_checksb(fs)) {
++	/* Only the initial read-only root may need fsck. A_REMOUNT
++	 * invalidates the block cache above and checks the repaired disk. */
++	if (!efs_checksb(fs, why == ROOT_INIT && (vfsp->vfs_flag & VFS_RDONLY)) ||
++	    (why != NONROOT_MOUNT && fs->fs_size > devsize)) {
+ 		error = ENOSPC;
+ 		goto bad;
+ 	}
++	if (why == ROOT_INIT && fs->fs_dirty != EFS_CLEAN)
++		printf("EFS root needs checking (state 0x%x)\n", fs->fs_dirty);
++	if (why == ROOT_REMOUNT) {
++		struct efs *old = mtoefs(mp);
++		if (old->fs_ncg != fs->fs_ncg || old->fs_firstcg != fs->fs_firstcg ||
++		    old->fs_cgisize != fs->fs_cgisize || old->fs_cgfsize != fs->fs_cgfsize ||
++		    old->fs_size != fs->fs_size) {
++			error = EINVAL;
++			goto bad;
++		}
++		vfs_clrflag(vfsp, VFS_RDONLY);
++	}
+ 
+ 	/*
+ 	 * Allocate VFS private data.
+@@ -481,6 +516,7 @@
+ 	 */
+ 	if (vfsp->vfs_flag & VFS_REMOUNT) {
+ 		bcopy(fs, mtoefs(mp), offsetof(struct efs, fs_readonly));
++		mtoefs(mp)->fs_readonly = fs->fs_readonly;
+ 	} else {
+ 		bcopy(fs, mtoefs(mp), sizeof(struct efs) - sizeof(struct cg));
+ 	}
+@@ -575,7 +611,10 @@
+ 		}
+ 	}
+ 
+-	spec_mounted(devvp);
++	if (why == ROOT_REMOUNT)
++		VN_RELE(rvp);	/* the original root inode is still held */
++	else
++		spec_mounted(devvp);
+ 
+ 	return 0;
+ 
+@@ -628,13 +667,13 @@
+  * for approximately 50 GB.
+  */
+ static int
+-efs_checksb(register struct efs *fs)
++efs_checksb(register struct efs *fs, int allow_dirty)
+ {
+ 	register int d_area;
+ 
+ 	if (efs_checksum(fs) != fs->fs_checksum &&
+ 	    efs_oldchecksum(fs) != fs->fs_checksum ||
+-	    fs->fs_dirty != EFS_CLEAN ||
++	    (!allow_dirty && fs->fs_dirty != EFS_CLEAN) ||
+ 	    fs->fs_ncg <= 0 ||
+ 	    fs->fs_sectors <= 0 ||
+ 	    fs->fs_bmsize <= 0 ||
 --- a/irix/kern/os/kopt.c
 +++ b/irix/kern/os/kopt.c
-@@ -164,6 +164,13 @@
+@@ -164,6 +164,15 @@
  
  char arg_kernname[100];		/* arcs pathnames can be very long */	
  
@@ -951,12 +1084,14 @@
 +char arg_videodepth[16];
 +char arg_rootrw[4];
 +char arg_rootatime[4] = "0";
++char arg_rootdelay[8] = "0";
++char arg_rootwait[8] = "15";
 +char arg_usbmode[8] = "device";
 +#endif
  #ifdef IP32
  char arg_ec0mode[5];
  char arg_bump_leds[4];
-@@ -360,6 +367,13 @@
+@@ -360,6 +369,15 @@
  	{ "mrconfig", arg_mrconfig, sizeof(arg_mrconfig), 1, },
  	{ "netmask", arg_netmask, sizeof(arg_netmask), 1, },
  	{ "kernname", arg_kernname, sizeof(arg_kernname), 1, },
@@ -965,6 +1100,8 @@
 +	{ "videodepth", arg_videodepth, sizeof(arg_videodepth), 0, },
 +	{ "rootrw", arg_rootrw, sizeof(arg_rootrw), 0, },
 +	{ "rootatime", arg_rootatime, sizeof(arg_rootatime), 0, },
++	{ "rootdelay", arg_rootdelay, sizeof(arg_rootdelay), 0, },
++	{ "rootwait", arg_rootwait, sizeof(arg_rootwait), 0, },
 +	{ "usbmode", arg_usbmode, sizeof(arg_usbmode), 0, },
 +#endif
  #ifdef IP32

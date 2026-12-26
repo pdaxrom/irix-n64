@@ -13,6 +13,8 @@
 #define IP64_ENV_ROOT     "root="
 #define IP64_ENV_ROOTRW   "rootrw="
 #define IP64_ENV_ROOTATIME "rootatime="
+#define IP64_ENV_ROOTDELAY "rootdelay="
+#define IP64_ENV_ROOTWAIT "rootwait="
 #define IP64_ENV_INITSTATE "initstate="
 #define IP64_ENV_USBMODE  "usbmode="
 #define IP64_DEFAULT_ROOT "romfs://irix.efs"

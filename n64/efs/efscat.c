@@ -147,8 +147,72 @@ static void check_o32(const char *expected)
     printf("Verified %u MIPS o32 ELF files\n", count);
 }
 
+/* Compare an efscopy result by inode number. Only physical placement
+ * and the number of extents may change. This also compares directory
+ * blocks, hard link relationships, and devices with no data extents. */
+static void compare_copy(const char *src, const char *dst)
+{
+    struct efs volumes[2];
+    int files[2];
+    unsigned limits[2], count = 0;
+    for (int i = 0; i < 2; i++) {
+        fs = &volumes[i];
+        open_image(i ? dst : src);
+        files[i] = fd;
+        limits[i] = fs->fs_ipcg * fs->fs_ncg;
+    }
+    for (unsigned ino = EFS_ROOTINO; ino < limits[0] || ino < limits[1]; ino++) {
+        struct efs_dinode di[2] = {0};
+        extent *list[2] = {0};
+        unsigned ix[2] = {0};
+        for (int i = 0; i < 2; i++) {
+            if (ino >= limits[i]) continue;
+            fd = files[i];
+            fs = &volumes[i];
+            di[i] = inode(ino);
+            if (!di[i].di_mode || !di[i].di_numextents) continue;
+            list[i] = extents(&di[i]);
+            di[i].di_numextents = 0;
+            memset(&di[i].di_u, 0, sizeof di[i].di_u);
+        }
+        if (!di[0].di_mode && !di[1].di_mode) continue;
+        if (memcmp(&di[0], &di[1], sizeof di[0]) || !!list[0] != !!list[1])
+            errx(1, "metadata differs at inode %u", ino);
+        for (unsigned b = 0; list[0] && b < BTOBB(di[0].di_size); ++b) {
+            char data[2][BBSIZE];
+            for (int i = 0; i < 2; i++) {
+                extent *ex = &list[i][ix[i]];
+                if (b == ex->ex_offset + ex->ex_length) ex = &list[i][++ix[i]];
+                fd = files[i];
+                read_at(data[i], BBSIZE, BBTOB(ex->ex_bn + b - ex->ex_offset));
+            }
+            if (memcmp(data[0], data[1], BBSIZE)) errx(1, "data differs at inode %u block %u", ino, b);
+        }
+        free(list[0]);
+        free(list[1]);
+        ++count;
+    }
+    printf("Verified metadata and contents of %u EFS inodes\n", count);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--dirty-super")) {
+        /* Emit just a test sector. A stale free count distinguishes a
+         * complete fsck from simply clearing the dirty flag. */
+        union { struct efs sb; char bytes[BBSIZE]; } sector;
+        open_image(argv[2]);
+        if (fs->fs_tfree < 1) errx(1, "no free space in fixture");
+        read_at(&sector, BBSIZE, EFS_SUPERBOFF);
+        sector.sb.fs_dirty = htons(EFS_DIRTY);
+        sector.sb.fs_tfree = htonl(fs->fs_tfree - 1);
+        sector.sb.fs_checksum = htonl(disk_checksum(&sector));
+        return fwrite(&sector, BBSIZE, 1, stdout) != 1 || fflush(stdout) != 0;
+    }
+    if (argc == 4 && !strcmp(argv[1], "--compare")) {
+        compare_copy(argv[2], argv[3]);
+        return 0;
+    }
     if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--check-o32")) {
         open_image(argv[2]);
         check_o32(argv[3]);
@@ -156,7 +220,7 @@ int main(int argc, char **argv)
     }
     int atime = argc == 4 && !strcmp(argv[1], "--atime");
     if (atime) { --argc; ++argv; }
-    if (argc != 3) errx(1, "usage: efscat [--atime] image.efs /path/to/file | efscat --space image.efs | efscat --check-o32 image.efs [count]");
+    if (argc != 3) errx(1, "usage: efscat [--atime] image.efs /path/to/file | efscat --space image.efs | efscat --check-o32 image.efs [count] | efscat --compare from.efs to.efs | efscat --dirty-super image.efs");
     if (!strcmp(argv[1], "--space")) {
         off_t bytes = open_image(argv[2]);
         printf("%s: %g KiB, %g KiB free, %d free inodes\n",

@@ -855,7 +855,7 @@
  		}
  		use_blkio = 1;
 -		if ((dfile.rfdes = open(rawpath,O_RDONLY)) < 0) 
-+		if ((dfile.rfdes = disk_open(rawpath, O_RDONLY, PARTITION)) < 0)
++		if ((dfile.rfdes = disk_open(rawpath, O_RDONLY, CHECK_EFS)) < 0)
  		{
  			iderror("%s: %s\n", rawpath, strerror(errno));
  			if (one_arg)
@@ -864,7 +864,7 @@
  		if (!nflag)
  		{
 -			if ((dfile.wfdes = open(rawpath,O_WRONLY)) < 0)
-+			if ((dfile.wfdes = disk_open(rawpath, O_WRONLY, PARTITION)) < 0)
++			if ((dfile.wfdes = disk_open(rawpath, O_WRONLY, CHECK_EFS)) < 0)
  			{
  				iderror("Can't open %s for writing: %s\n",
  					 rawpath, strerror(errno));
@@ -873,7 +873,7 @@
  	{
  		use_blkio = 0;	/* don't use readb/writeb: maybe BLK device */
 -		if ((dfile.rfdes = open(dev,O_RDONLY)) < 0) 
-+		if ((dfile.rfdes = disk_open(dev, O_RDONLY, PARTITION)) < 0)
++		if ((dfile.rfdes = disk_open(dev, O_RDONLY, CHECK_EFS)) < 0)
  		{
  			iderror("%s: %s\n", dev, strerror(errno));
  			if (one_arg)
@@ -882,7 +882,7 @@
  		if (!nflag)
  		{
 -			if ((dfile.wfdes = open(dev,O_WRONLY)) < 0)
-+			if ((dfile.wfdes = disk_open(dev, O_WRONLY, PARTITION)) < 0)
++			if ((dfile.wfdes = disk_open(dev, O_WRONLY, CHECK_EFS)) < 0)
  			{
  				iderror("Can't open %s for writing: %s\n",
  					dev, strerror(errno));

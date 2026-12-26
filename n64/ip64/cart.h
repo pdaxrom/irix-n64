@@ -43,6 +43,7 @@ extern void n64_usb_start(void);
 extern unsigned n64usb_read_phys(unsigned);
 extern void n64usb_write_phys(unsigned, unsigned);
 extern int ip64_usb_host;
+extern const char *ip64_usb_root;
 extern void ip64_usbh_attach(void);
 extern void ipum_queue_init(void);
 extern void ipum_service(int), ipum_wake(void);
@@ -69,7 +70,6 @@ extern unsigned ip64_root_slot, ip64_root_first, ip64_rom_size, ip64_fw_size;
 extern const unsigned char *ip64_rom_map;
 extern int ip64_root_probe_path(const char *);
 extern unsigned ip64_root_bytes;
-extern int ip64_efs_rw;
 extern int ip64_root_probe(void);
 extern int ip64_root_read(unsigned, unsigned char *, unsigned);
 #endif

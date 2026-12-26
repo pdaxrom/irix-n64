@@ -33,7 +33,9 @@ struct slice {
 static struct slice slices[1 + DISK_PARTITIONS];
 static vertex_hdl_t diskdir, rawdir;
 static lock_t qlock;
-static sv_t work, rescanned;
+static sv_t work, rescanned, attached;
+static dev_t boot_partition = NODEV;
+extern void prom_reinit(void);
 static dev_t rescan = NODEV;
 static int scan_error, changed;
 static buf_t *head, *tail;
@@ -44,6 +46,7 @@ ipum_queue_init(void)
     spinlock_init(&qlock, "umass");
     sv_init(&work, SV_DEFAULT, "umass");
     sv_init(&rescanned, SV_DEFAULT, "uscan");
+    sv_init(&attached, SV_DEFAULT, "uroot");
 }
 
 static void
@@ -127,10 +130,59 @@ disk_attach(const struct disk_attach_args *args, unsigned *handle)
     changed = 0;
     media = *args;
     *handle = slices[0].block;
+    sv_signal(&attached);
     mutex_spinunlock(&qlock, s);
     printf("umass: /hw/disk/usb0 /hw/rdisk/usb0 sectors=%u bytes=%u\n",
            (unsigned)args->da_sector_count, args->da_sector_size);
     return 0;
+}
+
+/* devinit runs before /hw is mounted. Wait for the host thread to publish
+ * a complete table, then alias the actual block vertex for mountroot. */
+dev_t
+ipum_rootdev(const char *path)
+{
+    struct slice *p;
+    timespec_t wait, left;
+    extern char arg_rootwait[];
+    int s, ticks, forever = !strcmp(arg_rootwait, "forever");
+    unsigned deadline;
+    if (!ip64_usb_host) {
+        printf("IP64 %s requires usbmode=host\n", path);
+        prom_reinit();
+        return NODEV;
+    }
+    printf("IP64 waiting for %s (rootwait=%s)\n", path, arg_rootwait);
+    deadline = (unsigned)lbolt + atoi(arg_rootwait) * HZ;
+    for (;;) {
+        s = mutex_spinlock(&qlock);
+        if (media.da_arg) {
+            for (p = slices + 1; p <= slices + DISK_PARTITIONS; p++)
+                if (p->count && !strcmp(p->name, path + sizeof("/hw/disk/") - 1)) {
+                    boot_partition = p->block;
+                    break;
+                }
+        }
+        ticks = (int)(deadline - (unsigned)lbolt);
+        if (boot_partition != NODEV || (!forever && ticks <= 0)) break;
+        if (forever) {
+            sv_wait(&attached, PZERO, &qlock, s);
+        } else {
+            wait.tv_sec = ticks / HZ;
+            wait.tv_nsec = (ticks % HZ) * (1000000000 / HZ);
+            sv_timedwait(&attached, PZERO, &qlock, s, 0, &wait, &left);
+        }
+    }
+    mutex_spinunlock(&qlock, s);
+    if (boot_partition == NODEV) {
+        printf("IP64 USB root unavailable: %s\n", path);
+        prom_reinit();
+        return NODEV;
+    }
+    if (hwgraph_edge_add(diskdir, dev_to_vhdl(boot_partition), "root") != GRAPH_SUCCESS)
+        panic("IP64 cannot register USB root");
+    printf("IP64 root on %s\n", path);
+    return boot_partition;
 }
 
 static void
@@ -159,6 +211,7 @@ disk_detach(unsigned handle, void *arg)
     buf_t *bp, *next;
     int s;
     if (arg != media.da_arg || handle != slices[0].block) return;
+    if (boot_partition != NODEV) panic("IP64 USB root disconnected");
     s = mutex_spinlock(&qlock);
     media.da_arg = 0;
     if (rescan != NODEV) {

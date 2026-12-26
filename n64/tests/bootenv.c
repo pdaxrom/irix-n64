@@ -109,6 +109,26 @@ int main(void)
     assert(!LOAD("kernname=/unix\n\0"));
     assert(!LOAD("kernname=irix.z64\0"));
     assert(!LOAD("root=/dev/root\0"));
+    assert(!strcmp(LOAD("root=/hw/disk/usb0p12\0usbmode=host\0"), "root=/hw/disk/usb0p12"));
+    assert(!LOAD("root=/hw/disk/usb0p0\0"));
+    assert(!LOAD("root=/hw/disk/usb0p2/..\0"));
+    assert(!LOAD("root=/hw/rdisk/usb0p2\0"));
+    assert(!LOAD("root=/hw/disk/usb0\0"));
+    assert(!strcmp(LOAD("rootwait\0"), "rootwait=forever"));
+    assert(!strcmp(LOAD("rootwait=\0"), "rootwait=forever"));
+    assert(!strcmp(LOAD("rootwait=0\0"), "rootwait=0"));
+    assert(!strcmp(LOAD("rootdelay=2\0rootwait=60\0"), "rootdelay=2"));
+    assert(!strcmp(ip64_environ[1], "rootwait=60") && !ip64_environ[2]);
+    assert(!LOAD("rootdelay=\0"));
+    assert(!LOAD("rootdelay=-1\0"));
+    assert(!LOAD("rootwait=1s\0"));
+    assert(!LOAD("rootwait=00 1\0"));
+    assert(!LOAD("rootdelay=10000000\0"));
+    assert(!LOAD("rootwait=0\0rootwait\0"));
+    assert(!LOAD("rootdelay=2\0rootdelay=0\0"));
+    assert(LOAD("rootatime=1\0usbmode=host\0initstate=2\0rootrw=1\0root=/hw/disk/usb0p2\0"
+                "videodepth=16\0videotiming=320x240\0kernname=/unix\0rootdelay=1\0rootwait=\0"));
+    assert(!strcmp(ip64_environ[9], "rootwait=forever") && !ip64_environ[10]);
     memset(data, 'x', sizeof(data));
     memcpy(data, "kernname=/unix", 14);
     data[108] = data[109] = data[110] = 0;
@@ -129,6 +149,13 @@ int main(void)
     assert(!strcmp(ip64_environ[2],"initstate=s"));
     assert(!strcmp(ip64_environ[3],"usbmode=host"));
     assert(!strcmp(ip64_environ[4],"rootatime=1") && !ip64_environ[5]);
+    assert(bootenv_set_var(&vars,0,"root","/hw/disk/usb0p2",NULL,0));
+    assert(bootenv_set_var(&vars,-1,"rootdelay","3",NULL,0));
+    assert(bootenv_set_var(&vars,-1,"rootwait","",NULL,0));
+    assert(bootenv_encode_block(&vars,(unsigned char *)&sram,NULL,NULL));
+    assert(!strcmp(ip64_read_bootenv(),"root=/hw/disk/usb0p2"));
+    assert(!strcmp(ip64_environ[5],"rootdelay=3"));
+    assert(!strcmp(ip64_environ[6],"rootwait=forever") && !ip64_environ[7]);
     puts("PASS N64cart manager root, rootrw, rootatime, initstate and usbmode SRAM encoding");
 #endif
     puts("PASS IP64 SRAM record, CRC, bounds, option allowlist and fallback");

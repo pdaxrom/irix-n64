@@ -2,8 +2,9 @@
 
 Select [`usbmode=host`](bootenv.md#usb-mode) in the ROM's SRAM settings.
 Use the TV or UART console. The default `device` mode provides USB
-Ethernet. The boot EFS stays in cartridge ROMFS in both modes. The
-`rootrw` setting applies only to that boot image.
+Ethernet. In host mode the kernel can mount its root from a cartridge
+image or an EFS partition on the USB drive. `rootrw` applies to the
+selected root.
 
 ## USB inventory
 
@@ -53,9 +54,89 @@ fails validation. It scans again on reconnect and after a successful
 table edit. A failed whole-disk write can leave the partition nodes
 unavailable until the disk is rescanned or reconnected.
 
-Mounts and swap activation are manual. Confirm the layout independently
+Other mounts and swap activation are manual. Confirm the layout independently
 before writing. A partition number alone cannot identify its contents.
 Keep raw writes away from mounted filesystems and active swap areas.
+
+## Booting from USB
+
+The kernel ROM stays on N64cart. IRIX can start PID 1 from a USB partition
+even when there is no EFS image in ROMFS. The RAM-backed `/var` and
+compressed swap still work without a USB swap partition.
+
+### Copy a cartridge installation
+
+Both `make rootfs65` and `make sdk-rootfs65` install `/sbin/efscopy`.
+This example assumes a cartridge image named `irix-sdk.efs` and an
+existing, empty 512 MiB EFS in GPT slot 2. Set these [boot variables](bootenv.md)
+for the ROM, start IRIX and log in as root.
+
+```text
+usbmode=host
+root=romfs://irix-sdk.efs
+rootrw=0
+```
+
+Check the drive, partition boundaries and filesystem before proceeding.
+Use the **raw** partition for the copy. Leave it unmounted.
+
+```sh
+S=/romfs/irix-sdk.efs
+D=/hw/rdisk/usb0p2
+fdisk -l /hw/rdisk/usb0
+fstyp "$D"
+fsck -n "$D"
+efscopy -n "$S" "$D"
+```
+
+Stop if any check fails. The IP64 port of SGI `efscopy` takes one
+read-only image and one clean, empty EFS partition made with `mkfs_efs`.
+An empty `lost+found` is allowed. It keeps the destination geometry and
+inode numbers from the source, so hard links survive and the extra space
+is available to IRIX. It never formats or repartitions the drive.
+`-n` checks metadata and simulates extent allocation without writing.
+On a previously used partition, the inode areas of the bitmap can
+contain allocation hints. Like phase 5 of SGI `fsck_efs`, the check
+excludes those bits from the free data block count. It still checks
+every allocated inode and rejects any unexpected directory entry or
+busy data block. The copy clears the old hints in its new bitmap.
+The copy repeats this check, marks the volume dirty before writing data
+and publishes a clean primary superblock last.
+
+```sh
+efscopy -v "$S" "$D" && fsck -n "$D" && sync && halt
+```
+
+Wait for `IP64 halted` before turning off the console. Keep the cartridge
+image for recovery.
+
+### Select the new root
+
+In the manager, change the same ROM's settings to the **block** partition.
+Use the slot you checked above. Start read-only.
+
+```text
+usbmode=host
+root=/hw/disk/usb0p2
+rootrw=0
+rootwait=15
+```
+
+Look for `IP64 root on /hw/disk/usb0p2` and `EFS root mounted read-only`.
+Run `df -k /` to check the capacity. IRIX names the selected device
+`/hw/disk/root`. To request writes, halt cleanly and set `rootrw=1` for
+the next boot. The kernel prints `EFS root mounted read-write after check`
+once the [startup check and remount](romfs.md#checking-the-root-at-boot) succeed.
+Keep the drive and hub powered and connected until halt.
+Removing the active disk causes a panic.
+
+Use [rootdelay and rootwait](bootenv.md#waiting-for-root) for slow drives.
+An unclean but bootable EFS can run `fsck` from its read-only root.
+If the partition is missing, the superblock is invalid or the system
+cannot run the checker, select the cartridge image explicitly with
+`rootrw=0` and inspect the unmounted USB partition with `fsck -n`.
+There is no automatic fallback. During a USB boot, `/romfs` remains
+accessible and no cartridge image is protected as the active root.
 
 ## Disk utilities
 
@@ -151,6 +232,27 @@ check. The `user` account verified a 30,988-byte file across all three
 mounts with `cmp` before cleanup. The swap test covered enabling,
 listing and removing the 64 MiB partition. It did not force paging on
 physical media.
+
+On the same 8 MiB console, `efscopy` transferred the 48 MiB IDO 7.1
+and N64 SDK 2.0L image from the cartridge to the 512 MiB EFS partition
+through the hub. The first test used a previously mounted partition
+with only an empty `lost+found` and inode allocation hints in the bitmap.
+The second test reformatted the same partition and ran the corrected
+`/sbin/efscopy` directly from the cartridge image. On both runs,
+`fsck -n` reported 844 files and 988,748 free blocks
+(494,374 KiB). A separate read-only comparison checked the metadata of
+all 844 allocated inodes and matched 51,309 data blocks byte for byte,
+allowing for different physical extent locations. On a read-only mount,
+`cmp` also confirmed that the copied `/unix` matched the cartridge kernel.
+
+On the next launch, the cartridge supplied the kernel and the USB drive
+supplied the root filesystem. With `usbmode=host`, `root=/hw/disk/usb0p2`
+and `rootrw=0`, the default 15-second wait covered hub discovery.
+The startup check found a clean EFS. IRIX reached the multiuser login
+prompt and obtained a DHCP lease over the RTL8150 on the same hub.
+`sgikopt root` returned `/hw/disk/usb0p2`, and `df -k /` reported
+520,030 KiB of usable space with 494,374 KiB free. Only zram was active
+as swap.
 
 ## Mounting filesystems
 

@@ -761,7 +761,6 @@ worker(void *arg)
     struct usb_core *core = kmem_alloc(sizeof(*core), KM_SLEEP);
     usb_error_t error;
 
-    ipum_queue_init();
     usb_task_system_init();
     usb_core_init(core);
     host.hcd.uh_ops = &ops;
@@ -791,6 +790,7 @@ void
 ip64_usbh_attach(void)
 {
     extern int cdl_attach_pri;
+    ipum_queue_init();
     printf("usb0: N64cart RP2040 host, ReBSD USB stack\n");
     sthread_create("usbhost", 0, 0, 0, cdl_attach_pri, KT_PS, worker, 0, 0, 0, 0);
 }

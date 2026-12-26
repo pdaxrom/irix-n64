@@ -143,6 +143,12 @@ int main(void)
     assert(!cf_stat(file,&e) && !e.size);
     assert(cf_create(0,"failure",0,&file) == CF_IO);
     assert(cf_sync() == CF_IO && cf_delete(root) == CF_RO);
+    /* USB root has no pinned ROMFS file. Catalog writes must still work. */
+    fault = 0;
+    ip64_root_bytes = ip64_root_slot = ip64_root_first = 0;
+    assert(!cf_start(mem) && !cf_root_writable());
+    assert(!cf_stat(root,&e) && !e.locked);
+    assert(!cf_create(0,"usb-root.tmp",0,&file) && !cf_delete(file));
     free(mem);
     puts("PASS ROMFS root selection, pinning, shared sectors, fragmented EFS writes and failure handling");
     return 0;

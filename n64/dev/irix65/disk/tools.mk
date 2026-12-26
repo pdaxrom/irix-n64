@@ -43,13 +43,25 @@ $(DISKOBJ)/bigio.o: $(L)/libdisk/src/bigio.c | setup
 	@mkdir -p $(@D)
 	$(ICC) $(ICCFLAGS) -c $< -o $@
 
-DISK_TOOLS := fdisk gpt fstyp mkfs.fat fsck.fat mkfs_efs fsck_efs
-PROGRAMS += $(DISK_TOOLS)
+DISK_TOOLS := fdisk gpt fstyp mkfs.fat fsck.fat mkfs_efs fsck_efs efscopy
+PROGRAMS += $(DISK_TOOLS) sgikopt
+$(T)/sgikopt: $(B)/nvram/nvram.o
 $(foreach f,$(DISK_TOOLS),$(eval $(T)/$(f): $(DISKOBJ)/$(f).o $(DISKOBJ)/media.o))
 $(T)/fdisk: $(DISKOBJ)/fdisk_mbr.o
 $(T)/fstyp $(T)/fsck.fat: $(DISKOBJ)/fat_subr.o
 $(T)/mkfs_efs: $(MK_OBJS) $(DISKOBJ)/bigio.o
 $(T)/fsck_efs: $(CK_OBJS) $(DISKOBJ)/bigio.o
+$(DISKOBJ)/efscopy.c: $(SGIEFS)/ntools/efscopy.c $(DISKSRC)/efscopy.patch
+	@mkdir -p $(@D)
+	install -m 644 $< $@
+	git apply --whitespace=error --directory=$(@D) $(DISKSRC)/efscopy.patch
+$(DISKOBJ)/efscopy.o: $(DISKOBJ)/efscopy.c
+$(DISKOBJ)/copyio.o: $(DISKSRC)/copyio.c
+$(DISKOBJ)/efscopy.o $(DISKOBJ)/copyio.o: $(DISKSRC)/copyio.h $(DISKSRC)/media.h \
+        $(SGIEFS)/nlib/libefs.h n64/ip64/diskio.h | setup
+	@mkdir -p $(@D)
+	$(ICC) $(ICCFLAGS) $(DISK_FLAGS) -DIP64_COPY -I$(SGIEFS)/nlib -c $(filter %.c,$^) -o $@
+$(T)/efscopy: $(DISKOBJ)/copyio.o $(B)/efs/nlib/efs_mount.o $(B)/efs/nlib/efs_iget.o
 .PHONY: disks
-disks: $(addprefix $(T)/,$(DISK_TOOLS))
+disks: $(addprefix $(T)/,$(DISK_TOOLS) sgikopt)
 all: disks

@@ -112,7 +112,7 @@ permit(unsigned id, cred_t *cr)
 {
     struct cf_entry e;
     int error;
-    if (id == ip64_root_slot) return EBUSY;
+    if (ip64_root_bytes && id == ip64_root_slot) return EBUSY;
     if (cr->cr_uid) return EACCES;
     if (!ip64_flash_writable()) return EROFS;
     error = load_store();
@@ -499,6 +499,7 @@ void ip64_mount_romfs(void)
 {
     int error;
     rval_t rv;
+    if (!ip64_rom_size) return;
     args.dir = "/romfs";
     args.spec = "N64cart";
     args.flags = MS_DATA | MS_NOSUID;

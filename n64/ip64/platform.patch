@@ -1158,7 +1158,7 @@
  $(BSD_NAME):$(BSD_NAME)($(BSD_OBJS)) MAKELIB
 --- a/irix/kern/os/vfs.c
 +++ b/irix/kern/os/vfs.c
-@@ -875,76 +875,14 @@
+@@ -875,76 +875,11 @@
  	struct vfssw *vsw;
  	vfs_t *rp = &rootvfs_data;
  	int s;
@@ -1234,10 +1234,7 @@
 -	}
 +    vsw = vfs_getvfssw("efs");
 +    if (!vsw) panic("IP64 requires EFS");
-+    {
-+        extern int ip64_efs_rw;
-+        if (!ip64_efs_rw) rp->vfs_flag |= VFS_RDONLY;
-+    }
++    rp->vfs_flag |= VFS_RDONLY; /* /etc/bcheckrc requests A_REMOUNT */
 +    VFS_INIT(rp);
 +    VFSOPS_ROOTINIT(vsw->vsw_vfsops, rp, error);
  

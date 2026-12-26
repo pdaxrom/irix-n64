@@ -88,6 +88,17 @@ struct Consoles {
       if (std::strlen(role) > 16) fail("USB mode too long");
       n += std::sprintf((char*)sram + 16 + n - 1, "usbmode=%s", role) + 1;
     }
+    auto option = [&](const char *key, const char *value) {
+      if (!value) return;
+      if (std::strlen(value) + n + std::strlen(key) + 2 > IP64_ENV_CAPACITY) fail("Root option too long");
+      n += std::sprintf((char*)sram + 16 + n - 1, "%s=%s", key, value) + 1;
+    };
+    option("root", std::getenv("IP64_ROOT"));
+    if (!writable) option("rootrw", std::getenv("IP64_ROOTRW"));
+    option("rootdelay", std::getenv("IP64_ROOTDELAY"));
+    option("rootwait", std::getenv("IP64_ROOTWAIT"));
+    sram[16+n-1] = 0;
+    sram[10] = n >> 8;
     sram[11] = n;
     unsigned crc = ip64_env_crc32(sram + 16, n);
     for (int i = 0; i < 4; ++i) sram[12+i] = crc >> (24 - 8*i);

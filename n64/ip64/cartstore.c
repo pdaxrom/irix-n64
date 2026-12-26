@@ -100,7 +100,7 @@ int cf_start(void *mem) {
         return CF_IO;
     scratch = flash_list_int + list;
     protected_sectors = scratch + CF_SECTOR;
-    if (ip64_root_slot < 3 || ip64_root_slot >= cf_count()) return CF_IO;
+    if (ip64_root_bytes && (ip64_root_slot < 3 || ip64_root_slot >= cf_count())) return CF_IO;
     /* Check every allocated chain, including tombstones the library may
      * reclaim. Two individually valid chains can still share a sector. */
     memset(protected_sectors, 0, flash_sector_limit / 8);
@@ -128,15 +128,17 @@ int cf_start(void *mem) {
             parent = romfs_dir_parent_id(parent);
         }
     }
-    romfs_entry e = slot(ip64_root_slot);
-    if (e.attr.names.type != ROMFS_TYPE_MISC || e.start != ip64_root_first ||
-        e.size != ip64_root_bytes) return CF_IO;
-    romfs_dir dir = directory(e.attr.names.parent ? romfs_dir_entry_index[e.attr.names.parent] : 0);
-    if (romfs_open_file_in_dir(&dir, e.name, &pinned, NULL) || pinned.nentry != ip64_root_slot)
-        return CF_IO;
-    memcpy(pinned_entry, flash_list_int + ip64_root_slot * sizeof(e), sizeof(e));
     memset(protected_sectors, 0, flash_sector_limit / 8);
-    if (!claim(&e)) return CF_IO;
+    if (ip64_root_bytes) {
+        romfs_entry e = slot(ip64_root_slot);
+        if (e.attr.names.type != ROMFS_TYPE_MISC || e.start != ip64_root_first ||
+            e.size != ip64_root_bytes) return CF_IO;
+        romfs_dir dir = directory(e.attr.names.parent ? romfs_dir_entry_index[e.attr.names.parent] : 0);
+        if (romfs_open_file_in_dir(&dir, e.name, &pinned, NULL) || pinned.nentry != ip64_root_slot)
+            return CF_IO;
+        memcpy(pinned_entry, flash_list_int + ip64_root_slot * sizeof(e), sizeof(e));
+        if (!claim(&e)) return CF_IO;
+    }
     ip64_rom_map = mem;
     mounted = true;
     return CF_OK;
@@ -156,7 +158,7 @@ bool romfs_flash_sector_erase(uint32_t a) {
 bool romfs_flash_sector_write(uint32_t a, uint8_t *p) {
     if (!romfs_flash_sector_erase(a) || !p) return false;
     unsigned pos = flash_start + ip64_root_slot * sizeof(romfs_entry);
-    if (pos >= a && pos - a < CF_SECTOR &&
+    if (ip64_root_bytes && pos >= a && pos - a < CF_SECTOR &&
         memcmp(p + (pos-a),pinned_entry,sizeof(pinned_entry))) return false;
     /* A ROMFS allocation can rewrite a map sector shared with the root.
      * Compare only the pinned links against their original flash values. */
@@ -260,6 +262,13 @@ static int read_file(unsigned id, unsigned off, unsigned char *p, unsigned *n) {
     if (e.dir) return CF_ISDIR;
     if (off >= e.size || !size) return CF_OK;
     if (size > e.size - off) size = e.size - off;
+    /* cf_start checked and pinned the whole root chain. Use its boot
+     * index instead of walking the entire image for each 4 KiB read. */
+    if (id == ip64_root_slot && ip64_root_bytes) {
+        if (!ip64_root_read(off, p, size)) return CF_IO;
+        *n = size;
+        return CF_OK;
+    }
     romfs_entry entry = slot(id);
     if (!romfs_validate_chain(&entry,off/CF_SECTOR,&sector)) return CF_IO;
     off %= CF_SECTOR;
@@ -316,7 +325,8 @@ int cf_truncate(unsigned id, unsigned size) { return write_file(id,size,NULL,NUL
 int cf_sync(void) { return failed ? CF_IO : result(romfs_sync()); }
 
 int cf_root_writable(void) {
-    return mounted && !failed && !pinned.entry.attr.names.mode && ip64_flash_writable();
+    return mounted && ip64_root_bytes && !failed &&
+           !pinned.entry.attr.names.mode && ip64_flash_writable();
 }
 
 /* Only the EFS block strategy may update a pinned sector. The catalog,

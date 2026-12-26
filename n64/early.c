@@ -77,6 +77,7 @@ struct n64_map {
 struct n64_map n64_memory;
 unsigned n64_ram_pages;
 int ip64_usb_host;
+const char *ip64_usb_root;
 
 void
 n64_vm_report(unsigned pages, unsigned ticks)
@@ -224,11 +225,15 @@ n64_early(char *begin, char *end)
     uart_puts(" available pages="); uart_hex(map->available_pages);
     uart_puts("\r\n");
     uart_puts("Starting IRIX VM\r\n");
-    if (n64_caps) {
+    {
         extern char arg_root[];
         const char *path = arg_root[0] ? arg_root : IP64_DEFAULT_ROOT;
+        if (*path == '/') ip64_usb_root = path;
         uart_puts(path);
-        if (ip64_root_probe_path(path)) {
+        if (ip64_usb_root) {
+            if (n64_caps) ip64_rom_size = ip64_flash_info(&ip64_fw_size);
+            uart_puts(" (USB partition)\r\n");
+        } else if (n64_caps && ip64_root_probe_path(path)) {
             uart_puts(" bytes=");
             uart_hex(ip64_root_bytes);
             uart_puts("\r\n");
@@ -249,8 +254,7 @@ ip64_root_report(unsigned state, unsigned pages)
 {
     if (state == 0) uart_puts("IRIX hwgraph: /hw/disk/root");
     if (state == 1) uart_puts("No EFS cartridge root");
-    if (state == 2) uart_puts(ip64_efs_rw ? "EFS root mounted read-write" :
-                                         "EFS root mounted read-only");
+    if (state == 2) uart_puts("EFS root mounted read-only");
     if (state == 3) uart_puts("IRIX p0: /hw mounted");
     if (state == 4) uart_puts("IRIX sd_init complete");
     if (state == 5) uart_puts("IRIX PID 1: starting icode");

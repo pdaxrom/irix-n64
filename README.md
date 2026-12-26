@@ -60,6 +60,7 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make -j4 ares-umass` | Run just the IRIX raw and block I/O tests with a simulated USB flash drive behind a hub |
 | `make -j4 ares-volumes` | Exercise [USB partitions](n64/ip64/usb-storage.md), FAT16, FAT32, VFAT names, EFS and swap with MBR, GPT and backup GPT |
 | `make -j4 IRIX65=1 ares-sdk-volumes` | Test [fdisk, GPT, mkfs, fsck](n64/ip64/usb-storage.md#disk-utilities), mounts and swap from the SDK shell |
+| `make -j6 ares-usbroot` | [Copy the SDK with efscopy and boot from a 512 MiB USB EFS](n64/ares/README.md#usb-root-test) on the 8 MiB machine |
 | `make ares-power` | Test [warm IPL3 restart, shutdown and RESET](n64/ares/README.md#power-tests) on disposable emulated flash |
 | `make ares-romfs` | Test [cartridge file access and EFS root selection](n64/ip64/romfs.md) across four ares boots |
 | `make ares-io` | Run six cartridge I/O fault tests with the minimal EFS in ares |
@@ -74,7 +75,9 @@ The short targets use macOS even when `INDY` is set. For the [native IRIX build]
 
 The standard and development images boot in multiuser mode. Leave `initstate` unset or set `initstate=2` for separate UART and TV logins. Set [`initstate=s`](n64/ip64/bootenv.md#boot-mode) for a single-user shell on UART. Use the root password from `out/macos-efs/accounts/passwords` in either mode.
 
-The default is `root=romfs://irix.efs`. A [boot variable](n64/ip64/bootenv.md) can select another image. The [ROMFS driver](n64/ip64/romfs.md) mounts the cartridge at `/romfs` and protects the active EFS file.
+The default is `root=romfs://irix.efs`. A [boot variable](n64/ip64/bootenv.md) can select another image or a [USB EFS partition](n64/ip64/usb-storage.md#booting-from-usb). The [ROMFS driver](n64/ip64/romfs.md) mounts the cartridge at `/romfs` and protects the active EFS file.
+
+The kernel starts with a read-only root. Only `rootrw=1` requests a writable remount after the [EFS startup check](n64/ip64/romfs.md#checking-the-root-at-boot). Update the kernel and root image together to use this feature.
 
 To switch off the console, run `halt` as root, wait for `IP64 halted` on UART or TV, then use the power switch. Run `reboot` to reload the current ROM through IPL3. The [physical RESET button](n64/ip64/romfs.md#shutdown-and-reset) can leave a writable volume dirty.
 

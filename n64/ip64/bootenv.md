@@ -12,12 +12,21 @@ starting USB. It never writes SRAM. Leave the other 130560 bytes alone.
 | 12 | 4 | Big-endian CRC-32/ISO-HDLC of the payload alone |
 | 16 | 496 | Printable ASCII `name=value` records, each terminated by zero, followed by one extra zero. Zero-fill unused bytes. |
 
-The manager should populate the record only for IP64, after loading the
-save and applying `swap_save_buffer()`, before `calc_md5()` and the existing
-word writes in `rom_loader.c`. The normal 128 KiB .sra disk representation
-reverses each group of four bytes. An in-memory override should be applied
-on each launch. Clear the header when explicitly disabling an override
-that might already exist in the save.
+N64cart Manager loads the 128 KiB `.sra` and reverses each group of four
+bytes with `swap_save_buffer()`. The per-ROM IP64 Boot Env mode determines
+what the manager puts into SRAM before calculating the save checksum.
+
+* **Off (.sra)** keeps the header from the selected `.sra` file.
+* **Env** (override) encodes `/saves/<rom>.env` into the first 512 bytes
+  in memory at each launch. Look for `bootenv: injected` on UART.
+* **Clear** zeroes the header in memory.
+
+For example, editing `/romfs/saves/irix-ip64.env` in IRIX only affects
+`irix-ip64.z64` in Override mode. Use the manager's SRAM editor for a
+direct save. A binary update must preserve bytes 512 through 131071 and
+use the word order of the on-disk save. After updating settings through
+`/romfs`, run `sync && halt`, wait for `IP64 halted`, then power cycle
+and launch the ROM from the manager. A warm reboot reuses live SRAM.
 
 Use lowercase `kernname=/unix`. This is the path of the matching IRIX ELF
 inside the guest. The ROM filename and the ROMFS root image are separate.
@@ -35,13 +44,15 @@ and looking up the selected EFS image.
 | --- | --- | --- |
 | `videotiming` | `320x240` progressive or `640x480` interlaced | `320x240` |
 | `videodepth` | `16` for RGBA5551 or `32` for RGBA8888 | `16` |
-| `root` | `romfs://` followed by the image path, up to 255 bytes including the prefix | `romfs://irix.efs` |
-| `rootrw` | `0` for read-only EFS or `1` to request writes inside the EFS image | `0` |
-| `rootatime` | `0` skips automatic access-time updates on cartridge EFS. `1` restores normal IRIX updates on a writable root | `0` |
+| `root` | `romfs://` followed by the image path, up to 255 bytes including the prefix, or `/hw/disk/usb0pN` in host mode | `romfs://irix.efs` |
+| `rootrw` | `0` keeps EFS read-only. Only `1` requests repair and a writable remount after the [boot check](romfs.md#checking-the-root-at-boot) | `0` |
+| `rootatime` | `0` skips automatic access-time updates on the root EFS. `1` restores normal IRIX updates on a writable root | `0` |
+| `rootdelay` | Seconds to pause before selecting the root device | `0` |
+| `rootwait` | Maximum seconds to wait for the USB partition, or `forever` | `15` |
 | `initstate` | `s` for single-user or `2` for multiuser | The image's `initdefault`, normally `2` |
 | `usbmode` | `device` for CDC ECM, `host` for USB disks, hubs, Ethernet adapters and [HID input](console.md#usb-hid-input), `off` to disable USB | `device` |
 
-Omit a storage key to use its default. The first path component
+Omit a storage key to use its default. For ROMFS the first path component
 follows the second slash directly. An alternate image can live in a
 subdirectory, for example `root=romfs://dev/sdk.efs`. A valid selection
 that cannot be opened stops boot. See [ROMFS and EFS](romfs.md) before
@@ -49,7 +60,30 @@ enabling writes.
 
 Unknown keys are ignored. Unsupported display values fall back individually.
 Duplicate supported keys, bad framing, a failed CRC, an invalid root prefix
-or size, or a value other than 0 or 1 for `rootrw` or `rootatime` discard the entire record. See [display geometry and RAM use](console.md#video-modes).
+or size, invalid timing values or a value other than 0 or 1 for `rootrw`
+or `rootatime` discard the entire record. See [display geometry and RAM use](console.md#video-modes).
+
+## Waiting for root
+
+IP64 mounts both cartridge and USB roots read-only first, even with
+`rootrw=1`. The init script in the root image handles the transition to RW.
+
+For a [USB root](usb-storage.md#booting-from-usb), set `usbmode=host` and
+use the block partition path, for example `root=/hw/disk/usb0p2`. The slot
+number is decimal without leading zeros. IP64 scans MBR slots 1–4 or
+GPT slots 1–16.
+
+* `rootdelay=N` pauses for N seconds before mounting either kind of root.
+  USB enumeration can proceed during the pause.
+* `rootwait=N` starts a separate timeout after that pause, only for USB.
+  Boot proceeds as soon as the requested partition appears. `rootwait=0`
+  checks once. Omitting the key gives the drive up to 15 seconds.
+* A bare `rootwait` waits indefinitely. In the manager, add the key with
+  an empty value or use `rootwait=forever`. Both appear as `forever` in
+  the boot log.
+
+Numeric values take one to seven decimal digits. Waiting covers device
+discovery only. An invalid EFS still fails the mount.
 
 ## USB mode
 
@@ -161,7 +195,8 @@ The [disk driver](usbdisk.c) supports one whole disk on LUN 0 with
 
 At attachment the driver scans MBR and GPT. Each supported partition
 gets a pair of nodes such as `/hw/disk/usb0p1` and `/hw/rdisk/usb0p1`.
-Mount filesystems and enable swap explicitly. Sector zero of `usb0` is
+The kernel mounts the [selected USB root](usb-storage.md#booting-from-usb)
+automatically. Mount other filesystems and enable swap explicitly. Sector zero of `usb0` is
 the beginning of the physical disk. Writes there can overwrite the table.
 Avoid concurrent raw and buffered access to the same sectors.
 Follow the [USB storage instructions](usb-storage.md) to use FAT16,

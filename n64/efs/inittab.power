@@ -1,2 +1,3 @@
+fs::sysinit:/sbin/sh /etc/bcheckrc </dev/null >/dev/console 2>&1
 of:0:wait:/sbin/uadmin 2 0 >/dev/console 2>&1 </dev/null
 rb:6:wait:/sbin/uadmin 2 1 >/dev/console 2>&1 </dev/null

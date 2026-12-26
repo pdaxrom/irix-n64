@@ -62,8 +62,8 @@ to fetch the Open64 math sources.
 
 | Target | EFS | Guest contents |
 | --- | --- | --- |
-| `make rootfs65` | `out/dev/system-irix65/irix.efs` | 16 MiB, 107 o32 ELF files. The kernel, IP64 runtime linker, nine shared libraries and 96 commands all come from source. |
-| `make sdk-rootfs65` | `out/dev/sdk20l-irix65/irix.efs` | 48 MiB by default, 135 o32 ELF files. Adds IDO 7.1, SDK 2.0L, development headers, startup objects and the IP64 `showprods`. |
+| `make rootfs65` | `out/dev/system-irix65/irix.efs` | 16 MiB, 109 o32 ELF files. The kernel, IP64 runtime linker, nine shared libraries and 98 commands all come from source. |
+| `make sdk-rootfs65` | `out/dev/sdk20l-irix65/irix.efs` | 48 MiB by default, 137 o32 ELF files. Adds IDO 7.1, SDK 2.0L, development headers, startup objects and the IP64 `showprods`. |
 
 The standalone image requires no IRIX installation media. The guest
 contains no compiler, SDK or product database. `make ares-rootfs65` runs
@@ -84,6 +84,7 @@ make ares-sdk-commands IRIX65=1
 make ares-sdk-ftp IRIX65=1
 make ares-sdk-initstate IRIX65=1
 make -j4 ares-sdk-volumes IRIX65=1
+make -j6 ares-usbroot
 make ares-sdk-multi IRIX65=1 ARES_VIDEO=320x240 ARES_DEPTH=16
 ```
 
@@ -98,6 +99,10 @@ Run `make ares-audio` to add the SGI examples to a separate image,
 Both source-built 6.5 images include the [USB disk utilities](../ip64/usb-storage.md#disk-utilities).
 With `usbmode=host`, use `fdisk -l /hw/rdisk/usb0` to list an attached
 drive. Partition editing and filesystem creation require an idle drive.
+Use [efscopy](../ip64/usb-storage.md#booting-from-usb) to transfer either
+read-only cartridge image to a larger, empty EFS partition. The
+[USB root test](../ares/README.md#usb-root-test) exercises the SDK build.
+
 By default, the native compilation tests mount the root read-only.
 Pass `ARES_ROOTRW=1` to `ares-dev65`, `ares-sdk65` or `ares-libm65`
 to exercise the cartridge's `rootrw=1` setting. Each test boots a
@@ -602,9 +607,10 @@ sync
 /projects/greet
 ```
 
-Run `/projects/greet` again after a clean reboot with `rootrw=1`. Before
-[switching a used SDK root back to read-only](../ip64/romfs.md#switch-a-used-sdk-root-back-to-read-only),
-check the console links. If the root is read-only,
+Run `/projects/greet` again after a clean reboot with `rootrw=1`. On
+legacy IRIX 6.2 images, check the console links before
+[switching a used SDK root back to read-only](../ip64/romfs.md#switch-a-used-sdk-root-back-to-read-only).
+If the root is read-only,
 save the source to a fresh ROMFS file with `cat greet.c > /romfs/greet.c`
 and `sync`. On the next boot, copy it back into a RAM directory with
 `cat /romfs/greet.c > greet.c` and repeat the `cc` command. ROMFS does
@@ -846,6 +852,31 @@ copy in `/romfs` against its build output.
 | `onetri.z64` | 45296 | 3143357654 |
 
 The ROM boot and display checks for this build ran in ares.
+
+### Native builds with a USB root
+
+The same 8 MiB N64 also booted the [512 MiB USB EFS copy](../ip64/usb-storage.md#physical-n64-test)
+read-only in multiuser mode. With only zram enabled for swap, IDO 7.1
+built and ran `hello` and produced all three SDK 2.0L ROMs. The stock
+`/sbin/sh` left `$PWD` unset, so use an explicit directory for `TMPDIR`.
+Run the following in a fresh directory on the RAM disk.
+
+```sh
+mkdir -m 700 /var/usbchk && cd /var/usbchk || exit 1
+TMPDIR=/var/usbchk
+PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+ROOT=
+TOOLROOT=
+export TMPDIR PATH ROOT TOOLROOT
+make -f /sdk/Makefile OPT=-O0 hello && ./hello
+make -f /sdk/N64.mk all && cksum *.z64
+```
+
+The sizes and checksums matched the table above, both on the console
+and after binary FTP transfer through the RTL8150 on the same hub.
+The transferred ROMs passed the ares pixel checks for `bars` and `tiles`
+and the RSP, RDP and VI buffer checks for `onetri`. Files in `/var` are
+lost at shutdown.
 
 ### Earlier hardware results
 

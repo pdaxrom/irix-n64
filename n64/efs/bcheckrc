@@ -1,0 +1,22 @@
+#!/sbin/sh
+# IP64 subset of IRIX initpkg/bcheckrc. The root is still read-only.
+# fsck_efs -c checks the on-disk clean flag before allocating its maps.
+rootfs=/hw/rdisk/root
+if test -x /sbin/sgikopt || test -x /sbin/fsck_efs; then
+    rw=`/sbin/sgikopt rootrw` || exit 1
+    if test "$rw" != 1; then
+        /sbin/fsck -t efs -c -n "$rootfs"
+        exit $?
+    fi
+    # SGI's gentle mode stops when a repair risks data loss.
+    /sbin/fsck -t efs -c -g "$rootfs" || {
+        echo "Root check failed. Keeping / read-only."
+        exit 1
+    }
+    # A_REMOUNT rereads and validates the superblock after fsck exits.
+    exec /sbin/uadmin 4 0
+fi
+
+# Minimal legacy images have no checker. A_REMOUNT also enforces
+# rootrw=1 and a clean superblock on those images.
+exec /sbin/uadmin 4 0 2>/dev/null

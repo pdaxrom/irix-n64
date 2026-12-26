@@ -11,6 +11,8 @@ struct USBMedium {
   unsigned volumeWrites[4]{}, volumeReads[4]{};
   unsigned mountSectors = 0, expectedFree = 0, infoLBA = 0, fatLBA = 0;
   bool mounted = false, scan = false, admin = false;
+  bool rootDisk = false, readOnly = false, guard = false;
+  static constexpr unsigned rootStart = 2048, rootBlocks = 512 * 2048;
   const char *directory = nullptr;
   static constexpr unsigned first = 273, blocks = 3;
   static constexpr unsigned page = 1024, pageBlocks = 8;
@@ -25,14 +27,37 @@ struct USBMedium {
 
   static u8 initial(unsigned i) { return u8(i * 37 + (i >> 8) + 13); }
 
+  // A previously mounted EFS can have inode allocation hints where
+  // mkfs left zeroes. Only data blocks participate in the free count.
+  void rootInodeHints(bool seed) {
+    auto sb = cache.data() + (rootStart + 1) * block;
+    auto half = [&](unsigned i) { return unsigned(sb[i]) * 256 + sb[i+1]; };
+    auto word = [&](unsigned i) { return (half(i) << 16) | half(i+2); };
+    unsigned first = word(4), stride = word(8), inodes = half(12), groups = half(18);
+    if (!stride || !inodes || inodes >= stride || !groups || first < 2 ||
+        first >= rootBlocks || groups > (rootBlocks - first) / stride ||
+        (first + groups * stride + 7) / 8 > (first - 2) * block)
+      fail("Invalid EFS geometry for inode hints");
+    auto bitmap = sb + block;
+    for (unsigned cg = 0; cg < groups; ++cg) {
+      unsigned base = first + cg * stride;
+      for (unsigned b = base; b < base + inodes; ++b) {
+        u8 mask = 1u << (b & 7);
+        if (seed) bitmap[b >> 3] |= mask;
+        else if (bitmap[b >> 3] & mask) fail("Stale EFS inode hints after efscopy");
+      }
+    }
+  }
+
   void partitions() {
     auto path = std::getenv("IP64_VOLUME_IMAGE");
     directory = std::getenv("IP64_VOLUME_OUTPUT");
     if (!path || !directory) fail("Missing partition fixture");
     auto file = std::fopen(path, "rb");
-    sectors = TEST_USB_SECTORS;
-    saved.resize(sectors * block);
-    if (!file || std::fread(saved.data(), 1, saved.size(), file) != saved.size() ||
+    sectors = rootDisk ? rootStart + rootBlocks + 2048 : TEST_USB_SECTORS;
+    auto& image = rootDisk ? cache : saved;
+    image.resize(sectors * block);
+    if (!file || std::fread(image.data(), 1, image.size(), file) != image.size() ||
         std::fgetc(file) != EOF || std::fclose(file)) fail("Bad partition fixture");
     auto large = std::getenv("IP64_LARGE_GPT");
     if (admin && large && !std::strcmp(large, "1")) {
@@ -42,6 +67,18 @@ struct USBMedium {
   }
 
   void checkVolumes() const {
+    if (rootDisk) {
+      std::fprintf(stderr, "USB root reads=%u writes=%u flushes=%u\n", reads, writes, flushes);
+      if (!volumeReads[1] || (!readOnly && (!writes || !flushes))) fail("Missing USB root I/O");
+      if (reject && (!failures || writes)) fail("Missing failed root repair");
+      if (readOnly) return;
+      // Publish only after the last SYNCHRONIZE CACHE and a clean halt.
+      auto path = std::string(directory) + "/root.efs";
+      auto file = std::fopen(path.c_str(), "wb");
+      if (!file || std::fwrite(cache.data() + block*rootStart, block, rootBlocks, file) != rootBlocks ||
+          std::fclose(file)) fail("Cannot save USB root");
+      return;
+    }
     if (!changed || !flushes) fail("Missing replug or SCSI sync");
     if (admin && !gap) {
       auto path = std::string(directory) + "/disk.img";
@@ -117,6 +154,7 @@ struct USBMedium {
   }
 
   void attach(const std::string& scenario) {
+    if (rootDisk) return; // One attachment per cold boot.
     if (saved.empty()) {
       saved.resize(sectors * block);
       for (unsigned i = 0; i < saved.size(); ++i) saved[i] = initial(i);
@@ -172,7 +210,15 @@ struct USBMedium {
         fail("Invalid SCSI sector range");
       if (!directory) std::fprintf(stderr, "umass %s(10) lba=%u blocks=%u tag=%u\n",
                    op == 0x28 ? "READ" : "WRITE", lba, count, tag);
-      if (directory) {
+      if (rootDisk) {
+        bool partition = lba >= rootStart && lba + count <= rootStart + rootBlocks;
+        if (op == 0x2a) {
+          if (guard || !partition) fail("Unexpected USB root write");
+          if (reject) { status = 1; ++failures; }
+          else if (readOnly) fail("Unexpected write on read-only boot");
+        }
+        if (op == 0x28 && partition) ++volumeReads[1];
+      } else if (directory) {
         unsigned i = 0;
         for (auto& v : test_volumes) {
           if (lba >= v.start && lba + count <= v.start + v.count) break;
@@ -213,7 +259,7 @@ struct USBMedium {
     }
     case 0x35: // SYNCHRONIZE CACHE(10)
       if (length || !dirty) fail("Unexpected SYNCHRONIZE CACHE");
-      std::memcpy(saved.data() + dirtyBegin, cache.data() + dirtyBegin, dirtyEnd - dirtyBegin);
+      if (!rootDisk) std::memcpy(saved.data() + dirtyBegin, cache.data() + dirtyBegin, dirtyEnd - dirtyBegin);
       dirty = false;
       ++flushes;
       if (!directory) std::fprintf(stderr, "umass SYNCHRONIZE CACHE(10) tag=%u\n", tag);

@@ -168,6 +168,12 @@ int main(int argc, char **argv)
     }
     if (argc == 3 || argc == 4) {
         assert(romfs_format());
+        if (argc == 3 && !strcmp(argv[1],"--empty")) {
+            FILE *out = fopen(argv[2], "wb");
+            assert(out && fwrite(bytes, 1, sizeof(bytes), out) == sizeof(bytes));
+            assert(!fclose(out));
+            return 0;
+        }
         pack(argv[1], argv[2], argc == 4 ? argv[3] : NULL);
         return 0;
     }

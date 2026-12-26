@@ -6,7 +6,7 @@ LIB65 := $(BUILD65)/lib
 CMD65 := $(CURDIR)/orig/eoe/cmd
 INIT_FILES += $(P65)/inittab
 image: $(P65)/disk/mkfs $(P65)/disk/fsck
-TOOLS += fdisk gpt fstyp mkfs.fat fsck.fat mkfs_efs fsck_efs mixer
+TOOLS += fdisk gpt fstyp mkfs.fat fsck.fat mkfs_efs fsck_efs efscopy sgikopt mixer
 SHARED_TOOLS :=
 REPLACED_TOOLS := df du vt100 xterm ansi dumb
 LIBDIRS := lib

@@ -20,6 +20,7 @@ d--755 0 0
         halt ---700 0 0 halt
         reboot ---700 0 0 reboot
         shutdown ---700 0 0 shutdown
+        bcheckrc ---700 0 0 bcheckrc
         uadmin l--777 0 0 ../sbin/uadmin
     $
     lib d--755 0 0
