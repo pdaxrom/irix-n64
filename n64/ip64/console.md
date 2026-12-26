@@ -382,6 +382,9 @@ per invocation through `scaninvent`.
 hinv
 hinv -c disk
 hinv -c graphics
+hinv -c audio
+hinv -v -t ai
+hinv -d n64ai -u 0
 hinv -d usbn
 hinv -t usb
 hinv -t joybus
@@ -394,8 +397,10 @@ numbers, link speed and the address filter.
 
 The inventory includes the VR4300 and FPU, caches, memory, RCP revisions,
 PI and SI, VI timing and framebuffer, and the onboard audio interface.
-The [KDSP and AI drivers](audio.md) provide stereo PCM output. The N64cart entry identifies the
-board and firmware size. The capabilities line lists features advertised
+For the [audio interface](audio.md#hardware-inventory), `hinv -v -t ai` also
+reports how many playback ports are in use and whether the master is muted.
+The N64cart entry identifies the board and firmware size.
+The capabilities line lists features advertised
 by the firmware. The UART reports its selected mode and `usbn0` appears
 only when the USB Ethernet driver attaches. The disk class includes the
 detected flash capacity, the logical RAM disk size and compressed swap

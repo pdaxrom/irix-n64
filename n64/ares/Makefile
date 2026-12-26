@@ -196,6 +196,11 @@ audio: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	    $(DEV_MODE) $(PI_CYCLES) >$$log.log 2>$$log.trace || \
 	    { tail -30 $$log.log; tail $$log.trace; exit 1; }; \
 	tail -15 $$log.log; grep '^AI ' $$log.trace; \
+	for hz in 44100 48000 32000; do \
+	    grep -q "^N64 Audio Interface (AI): N64AI, stereo 16-bit PCM, $$hz Hz, 4 KDSP ports" $$log.log; \
+	done; \
+	grep -q '^    KDSP mixer: 0/4 playback ports in use, master on' $$log.log; \
+	grep -q '^    KDSP mixer: 1/4 playback ports in use, master muted' $$log.log; \
 	grep -q "^Device name 'N64AI' label 'Nintendo 64 Audio'" $$log.log; \
 	grep -q "Interface name 'LineOut' label 'AV Out'" $$log.log; \
 	grep -q '^44100\.000000 Hz .*48681818\.000000 Hz .*1/1104' $$log.log; \

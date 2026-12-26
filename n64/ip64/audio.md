@@ -14,6 +14,23 @@ KDSP ring format. The hardware output is signed 16-bit stereo.
 Recording, events, sample timestamps, USB audio and Bluetooth are outside
 the current playback implementation.
 
+## Hardware inventory
+
+Run `hinv -c audio` for all audio hardware, `hinv -t ai` for the N64
+Audio Interface or `hinv -d n64ai -u 0` for unit zero. Add `-v` to see
+the number of open playback ports and the master mute state.
+
+```text
+N64 Audio Interface (AI): N64AI, stereo 16-bit PCM, 44100 Hz, 4 KDSP ports
+    KDSP mixer: 2/4 playback ports in use, master muted
+```
+
+The IRIX inventory identifies the hardware. [hinv](../user/aiinfo.c)
+reads its playback parameters in one read-only query to the KDSP master
+without opening a playback port. The rate is the nominal device setting
+shared by all ports. If the master is unavailable, only the hardware name
+is shown. Silent searches such as `hinv -s -t ai` use the inventory alone.
+
 ## Mixer
 
 Both images include [`/sbin/mixer`](../dev/irix65/mixer.c). Run `mixer`
@@ -124,10 +141,12 @@ The test logs in over the emulated UART on an 8 MiB NTSC N64 and runs
 the following commands in order.
 
 ```sh
+hinv -v -c audio
 printdevs
 getrate N64AI
 concert_a
 setrate N64AI 48000
+hinv -d n64ai -u 0
 alstereo
 mixer -6 -12
 getgain N64AI
@@ -135,6 +154,9 @@ mixer 0
 almix
 ```
 
+* `hinv` follows the device rate from 44,100 to 48,000 Hz. During
+  `almix`, a separate `hinv -v -t ai` process sees 32,000 Hz, one open
+  playback port and a muted master.
 * `printdevs` enumerates `N64AI` and its `LineOut` interface. `getrate`
   reports the requested rate and the master clock divider.
 * SGI's `concert_a` plays five seconds of a 441 Hz mono sine wave at
@@ -161,6 +183,21 @@ The tone reaches full scale. Turn playback volume down before listening.
 See `out/audio/run.log` for the UART session and `out/audio/run.trace` for
 the DAC and VI checks. In 640×480 mode the test also checks that the VI
 keeps switching fields during playback.
+
+## Hardware check
+
+On an 8 MiB NTSC N64 running the 48 MiB SDK image, IDO 7.1 compiled
+`altone` and a two-port test in `/var`. The TV reproduced a 440 Hz tone,
+400 Hz on the left, 700 Hz on the right, both tones in separate channels
+and then both in the center. The master mute silenced the next interval.
+Unmuting restored both tones. Each interval drained 70,560 frames per
+port, including the muted interval.
+
+With the master muted, two independent processes filled all four ports.
+A fifth open returned `No audio ports available`. After both processes
+drained and closed their ports, `altone` reopened the device and played
+44,100 frames. Both root and a regular user could query the active ports
+through `hinv`.
 
 ## Kernel path
 

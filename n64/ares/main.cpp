@@ -361,9 +361,9 @@ struct Cart : n::PIDevice {
           receive((consoles.root + "\r").c_str());
         if (audio.path && line == "# ") {
           switch (prompts++) {
-          case 0: receive("printdevs; getrate N64AI; echo\r"); break;
+          case 0: receive("hinv -v -c audio; printdevs; getrate N64AI; echo\r"); break;
           case 1: receive("concert_a; echo TONE-$?\r"); break;
-          case 2: receive("setrate N64AI 48000; alstereo\r"); break;
+          case 2: receive("setrate N64AI 48000; hinv -d n64ai -u 0; alstereo\r"); break;
           case 3: receive("mixer -6 -12; getgain N64AI; mixer 0; almix; echo ARES-DONE\r"); break;
           default: fail("Unexpected audio shell prompt");
           }

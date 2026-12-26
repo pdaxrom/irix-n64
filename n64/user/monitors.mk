@@ -22,7 +22,9 @@ $(D)/lsusb.o: EXTRA := -In64/ip64
 $(D)/lsusb.elf: $(D)/lsusb.o
 $(D)/devname.o: $(LIBC)/src/gen/devname.c $(LIBC)/inc/synonyms.h
 $(D)/devname.o: EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
-$(D)/hinv.elf: $(D)/hinv.o
+$(D)/aiinfo.o: n64/user/aiinfo.c n64/ip64/include/sys/hdsp.h n64/ip64/include/dmedia/audio.h
+$(D)/aiinfo.o: EXTRA := -In64/ip64/include
+$(D)/hinv.elf: $(D)/hinv.o $(D)/aiinfo.o
 
 # Follow Makefile.sgi. The 6.5 backend uses sysget instead of /dev/kmem.
 TOP_SRC := orig/eoe/cmd/top/top-3.4
@@ -53,5 +55,5 @@ $(D)/w.c: orig/eoe/cmd/bsd/w.c n64/user/w.patch | $(D)
 $(D)/w.o: $(D)/w.c $(D)/compat/sys/procfs.h
 $(D)/w.elf: $(D)/w.o
 
-$(D)/hinv.o $(D)/lsusb.o $(D)/devname.o $(D)/w.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
+$(D)/hinv.o $(D)/aiinfo.o $(D)/lsusb.o $(D)/devname.o $(D)/w.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
 	$(ICC) $(EXTRA) -I$(D)/compat $(CF) -c $(filter %.c,$^) -o $@

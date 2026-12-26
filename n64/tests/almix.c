@@ -88,6 +88,7 @@ static int
 independent(ALconfig cfg)
 {
     int ready[2], start[2], status, child, control, id;
+    ALpv state[2];
     ALport p;
     char ch, number[16];
     CHECK(pipe(ready) == 0 && pipe(start) == 0);
@@ -116,6 +117,19 @@ independent(ALconfig cfg)
         _exit(3);
     }
     CHECK(waitpid(control, &status, 0) == control && status == 0);
+    /* The inventory query must not take a playback slot or change mute. */
+    CHECK(mute(OUT, 1));
+    control = fork();
+    CHECK(control >= 0);
+    if (!control) {
+        execl("/sbin/hinv", "hinv", "-v", "-t", "ai", (char *)0);
+        _exit(4);
+    }
+    CHECK(waitpid(control, &status, 0) == control && status == 0);
+    state[0].param = AL_PORT_COUNT;
+    state[1].param = AL_MUTE;
+    CHECK(alGetParams(OUT, state, 2) == 2 && state[0].value.i == 1 && state[1].value.i);
+    CHECK(mute(OUT, 0));
     CHECK(mute(id, 0));
     p = alOpenPort("parent", "w", cfg);
     CHECK(p && id != alGetResource(p));
