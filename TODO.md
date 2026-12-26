@@ -52,6 +52,16 @@ above. Verify repeated builds through the unmodified guest makefile on
 hardware and compare the ROMs with those built by
 `make ares-sdk COMPILER=mipspro73 SDK_ROOTFS_KB=49152`.
 
+## USB keyboard on the TV console
+
+- [ ] Implement Num Lock for the numeric keypad. With Num Lock on,
+  the keypad should enter digits and the decimal point. With it off,
+  the corresponding keys should provide navigation, Insert and Delete.
+  Keep arithmetic operators and keypad Enter working in both modes.
+- [ ] Make Scroll Lock pause TV console output and resume it on the
+  next press. Preserve pending output in order, keep the LED in sync
+  with the pause state and leave the UART console independent.
+
 ## Investigation
 
 ### Audio sample-rate conversion (deferred)
