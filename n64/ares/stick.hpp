@@ -99,9 +99,28 @@ struct USBStick {
         "cd /var && TMPDIR=/var make -f /sdk/Makefile OPT=-O2 hello && ./hello && echo CC-OK",
         "echo USB-PERSISTED >/usb-proof && sync && halt"
       };
+      static const char* full[] = {
+        "df -k / && showprods -n ultra && test -f /usr/local/n64kit/nusys/sample/nu0/Makefile && echo KIT-OK",
+        "cd /usr/local/n64kit/niff && nifftools/checknb2 niffapi/yellow-cube.niff >/tmp/cube.nt && echo CHECK-OK",
+        "nifftools/nt2nb /tmp/cube.nt /tmp/cube.niff && cmp /tmp/cube.niff niffapi/yellow-cube.niff && echo NIFF-OK",
+        "head -5 /tmp/cube.nt >/tmp/bad.nt; if nifftools/nt2nb /tmp/bad.nt /tmp/cube.niff; then echo UMASS-FAILED; else cmp /tmp/cube.niff niffapi/yellow-cube.niff && echo BAD-OK; fi",
+        "cd nvfview && ./nvf2bin scene.nvf libexample/msn/load/cube.nvf /viewer.bin && test -s /viewer.bin && echo NVF-OK",
+        "./nvf2bin scene.nvf libexample/mgk/chars/animal.nvf /animal.bin && echo ANIM-OK",
+        "cd /tmp; man -c 1 ls > page && grep 'list contents of directory' page && echo MAN-OK",
+        "man -c 1 cc > compiler && grep 'MIPSpro C compiler' compiler && echo IDO-MAN-OK",
+        "man -c 1m inst > install && grep 'distribution image' install && echo INST-MAN-OK",
+        "whatis ls && troff -a -man /usr/share/man/man1/ls.1 > typeset && test -s typeset && echo TROFF-OK",
+        "inst -f /sdk/dist && inst -n -f /sdk/dist c_dev.man.relnotes && test ! -f /usr/relnotes/c_dev/TC && echo PREVIEW-OK",
+        "inst -f /sdk/dist c_dev.man.relnotes && showprods -n c_dev && test -s /usr/relnotes/c_dev/TC && echo INST-OK",
+        "inst -f /sdk/dist c_dev.man.relnotes && echo REINSTALL-OK",
+        "cd /var && TMPDIR=/var make -f /sdk/Makefile OPT=-O2 hello && ./hello && echo CC-OK",
+        "TMPDIR=/var make -f /sdk/N64.mk bars.z64 && test -s bars.z64 && echo ROM-OK",
+        "sync && halt"
+      };
       std::string command;
       if (scenario == "root-copy" && step < sizeof install / sizeof *install) command = install[step];
       else if (scenario == "root-rw" && step < sizeof boot / sizeof *boot) command = boot[step];
+      else if (scenario == "root-full" && step < sizeof full / sizeof *full) command = full[step];
       else if (!step && scenario == "root-ro") command = "df -k / && test -x /usr/bin/cc && echo ARES-DONE";
       // The IRIX shell aborts the current command list on a redirection error.
       else if (!step && scenario == "root-fail") command = "if (echo test >/usb-proof); then echo UMASS-FAILED; else df -k / && echo ARES-DONE; fi";

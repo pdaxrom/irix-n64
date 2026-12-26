@@ -85,6 +85,11 @@ include n64/efs/host.mk
 
 # Both development profiles use the same multiuser prototype.
 include n64/dev/profile.mk
+.PHONY: usb-rootfs65 ares-usb-full
+usb-rootfs65:
+	$(MAKE) IRIX65=1 FULL_USB=1 sdk-rootfs
+ares-usb-full:
+	$(MAKE) IRIX65=1 FULL_USB=1 usb-full-test
 DEV_IMAGES = dev-rootfs sdk-rootfs
 DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs zram-test-rootfs cc-rss-test-rootfs
 DEV_DISK = $(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
@@ -108,7 +113,7 @@ DEV_IMAGES += rootfs65
 DEV_TEST_IMAGES += rootfs-test65 audio-test-rootfs
 .PHONY: rootfs-test65 irix65-tools
 irix65-tools: $(DEV_INPUTS) ido-setup
-	$(MAKE) -f n64/dev/irix65/Makefile all
+	$(MAKE) -f n64/dev/irix65/Makefile all $(if $(filter 1,$(FULL_USB)),full-tools)
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): irix65-tools $(EFSCAT)
 rootfs65 rootfs-test65 audio-test-rootfs: SYSTEM_ONLY = 1
 audio-test-rootfs: SYSTEM65_DIR = out/audio
@@ -126,6 +131,10 @@ ares-hid: rootfs-test65 ares-tools test-hid
 	    EFS=$(SYSTEM65_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-usbroot: sdk-test-rootfs ares-tools
 	$(MAKE) -f n64/ares/Makefile usbroot REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
+	    EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
+.PHONY: usb-full-test
+usb-full-test: sdk-test-rootfs ares-tools
+	$(MAKE) -f n64/ares/Makefile usb-full REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
 	    EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-rootfs65: rootfs-test65 ares-tools
 	$(MAKE) -f n64/ares/Makefile commands ARES_IMAGE=$(DEV_IMAGE) \

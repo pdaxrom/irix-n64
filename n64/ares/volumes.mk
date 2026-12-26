@@ -147,3 +147,42 @@ usbroot: $(VOL)/gpt $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(EFSCAT)
 	grep -q 'Filesystem is clean' $$log.log; grep -q 'Phase 5 - Check Free List' $$log.log; \
 	if grep -q 'FREE BLK COUNT WRONG' $$log.log; then exit 1; fi; \
 	echo "PASS ares efscopy, 512 MiB USB EFS, rootwait, read-only fsck, repair, remount, IDO and persistence"
+
+# The large filesystem is a partition image. It never goes through ROMFS.
+.PHONY: usb-full
+usb-full: $(VOL)/gpt $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(EFSCAT)
+	@set -eu; umask 077; \
+	tmp=$$(mktemp -d $(VOL)/full.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	disk=$$tmp/disk.img; log=$(B)/$(ARES_IMAGE)-root-full; \
+	test "$$(wc -c <$(EFS))" -eq 536870912; \
+	dd if=/dev/zero of=$$disk bs=1048576 count=0 seek=514 2>/dev/null; \
+	$(VOL)/gpt -c $$disk && $(VOL)/gpt -a -b 2048 -s 1048576 -l EFS $$disk 2; \
+	dd if=$(EFS) of=$$disk bs=1048576 seek=1 conv=notrunc 2>/dev/null; \
+	$(B)/pack --empty $$tmp/empty.bin; \
+	$(LOGIN_ENV) IP64_INITSTATE=2 IP64_USBMODE=host IP64_STICK=root-full \
+	    IP64_ROOT=/hw/disk/usb0p2 IP64_ROOTRW=1 IP64_VOLUME_OUTPUT=$$tmp IP64_VOLUME_IMAGE=$$disk \
+	    $(B)/ip64 "$(PIF)" $(ROM).z64 $$tmp/empty.bin U $(PI_CYCLES) \
+	    >$$log.log 2>$$log.trace || { tail -22 $$log.log; tail -5 $$log.trace; exit 1; }; \
+	for line in 'IP64 root on /hw/disk/usb0p2' 'EFS root mounted read-only' 'EFS root mounted read-write' KIT-OK \
+	    CHECK-OK NIFF-OK BAD-OK NVF-OK ANIM-OK MAN-OK IDO-MAN-OK INST-MAN-OK TROFF-OK \
+	    PREVIEW-OK INST-OK REINSTALL-OK CC-OK ROM-OK 'IP64 halted'; do \
+	    grep -q "^$$line" $$log.log || { tail -30 $$log.log; exit 1; }; \
+	done; \
+	nvf=/usr/local/n64kit/niff/nvfview; \
+	$(EFSCAT) $(EFS) $$nvf/scene.nvf >$$tmp/scene; \
+	size=$$(wc -c <$$tmp/scene); size=$$((size)); \
+	for item in 'viewer msn/load/cube 0' 'animal mgk/chars/animal 1'; do \
+	    set -- $$item; \
+	    $(EFSCAT) $$tmp/root.efs /$$1.bin >$$tmp/viewer; \
+	    $(EFSCAT) $(EFS) $$nvf/libexample/$$2.nvf >$$tmp/model; \
+	    printf 'NVFV\000\000\000\002' | cmp -n 8 - $$tmp/viewer; \
+	    dd if=$$tmp/viewer bs=1 skip=40 count=$$size 2>/dev/null | cmp - $$tmp/scene; \
+	    dd if=$$tmp/viewer bs=1 skip=$$((72+size+32*$$3)) 2>/dev/null | cmp - $$tmp/model; \
+	done; \
+	dd if=$$tmp/viewer bs=1 skip=$$((72+size)) count=8 2>/dev/null >$$tmp/frames; \
+	printf '\000\000\000\000Bp\000\000' | cmp - $$tmp/frames; \
+	mkdir -p $$tmp/usr/relnotes/c_dev; \
+	(cd $$tmp && $(abspath out/dev/inst) $(abspath out/dev/media/ido71)/c_dev.idb \
+	    $(abspath out/dev/media/ido71)/c_dev.man usr/relnotes/c_dev/TC); \
+	$(EFSCAT) $$tmp/root.efs /usr/relnotes/c_dev/TC | cmp - $$tmp/usr/relnotes/c_dev/TC; \
+	echo "PASS ares USB full EFS, SDK, Kit, manuals and SGI package installation"

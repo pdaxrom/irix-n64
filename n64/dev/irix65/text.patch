@@ -1,0 +1,163 @@
+--- a/nroff/n1.c
++++ b/nroff/n1.c
+@@ -352,24 +352,20 @@
+ init1(a)
+ char a;
+ {
+-	register char *p;
+-	char *mktemp();
++	static char path[] = "/tmp/taXXXXXX";
+ 	register i;
+ 
+ #ifndef NROFF
+ 	acctg();/*open troff actg file while mode 4755*/
+ #endif
+-	p = mktemp("/tmp/taXXXXX");
+-	if(a == 'a')p = &p[5];
+-	if((close(creat(p, 0600))) < 0){
++	if((ibf = mkstemp(path)) < 0){
+ 		prstr("Cannot create temp file.\n");
+ 		exit(-1);
+ 	}
+-	ibf = open(p, 2);
++	unlink(path);
+ 	for(i=256; --i;)trtab[i]=i;
+ 	trtab[UNPAD] = ' ';
+ 	mchbits();
+-	if(a != 'a')unlkp = p;
+ }
+ init2()
+ {
+--- a/nroff/n2.c
++++ b/nroff/n2.c
+@@ -286,7 +286,6 @@
+ 	error |= x;
+ 	signal(SIGINT, SIG_IGN);
+ 	signal(SIGTERM, SIG_IGN);
+-	unlink(unlkp);
+ #ifdef NROFF
+ 	twdone();
+ #endif
+--- a/troff/n1.c
++++ b/troff/n1.c
+@@ -352,24 +352,20 @@
+ init1(a)
+ char a;
+ {
+-	register char *p;
+-	char *mktemp();
++	static char path[] = "/tmp/taXXXXXX";
+ 	register i;
+ 
+ #ifndef NROFF
+ 	acctg();/*open troff actg file while mode 4755*/
+ #endif
+-	p = mktemp("/tmp/taXXXXX");
+-	if(a == 'a')p = &p[5];
+-	if((close(creat(p, 0600))) < 0){
++	if((ibf = mkstemp(path)) < 0){
+ 		prstr("Cannot create temp file.\n");
+ 		exit(-1);
+ 	}
+-	ibf = open(p, 2);
++	unlink(path);
+ 	for(i=256; --i;)trtab[i]=i;
+ 	trtab[UNPAD] = ' ';
+ 	mchbits();
+-	if(a != 'a')unlkp = p;
+ }
+ init2()
+ {
+--- a/troff/n2.c
++++ b/troff/n2.c
+@@ -286,7 +286,6 @@
+ 	error |= x;
+ 	signal(SIGINT, SIG_IGN);
+ 	signal(SIGTERM, SIG_IGN);
+-	unlink(unlkp);
+ #ifdef NROFF
+ 	twdone();
+ #endif
+--- a/troff/t6.c
++++ b/troff/t6.c
+@@ -67,7 +67,8 @@
+ extern int vflag;
+ extern int ch0;
+ extern int lg;
+-char *fontfile = "/usr/lib/font/ftXX";
++static char default_font[] = "/usr/lib/font/ftXX";
++char *fontfile = default_font;
+ int ffi = 0;
+ extern int bd;
+ extern int level;
+--- a/tbl/t6.c
++++ b/tbl/t6.c
+@@ -20,7 +20,7 @@
+ #endif
+ 
+  /* t6.c: compute tab stops */
+-# define tx(a) (a>0 && a<128)
++# define tx(a) ((a) && !point(a))
+ # include "t..c"
+ maktab()
+ {
+@@ -51,7 +51,7 @@
+ 			case 'a':
+ 				acase[icol]=1;
+ 				s = table[ilin][icol].col;
+-				if (s>0 && s<128 && text)
++				if (tx(s) && text)
+ 					{
+ 					if (doubled[icol]==0)
+ 						fprintf(tabout, ".nr %d 0\n.nr %d 0\n",S1,S2);
+--- a/tbl/t8.c
++++ b/tbl/t8.c
+@@ -45,7 +45,7 @@
+ 		{
+ 		for(ip=nl; ip<nlin; ip=next(ip))
+ 			if (!vspen(s=table[ip][c].col)) break;
+-		if (s>0 && s<128)
++		if (s && !point(s))
+ 		fprintf(tabout, ".ne \\n(%c|u+\\n(.Vu\n",s);
+ 		continue;
+ 		}
+--- a/tbl/tb.c
++++ b/tbl/tb.c
+@@ -61,12 +61,12 @@
+ chspace()
+ {
+ char *pp;
+-if (spvecs[spcount])
+-	return(spvecs[spcount++]);
+ if (spcount>=MAXVEC)
+ 	error("Too many characters in table");
++if (spvecs[spcount])
++	return(spvecs[spcount++]);
+ spvecs[spcount++]= pp = calloc(MAXCHS+200,1);
+-if (pp== -1 || pp == 0)
++if (!pp)
+ 	error("no space for characters");
+ return(pp);
+ }
+@@ -80,17 +80,19 @@
+ if (tpcount<0 || thisvec+n > tpvecs[tpcount]+MAXCHS)
+ 	{
+ 	tpcount++;
++	if (tpcount>=MAXPC || n>MAXCHS)
++		error("Too many vectors in table");
+ 	if (tpvecs[tpcount]==0)
+ 		{
+ 		tpvecs[tpcount] = calloc(MAXCHS,1);
+ 		}
+ 	thisvec = tpvecs[tpcount];
+-	if (thisvec == -1)
++	if (!thisvec)
+ 		error("no space for vectors");
+ 	}
+ tp=thisvec;
+ thisvec+=n;
+-for(q=tp; q<thisvec; q++)
++for(q=tp; (char *)q<thisvec; q++)
+ 	*q=0;
+ return(tp);
+ }

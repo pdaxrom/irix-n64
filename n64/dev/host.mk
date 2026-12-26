@@ -75,6 +75,10 @@ IMAGE := $(SDK_DIR)
 GEOMETRY := 49152 512 1 32 511 1 1
 OS := $(INST_ROOT)/n64/OS2.0L/dist
 OS_FILES := $(MEDIA)/os/ultra.idb $(MEDIA)/os/ultra.dev
+ifeq ($(FULL_USB),1)
+OS_FILES += $(MEDIA)/os/ultra
+DEV_FILES += $(addprefix $(DEV_MEDIA)/,c_dev c_dev.man compiler_dev compiler_dev.man compiler_eoe compiler_eoe.man)
+endif
 LIBDRAGON ?= $(HOME)/Work/N64/libdragon
 IPL3_COMPAT ?= $(LIBDRAGON)/boot/bin/ipl3_compat.z64
 PR := Boot pif2Boot font romheader nld rspboot.o gspF3DEX2.fifo.o gspF3DEX2.xbus.o
@@ -154,6 +158,9 @@ SDK_MIN_KB := 32768
 export SDK_ROOTFS_KB ?= $(SDK_MIN_KB)
 endif
 GEOMETRY := $$((SDK_ROOTFS_KB * 2)) $(SDK_INODES) 1 32 511 1 1
+ifeq ($(FULL_USB),1)
+GEOMETRY := 1048576 32768 1 32 30832 1 1
+else
 .PHONY: check-sdk-size
 image: check-sdk-size
 check-sdk-size:
@@ -163,6 +170,7 @@ check-sdk-size:
 	    test $$((SDK_ROOTFS_KB % 4)) -ne 0; then \
 	    echo 'SDK_ROOTFS_KB must be a multiple of 4 from $(SDK_MIN_KB) to 130932 KiB' >&2; exit 1; \
 	fi
+endif
 else
 GEOMETRY := 55296 768 1 32 511 1 1
 endif
@@ -199,6 +207,9 @@ power-tools: $(D)/inst $(MEDIA)/base/eoe.idb $(MEDIA)/base/eoe.sw
 
 ifeq ($(IRIX65),1)
 include n64/dev/irix65/stage.mk
+ifeq ($(FULL_USB),1)
+include n64/dev/usb.mk
+endif
 else
 define install_base
 load base/eoe sw etc/ioctl.syscon $(MULTI_BASE) $(SDK_BASE) $(addprefix sbin/,$(TOOLS)) \
@@ -262,6 +273,7 @@ image: $(POWER_STAGE) $(INIT_FILES)
 	    cp $(abspath $(POWER_SCRIPTS)) etc/; ln -s ../sbin/uadmin etc/uadmin; \
 	    for p in $(POWER_CMDS); do ln -s ../etc/$$p sbin/$$p; ln -s ../../etc/$$p usr/bin/$$p; done; \
 	    $(install_compiler) \
+	    $(install_usb) \
 	); \
 	$(stage_multi) \
 	set -- $(GEOMETRY); \

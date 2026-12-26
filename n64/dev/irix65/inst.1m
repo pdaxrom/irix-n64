@@ -1,0 +1,55 @@
+.TH INST 1M
+.SH NAME
+inst \- install a selected SGI distribution image or subsystem on IP64
+.SH SYNOPSIS
+.B inst
+.BI \-f " dist"
+.RB [ \-nv ]
+.RB [ \-r " directory" ]
+.RI [ product.image [ .subsystem ]]
+.SH DESCRIPTION
+Without a selection, inst lists the subsystems in the product descriptors
+in the distribution directory.
+Supply a single image or subsystem to install it.
+The directory must contain the product descriptor, the matching .idb file
+and the requested image.
+Read the distribution from trusted media.
+.PP
+Use a writable EFS for installation.
+The default destination is the running root.
+Each file is unpacked in its destination directory and checked against
+the size and BSD checksum in the distribution.
+Existing files must match.
+A failed installation can leave earlier files in place.
+After resolving the problem, retry the same selection.
+.SH OPTIONS
+.TP
+.B \-n
+Preview selected paths without unpacking or writing files.
+This checks image headers and paths but does not verify payload checksums.
+.TP
+.B \-v
+Print each selected path.
+.TP
+.BI \-r " directory"
+Install under an existing directory.
+Use a private directory when examining a package before installation.
+.SH EXAMPLES
+.nf
+inst \-f /mnt/dist
+inst \-n \-f /mnt/dist c_dev.man.relnotes
+inst \-f /mnt/dist c_dev.man.relnotes
+showprods \-n c_dev
+.fi
+.SH FILES
+/usr/lib/inst contains the installation records.
+/var/inst points to this directory on the SDK system.
+.SH LIMITATIONS
+This IP64 implementation supports regular files, directories and
+relative symbolic links in im001V images.
+It installs regular files with mode 644 or 755.
+It skips hooks and does not resolve dependencies, apply ownership,
+create device nodes, upgrade, remove or roll back packages.
+Check the package ABI and required libraries before installation.
+.SH SEE ALSO
+showprods(1M)

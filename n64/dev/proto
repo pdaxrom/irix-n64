@@ -21,8 +21,9 @@ directory() (
         done
         test "$name" = '$'
     fi
-    for entry in "$1"/*; do
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
         name=${entry##*/}
+        case "$name" in .DS_Store|._*) continue ;; esac
         case "$seen" in *" $name "*) continue ;; esac
         if test -L "$entry"; then
             echo "$name l--777 0 0 $(readlink "$entry")"

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Install the unformatted sources. Only the keyword index is built here.
+set -eu
+export LC_ALL=C
+dest=$1
+mkdir -p "$dest"
+for dir in orig/eoe/man/man[1-9]* orig/eoe/man/manD; do
+    case $dir in *.OLD|*.SKIP) continue;; esac
+    sub=$(basename "$dir")
+    mkdir -p "$dest/$sub"
+    find "$dir" -type f \( -name '*.[1-9]*' -o -name '*.d[1-9]*' \) \
+        -exec sh -c 'cp "$@" "$0/"' "$dest/$sub" {} +
+done
+cp n64/dev/irix65/inst.1m "$dest/man1m/"
+awk '
+    FNR == 1 { matchname = 0; section = FILENAME; sub(/^.*\./, "", section) }
+    /^\.SH[ \t]+"?NAME/ { matchname = 1; next }
+    matchname && NF && !/^[.]/ {
+        gsub(/\\f[0-9PRIB]/, "")
+        gsub(/\\[&^]/, "")
+        gsub(/\\-/, "-")
+        sub(/ - /, " (" section ") - ")
+        print
+        matchname = 0
+    }
+' "$dest"/man*/* | sort -u >"$dest/whatis"
+test -s "$dest/whatis"

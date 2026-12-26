@@ -52,6 +52,20 @@ above. Verify repeated builds through the unmodified guest makefile on
 hardware and compare the ROMs with those built by
 `make ares-sdk COMPILER=mipspro73 SDK_ROOTFS_KB=49152`.
 
+## N64 Kit 5.2 on o32
+
+The [o32 NIFF tools](n64/dev/USB.md#niff-tools) replace the three
+n32 programs. Keep the Kit paths and command lines compatible.
+
+- [ ] Test `nt2nb` with indexed textures, palettes, external references
+  and other exporters. Compare decoded values where `nb2nt` rounds floats.
+- [ ] Extend `checknb2` beyond list and record headers to nested record
+  tags and sizes. Exercise malformed data before handing it to `nb2nt`.
+- [ ] Compare `nvf2bin` animation names and selector ranges on models
+  with multiple clips. Test the result in the Kit viewer on hardware.
+- [ ] Supply an o32 NIFF API for the Kit's `niffapi/sample.c`. The
+  original `libnis.a` contains 26 n32 objects and is excluded.
+
 ## USB keyboard on the TV console
 
 - [ ] Implement Num Lock for the numeric keypad. With Num Lock on,

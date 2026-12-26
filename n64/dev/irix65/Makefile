@@ -48,6 +48,7 @@ include $(P)/terminfo.mk
 include $(P)/link.mk
 include $(P)/audio.mk
 include $(P)/disk/tools.mk
+include $(P)/full.mk
 
 # These programs also serve smaller images that have a different libc.
 # Keep both the object tree and the header selection local to this image.
@@ -74,6 +75,9 @@ $(B)/make/%.o: EXTRA := -DMKDEBUG -DOLDVPATH -I$(C)/make
 $(B)/sh/%.o: EXTRA := -DACCT
 
 PATCHED_C := $(B)/mv/mv.c $(B)/swap/swap.c $(B)/libdisk/src/mountinfo.c
+PATCHED_C += $(B)/man/man.c $(B)/man/manwhat.c
+$(B)/man/man.c: $(C)/man/man.c $(P)/man.patch
+$(B)/man/manwhat.c: $(C)/man/manwhat.c $(P)/manwhat.patch
 $(B)/mv/mv.c: $(C)/mv/mv.c $(P)/mv.patch
 # The original n32 swap command passes a 64-bit off_t to printf("%lld").
 $(B)/swap/swap.c: $(C)/swap/swap.c $(P)/swap.patch
@@ -154,7 +158,7 @@ check-headers:
 .PHONY: verify
 verify:
 	@set -eu; test -s "$(EFS)"; test -s "$(KERNEL)"; \
-	"$(EFSCAT)" --check-o32 "$(EFS)" $(words $(SYSTEM_ELF) $(if $(filter 1,$(SYSTEM_ONLY)),,$(SDK_ELF))); \
+	"$(EFSCAT)" --check-o32 "$(EFS)" $(if $(filter 1,$(FULL_USB)),,$(words $(SYSTEM_ELF) $(if $(filter 1,$(SYSTEM_ONLY)),,$(SDK_ELF)))); \
 	check_file() { \
 	    "$(EFSCAT)" "$(EFS)" "$$1" | cmp - "$$2" || { echo "EFS mismatch at $$1" >&2; exit 1; }; \
 	}; \
@@ -162,6 +166,14 @@ verify:
 	    test "$$("$(EFSCAT)" "$(EFS)" "$$1")" = "$$2" || { echo "Bad link at $$1" >&2; exit 1; }; \
 	}; \
 	check_file /unix "$(KERNEL)"; \
+	if test "$(FULL_USB)" = 1; then \
+	    for p in $(filter-out inst,$(FULL_TOOLS)); do check_file /usr/bin/$$p $(T)/$$p; done; \
+	    check_file /usr/sbin/inst $(T)/inst; \
+	    kit=/usr/local/n64kit/niff; \
+	    check_file $$kit/nifftools/nt2nb $(T)/niff; \
+	    check_link $$kit/nifftools/checknb2 nt2nb; \
+	    check_link $$kit/nvfview/nvf2bin ../nifftools/nt2nb; \
+	fi; \
 	check_file /usr/lib/libaudio.so.1 "$(AL)"; \
 	check_link /usr/lib/libaudio.so libaudio.so.1; check_link /dev/hdsp ../hw/hdsp; \
 	$(if $(AUDIO_TEST),for p in $(AL_BIN); do check_file /sbin/$${p##*/} $$p; done;) \

@@ -114,28 +114,73 @@ static efs_ino_t lookup(struct efs_dinode *dir, const char *name)
     errx(1, "missing EFS entry %s", name);
 }
 
-/* Check every regular file in the finished image, including non-executable
- * DSOs and objects. SGI o32 files commonly leave the ABI field unset.
- * n32 uses ELFCLASS32 too, but sets EF_MIPS_ABI2 in e_flags. */
+/* SGI o32 files commonly leave the ABI field unset. n32 uses ELFCLASS32
+ * too, but sets EF_MIPS_ABI2 in e_flags. */
+static unsigned check_elf(const unsigned char *h, efs_ino_t ino, unsigned offset)
+{
+    if (memcmp(h, "\177ELF", 4)) return 0;
+    uint32_t flags;
+    memcpy(&flags, h + 36, sizeof flags);
+    flags = ntohl(flags);
+    unsigned abi = flags & 0xf000;
+    if (h[4] != 1 || h[5] != 2 || h[18] != 0 || h[19] != 8 ||
+        (flags & 0x20) || (abi && abi != 0x1000))
+        errx(1, "expected MIPS o32 ELF at inode %u offset %u (flags %#x)", ino, offset, flags);
+    return 1;
+}
+
+/* The Kit includes static libraries. Inspect the embedded objects as
+ * well as standalone files, without assuming a contiguous allocation. */
+static unsigned check_archive(const extent *list, unsigned size, efs_ino_t ino)
+{
+    unsigned char *data = malloc(size);
+    if (!data) err(1, "allocating archive");
+    for (unsigned pos = 0; pos < size; list++) {
+        unsigned n = BBTOB(list->ex_length);
+        if (n > size - pos) n = size - pos;
+        read_at(data + pos, n, BBTOB(list->ex_bn));
+        pos += n;
+    }
+    unsigned objects = 0;
+    for (unsigned pos = 8; pos < size;) {
+        if (size - pos < 60 || memcmp(data + pos + 58, "`\n", 2))
+            errx(1, "bad archive header at inode %u", ino);
+        char length[11], *end;
+        memcpy(length, data + pos + 48, 10);
+        length[10] = 0;
+        unsigned long n = strtoul(length, &end, 10);
+        if (end == length || end[strspn(end, " ")] || n > size - pos - 60)
+            errx(1, "bad archive size at inode %u", ino);
+        unsigned skip = 0;
+        if (!memcmp(data + pos, "#1/", 3)) {
+            char name[14];
+            memcpy(name, data + pos + 3, 13);
+            name[13] = 0;
+            unsigned long len = strtoul(name, &end, 10);
+            if (end == name || len > n) errx(1, "bad archive name at inode %u", ino);
+            skip = len;
+        }
+        pos += 60;
+        if (n - skip >= 52) objects += check_elf(data + pos + skip, ino, pos + skip);
+        pos += n + (n & 1);
+    }
+    free(data);
+    return objects;
+}
+
 static void check_o32(const char *expected)
 {
-    unsigned count = 0;
+    unsigned count = 0, objects = 0;
     for (efs_ino_t ino = EFS_ROOTINO; ino < fs->fs_ipcg * fs->fs_ncg; ++ino) {
         struct efs_dinode di = inode(ino);
         unsigned char h[52];
         if ((di.di_mode & IFMT) != IFREG || di.di_size < (int)sizeof h) continue;
         extent *list = extents(&di);
         read_at(h, sizeof h, BBTOB(list[0].ex_bn));
+        if (!memcmp(h, "!<arch>\n", 8))
+            objects += check_archive(list, di.di_size, ino);
         free(list);
-        if (memcmp(h, "\177ELF", 4)) continue;
-        uint32_t flags;
-        memcpy(&flags, h + 36, sizeof flags);
-        flags = ntohl(flags);
-        unsigned abi = flags & 0xf000;
-        if (h[4] != 1 || h[5] != 2 || h[18] != 0 || h[19] != 8 ||
-            (flags & 0x20) || (abi && abi != 0x1000))
-            errx(1, "expected MIPS o32 ELF at inode %u (flags %#x)", ino, flags);
-        ++count;
+        count += check_elf(h, ino, 0);
     }
     if (!count) errx(1, "no ELF files in image");
     if (expected) {
@@ -145,6 +190,7 @@ static void check_o32(const char *expected)
             errx(1, "expected %s ELF files, found %u", expected, count);
     }
     printf("Verified %u MIPS o32 ELF files\n", count);
+    if (objects) printf("Verified %u archived MIPS o32 objects\n", objects);
 }
 
 /* Compare an efscopy result by inode number. Only physical placement

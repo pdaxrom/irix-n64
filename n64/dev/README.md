@@ -64,11 +64,12 @@ to fetch the Open64 math sources.
 | --- | --- | --- |
 | `make rootfs65` | `out/dev/system-irix65/irix.efs` | 16 MiB, 109 o32 ELF files. The kernel, IP64 runtime linker, nine shared libraries and 98 commands all come from source. |
 | `make sdk-rootfs65` | `out/dev/sdk20l-irix65/irix.efs` | 48 MiB by default, 137 o32 ELF files. Adds IDO 7.1, SDK 2.0L, development headers, startup objects and the IP64 `showprods`. |
+| `make usb-rootfs65` | `out/dev/usb-irix65/irix.efs` | [512 MiB USB partition](USB.md) with the expanded headers, manuals, `inst`, IDO 7.1, SDK 2.0L and Kit 5.2. Test with `make ares-usb-full`. |
 
 The standalone image requires no IRIX installation media. The guest
 contains no compiler, SDK or product database. `make ares-rootfs65` runs
 the console tests on a disposable writable copy, then verifies login
-after a read-only restart. Only the SDK build needs the devopts 7.1
+after a read-only restart. Both SDK profiles need the devopts 7.1
 and OS2.0L [installation media](#inputs).
 
 ```sh
@@ -204,8 +205,8 @@ kernel, packages the boot ROM and creates the EFS image.
 
 The image check reads the installed links and runs
 `out/macos-efs/efscat --check-o32` on the finished EFS. It checks MIPS
-ELF headers on regular files, including shared libraries and startup
-objects. ELF class alone cannot distinguish n32 from o32, so it also
+ELF headers on regular files and inside static archives, including shared
+libraries and startup objects. ELF class alone cannot distinguish n32 from o32, so it also
 checks `EF_MIPS_ABI2`. The build checks the members of
 `/usr/lib/libultra_rom.a` separately with the cross-toolchain's `readelf`.
 
@@ -788,16 +789,17 @@ The empty file cannot store pages.
 `/usr/sbin/showprods -D 1 dev`. The 6.2 profiles use SGI's original
 `showprods`, `libinst.so` and `libC.so.1`. The 6.5 SDK profile uses
 [IP64 showprods](irix65/showprods.c), linked only against the rebuilt
-`libc.so.1`. It shares the [v8 parser](product.h) with the host and
+`libc.so.1`. It shares the [v5, v8 and v9 descriptor parser](product.h) with the host and
 supports product names, listing installed products, `-n` and `-D 1|2|3`.
-It handles the single installed branch per product used by this image.
-It omits the other SGI installation and inventory functions.
+It displays all installed branches of each product, including additions
+made with [IP64 inst](USB.md#installing-sgi-packages).
 The [host writer](product.c) uses the SGI v8 product descriptor to
 register `dev.sw.lib`. The 6.2 profiles install `crt1.o` and `crtn.o` from
 this subsystem. The 6.5 profile builds both from source and uses the
 product record for `makerom`. The writer preserves the media version and
-uses the EFS build time as the installation date. This minimal catalog covers just that branch
-of the development system. It does not track individual files or other products.
+uses the EFS build time as the installation date. The cartridge profile
+registers only that development system branch. The USB profile also
+records `ultra.dev` and the compiler documentation. Neither tracks file ownership.
 
 At boot, [init](../sdk/inittab) links `/var/inst` to `/usr/lib/inst` on
 the root volume in both modes. Run `showprods -n dev` to see the numeric

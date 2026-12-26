@@ -31,6 +31,7 @@ The macOS and IRIX builds share the patches and o32 assembly in [n64/common](n64
 | `make sdk-rootfs` | IDO 7.1 and N64 SDK 2.0L. The [SDK root size](n64/dev/README.md#choose-the-sdk-root-size) defaults to 32 MiB. Use `make sdk-rootfs SDK_ROOTFS_KB=49152` for 48 MiB. |
 | `make rootfs65`, `make ares-rootfs65` | [Standalone o32 IRIX 6.5](n64/dev/README.md#irix-65-source-build) with a source-built runtime linker. The 16 MiB EFS boots without a guest compiler or SDK. |
 | `make sdk-rootfs65`, `make ares-sdk65` | The same system with IDO 7.1, IP64 headers, a source-built product query and N64 SDK 2.0L. The separate EFS defaults to 48 MiB. |
+| `make usb-rootfs65`, `make ares-usb-full` | [512 MiB USB EFS](n64/dev/USB.md) with the o32 system, manuals, package installer, IDO 7.1, SDK 2.0L and N64 Kit 5.2. |
 | `make sdk-cart-kit65` | Stage the verified IRIX 6.5 [cartridge pair](n64/sdk/README.md#prepare-the-cartridge-on-the-mac) and SHA-256 manifest in `out/dev/sdk20l-irix65/n64cart/`. |
 | `make check-sdk-headers65` | Rebuild IP64 `netstat` on the Mac using the installed SDK image headers and libraries, then compare it with the installed command. |
 | `make ares-dev65` | Check the headers, then compile and run `hello` at `-O0` through `-O3`, SGI's `echo` and the [native audio example](n64/dev/irix65/altone.c) inside the 6.5 SDK image. |

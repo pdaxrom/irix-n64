@@ -17,6 +17,9 @@ ifneq ($(COMPILER),ido71)
 $(error IRIX65=1 requires COMPILER=ido71)
 endif
 SDK_DIR := out/dev/sdk20l-irix65
+ifeq ($(FULL_USB),1)
+SDK_DIR := out/dev/usb-irix65
+endif
 SYSTEM65_DIR := out/dev/system-irix65
 SDK_ROOTFS_KB ?= 49152
 endif

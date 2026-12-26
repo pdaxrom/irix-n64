@@ -998,6 +998,7 @@ int main(int argc, char** argv) {
       else if (std::strcmp(mode, "dns")) fail("Unknown NTP test mode");
     }
     cart.consoles.attach(path, cart.stick.scenario == "root-rw" || cart.stick.scenario == "root-fail" ||
+                               cart.stick.scenario == "root-full" ||
                                (cart.romfsTest && !std::strcmp(cart.romfsTest, "rw")));
     if (cart.stick.hid.direct) {
       n::controllerPort4.device.reset();

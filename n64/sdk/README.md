@@ -9,6 +9,9 @@ For a command you can run at the IRIX shell prompt, follow
 [Build a native IRIX program on the N64](../dev/README.md#build-a-native-irix-program-on-the-n64).
 The same SDK image supports both workflows.
 
+For the full source-built system with the SDK demonstration tree, Kit 5.2,
+manuals and the o32 NIFF commands, see the [512 MiB USB profile](../dev/USB.md).
+
 ## Prepare the cartridge on the Mac
 
 Skip this step if the console already boots the SDK image. Follow the

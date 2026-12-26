@@ -1,6 +1,5 @@
-/* Shared parser for one SGI v8 distribution or installation record.
- * All references are slices of the caller's buffer. The host marks one
- * installed subsystem, while showprods reads the same fields on IRIX. */
+/* SGI distribution and installation records. Flags and dates point into
+ * the input buffer so inst can publish a descriptor without rewriting it. */
 #ifndef IP64_PRODUCT_H
 #define IP64_PRODUCT_H
 #include <stdio.h>
@@ -25,7 +24,7 @@ typedef struct {
 
 static void bad_product(void)
 {
-    fprintf(stderr, "Invalid or unsupported IRIX v8 product record\n");
+    fprintf(stderr, "Invalid or unsupported IRIX product record\n");
     exit(1);
 }
 
@@ -78,33 +77,41 @@ static void dependencies(Cursor *c)
     }
 }
 
-static void reserved(Cursor *c)
+static void attributes(Cursor *c)
 {
-    if (read16(c) || read16(c) || read16(c)) bad_product();
+    unsigned i, n;
+    for (i = 0; i < 3; i++)
+        for (n = read16(c); n; n--) field(c, NULL, 0);
 }
 
 static void parse_product(unsigned char *buf, size_t size,
                           void (*visit)(const Product *))
 {
-    static const char format[] = "pd001V620P02";
+    const unsigned char *format;
     Cursor c;
     Product p;
-    unsigned i, j, n;
+    unsigned i, j, n, version;
     c.p = buf;
     c.left = size;
-    if (memcmp(take(&c, sizeof format), format, sizeof format) ||
+    format = take(&c, 13);
+    if (memcmp(format, "pd001V", 6) || format[12] ||
         read16(&c) != 0x7c4 || read16(&c) != 1 ||
-        read16(&c) != 0x7c3 || read16(&c) != 8) bad_product();
+        read16(&c) != 0x7c3) bad_product();
+    version = read16(&c);
+    if (version != 5 && version != 8 && version != 9) bad_product();
     part(&c, &p.product);
     p.product.flags = take(&c, 2) + 1;
     take(&c, 4); /* creation time */
-    reserved(&c);
+    if (version == 5) {
+        if (read16(&c)) bad_product();
+    } else attributes(&c);
     for (i = read16(&c); i; i--) {
         p.image.flags = take(&c, 2) + 1;
         part(&c, &p.image);
         take(&c, 4); /* format and order */
         p.version = value32(take(&c, 4));
-        reserved(&c);
+        if (version == 5 && (read16(&c) || read16(&c))) bad_product();
+        attributes(&c);
         for (j = read16(&c); j; j--) {
             p.subsystem.flags = take(&c, 2) + 1;
             part(&c, &p.subsystem);
@@ -112,8 +119,13 @@ static void parse_product(unsigned char *buf, size_t size,
             p.date = take(&c, 4);
             dependencies(&c);
             for (n = read16(&c); n; n--) dependencies(&c);
-            reserved(&c);
+            if (version != 5) {
+                dependencies(&c);
+                dependencies(&c);
+                dependencies(&c);
+            }
             for (n = read16(&c); n; n--) field(&c, NULL, 0);
+            if (version == 9) dependencies(&c);
             visit(&p);
         }
     }
