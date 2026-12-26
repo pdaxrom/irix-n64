@@ -61,6 +61,47 @@ keyboard(void)
 }
 
 static void
+leds(void)
+{
+    unsigned char buf[HID_MAX_PACKET + 1];
+    unsigned i;
+    /* Another application owns data on the same Output ID. */
+    const unsigned char mixed[] = {
+        6,0,255, 9,1, 0xa1,1, 0x75,8, 0x95,1, 9,2, 0x91,2, 0xc0
+    };
+    unsigned char shared[sizeof(hid_keyboard) + sizeof(mixed)];
+    const unsigned char split_leds[] = {
+        5,1, 9,6, 0xa1,1, 0x85,1, 5,7, 9,4, 0x15,0, 0x25,1, 0x75,1, 0x95,1, 0x81,2,
+        5,8, 9,1, 0x91,2, 0x85,2, 9,2, 0x91,2,
+        0x85,3, 9,3, 0x75,8, 0x95,64, 0x91,2, 0xc0
+    };
+    assert(PARSE(hid_keyboard) && map.outputs == 1);
+    assert(map.output[0].mask == 7 && map.output[0].id == 0);
+    for (i = 0; i <= 7; ++i) {
+        memset(buf, 0xff, sizeof(buf));
+        assert(hid_encode_leds(map.output, i, buf) == 1);
+        assert(buf[0] == i && buf[1] == 0xff);
+    }
+    hid_boot(&map, IP64_HID_KEYBOARD);
+    assert(map.outputs == 1 && hid_encode_leds(map.output, 5, buf) == 1 && buf[0] == 5);
+    hid_boot(&map, IP64_HID_MOUSE);
+    assert(!map.outputs);
+    assert(PARSE(hid_combo) && map.outputs == 1);
+    assert(map.output[0].function == 0 && map.output[0].id == 9);
+    assert(hid_encode_leds(map.output, HID_LED_CAPS | HID_LED_NUM, buf) == 3);
+    assert(buf[0] == 9 && buf[1] == 0x40 && buf[2] == 1);
+    assert(hid_encode_leds(map.output, HID_LED_SCROLL, buf) == 3);
+    assert(buf[0] == 9 && buf[1] == 0x80 && buf[2] == 0);
+    memcpy(shared, hid_keyboard, sizeof(hid_keyboard));
+    memcpy(shared + sizeof(hid_keyboard), mixed, sizeof(mixed));
+    assert(PARSE(shared) && !map.outputs);
+    assert(PARSE(split_leds) && map.outputs == 2);
+    assert(map.output[0].mask == HID_LED_NUM && map.output[1].mask == HID_LED_CAPS);
+    assert(hid_encode_leds(&map.output[1], HID_LED_CAPS, buf) == 2);
+    assert(buf[0] == 2 && buf[1] == 1);
+}
+
+static void
 pointer(void)
 {
     const unsigned char mouse[] = {0x15,253,127,255};
@@ -158,7 +199,7 @@ invalid(void)
 {
     unsigned char malformed[] = {5,1,9,6,0xa1,1,0x85,0,0xc0};
     unsigned char huge[] = {5,1,9,6,0xa1,1,5,7,9,4,0x75,8,0x97,255,255,255,255,0x81,2,0xc0};
-    unsigned char data[64] = {0};
+    unsigned char data[64] = {0}, out[HID_MAX_PACKET];
     unsigned char buf[sizeof(hid_combo)];
     unsigned i, j, fn;
     assert(!PARSE(malformed) && !PARSE(huge));
@@ -171,6 +212,8 @@ invalid(void)
             memcpy(buf, hid_combo, sizeof(buf));
             buf[i] = j;
             if (!PARSE(buf)) continue;
+            for (fn = 0; fn < map.outputs; ++fn)
+                assert(hid_encode_leds(&map.output[fn], 7, out) <= sizeof(out));
             for (fn = 0; fn < map.functions; ++fn) {
                 struct hid_sample s = sample(fn, map.kind[fn]);
                 data[0] = 1;
@@ -186,6 +229,7 @@ main(void)
 {
     repeat();
     keyboard();
+    leds();
     pointer();
     gamepad();
     combined();

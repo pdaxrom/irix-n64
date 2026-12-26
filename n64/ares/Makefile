@@ -201,6 +201,9 @@ hid hid-direct: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	fi; \
 	if grep -q '^HID-FAILED' $$log.log; then exit 1; fi; \
 	grep -q '^USB HID keyboard: device 2 interface 0 (/hw/ukbd0)' $$log.log; \
+	grep -q '^USB HID keyboard: device 2 interface 5 (/hw/ukbd1)' $$log.log; \
+	grep -q '^ukbd1: modifiers=0x00 keys= reports=4' $$log.log; \
+	test "$$(grep -c '^usb0: HID addr=2 interface=5 LEDs:' $$log.log)" = 1; \
 	grep -q '^USB HID mouse: device 2 interface 1 (/hw/umouse0)' $$log.log; \
 	grep -q '^USB HID gamepad: device 2 interface 3 (/hw/ugamepad0)' $$log.log; \
 	grep -q '^USB HID mouse: device 2 interface 0 (/hw/umouse0)' $$log.log; \
@@ -210,7 +213,7 @@ hid hid-direct: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	grep -q '^ugamepad0: buttons=0x00000801 hat=2 axes=-20,100,' $$log.log; \
 	grep -q '^HID-PRIVATE' $$log.log; grep -q '^HID-REMOVED' $$log.log; \
 	grep -q '^umouse0: buttons=0x00000001 delta=10,-3 wheel=0 reports=2' $$log.log; \
-	grep -q '^ukbd0: modifiers=0x00 keys= reports=6' $$log.log
+	grep -q '^ukbd0: modifiers=0x00 keys= reports=13' $$log.log
 
 .PHONY: audio
 audio: LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_CART_USB=$(CART_USB) \

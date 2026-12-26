@@ -1,6 +1,5 @@
-/* USB HID 1.11, sections 6.2.2 and 8. Keep one Input bit cursor per
- * Report ID, including padding and input fields we don't implement.
- * Output and Feature have separate layouts and never advance this cursor. */
+/* USB HID 1.11, sections 6.2.2 and 8. Input and Output have independent
+ * bit cursors for each Report ID. Feature items advance neither. */
 #include "hidreport.h"
 #ifdef _KERNEL
 #include <sys/types.h>
@@ -13,6 +12,7 @@
 
 #define DESKTOP 1
 #define KEYS 7
+#define LEDS 8
 #define BUTTON 9
 #define DIGITIZER 13
 #define USAGE(page,id) (((page) << 16) | (id))
@@ -125,6 +125,53 @@ add_input(struct hid_map *m, struct globals *g, struct locals *l,
     return 1;
 }
 
+/* SET_REPORT replaces a whole report. Skip an ID if it also controls
+ * unrelated outputs, without losing input or other LED report IDs. */
+static void
+add_output(struct hid_map *m, struct globals *g, struct locals *l,
+           unsigned fn, unsigned flags)
+{
+    struct hid_output *r;
+    unsigned i, start, u, index;
+    for (i = 0; i < m->outputs && m->output[i].id != g->id; ++i) {}
+    if (i == HID_MAX_OUTPUTS) return;
+    r = &m->output[i];
+    if (i == m->outputs) {
+        r->id = g->id;
+        ++m->outputs;
+    }
+    start = r->bits;
+    if (start > MAX_BITS) return;
+    if (!g->size || !g->count || g->count > (MAX_BITS - start) / g->size)
+        goto skip;
+    r->bits += g->size * g->count;
+    if (flags & 1) return; /* constant padding */
+    if (fn == NONE || m->kind[fn] != IP64_HID_KEYBOARD ||
+        (flags & (VARIABLE | RELATIVE)) != VARIABLE ||
+        (r->mask && r->function != fn)) goto skip;
+    r->function = fn;
+    for (i = 0; i < g->count; ++i) {
+        if (l->range) {
+            if (l->range != 2 || l->first > l->last || i > l->last - l->first)
+                goto skip;
+            u = l->first + i;
+        } else {
+            if (i >= l->n) goto skip;
+            u = l->usage[i];
+        }
+        /* Standard keyboard LEDs include Compose and Kana, both off. */
+        if (u < USAGE(LEDS,1) || u > USAGE(LEDS,5)) goto skip;
+        index = u - USAGE(LEDS,1);
+        if (index >= 3) continue;
+        if (r->mask & (1u << index)) goto skip;
+        r->bit[index] = start + i * g->size;
+        r->mask |= 1u << index;
+    }
+    return;
+skip:
+    r->bits = MAX_BITS + 1;
+}
+
 int
 hid_parse(struct hid_map *m, const unsigned char *p, unsigned len)
 {
@@ -203,6 +250,9 @@ hid_parse(struct hid_map *m, const unsigned char *p, unsigned len)
         case 0x80:
             if (!depth || !add_input(m, &g, &l, fn, v)) return 0;
             break;
+        case 0x90:
+            add_output(m, &g, &l, fn, v);
+            break;
         }
         if (!(tag & 12)) CLEAR(&l);
     }
@@ -216,7 +266,26 @@ hid_parse(struct hid_map *m, const unsigned char *p, unsigned len)
                 m->fields[n++] = m->fields[j];
         m->fields_used = n;
     }
+    for (i = n = 0; i < m->outputs; ++i) {
+        struct hid_output *r = &m->output[i];
+        if (r->mask && r->bits <= MAX_BITS - 8*m->numbered &&
+            (!m->numbered || r->id)) m->output[n++] = *r;
+    }
+    m->outputs = n;
     return m->fields_used != 0;
+}
+
+/* A numbered report carries its ID in both wValue and the data stage. */
+unsigned
+hid_encode_leds(const struct hid_output *r, unsigned leds, unsigned char *data)
+{
+    unsigned i, n = (r->bits + 7) / 8;
+    if (r->id) *data++ = r->id;
+    for (i = 0; i < n; ++i) data[i] = 0;
+    for (i = 0; i < 3; ++i)
+        if (leds & r->mask & (1u << i))
+            data[r->bit[i] / 8] |= 1u << (r->bit[i] % 8);
+    return n + (r->id != 0);
 }
 
 /* The two fixed boot layouts are used only after successful SET_PROTOCOL. */
@@ -235,6 +304,12 @@ hid_boot(struct hid_map *m, unsigned kind)
     m->reports = m->functions = 1;
     m->kind[0] = kind;
     m->report[0].bits = kind == IP64_HID_KEYBOARD ? 64 : 24;
+    if (kind == IP64_HID_KEYBOARD) {
+        m->outputs = 1;
+        m->output[0].bits = 8;
+        m->output[0].mask = HID_LED_NUM | HID_LED_CAPS | HID_LED_SCROLL;
+        for (i = 0; i < 3; ++i) m->output[0].bit[i] = i;
+    }
     m->fields_used = kind == IP64_HID_KEYBOARD ? 2 : 3;
     for (i = 0; i < m->fields_used; ++i)
         m->fields[i] = kind == IP64_HID_KEYBOARD ? keyboard[i] : mouse[i];

@@ -100,9 +100,15 @@ Run `make test-hid` for the [decoder tests](../tests/hid.c) alone.
 `make ares-hid` runs them and boots the multiuser IRIX 6.5 test image.
 The [receiver](hid.hpp) first exposes separate non-boot keyboard, mouse
 and gamepad interfaces, an unrelated vendor collection and a boot mouse
-with an invalid descriptor. This also exercises five periodic IN slots
+and keyboard with invalid descriptors. This exercises six periodic IN slots
 including the hub. IRIX checks inventory, raw state, delta consumption
 and keyboard permissions over UART.
+
+The model checks the interface number, Report ID, length and payload
+of every keyboard LED `SET_REPORT`. Repeating the Caps Lock report
+must toggle the LED just once and produce an uppercase U on the TV.
+The boot keyboard on interface 5 stalls a Num Lock write. Its next
+press must still reach IRIX and trigger another LED request.
 
 After removal, the model checks that only the hub retained a slot. It
 inserts a low-speed keyboard with an absolute touchpad on the same port.
@@ -111,6 +117,8 @@ without Boot Protocol. The test checks low-speed preambles, endpoint
 intervals and DATA toggles. It decodes the TV framebuffer and checks
 that unplugging a keyboard while holding X stops the repeat. A held Z
 on Joybus must repeat before the replacement keyboard types `hid`.
+Lock keys arrive on ID 3. The resulting Output reports must use ID 9
+with Caps Lock, Scroll Lock and Num Lock at bits 6, 7 and 8.
 The tests use synthetic descriptors and leave physical devices untouched.
 
 The direct low-speed case runs without a hub or Joybus keyboard. It

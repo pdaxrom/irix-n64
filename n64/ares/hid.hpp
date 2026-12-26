@@ -2,13 +2,13 @@
 // All traffic goes over the emulated RP2040. UART only drives the test shell.
 #include "../tests/hid-fixtures.h"
 struct USBHID {
-  bool enabled = false, direct = false, combined = false, boot = false;
+  bool enabled = false, direct = false, combined = false, stalled = false;
   using Bytes = std::vector<u8>;
   struct Interface {
     Bytes report;
-    std::deque<Bytes> queue;
+    std::deque<Bytes> queue, leds;
     unsigned sent = 0;
-    bool fetched = false;
+    bool fetched = false, boot = false;
   };
   Bytes config;
   std::vector<Interface> interfaces;
@@ -38,15 +38,20 @@ struct USBHID {
         0x75,8, 0x95,3, 0x81,6, 0xc0
       };
       add(shared);
-    } else if (combined) add(hid_combo);
-    else {
+    } else if (combined) {
+      add(hid_combo);
+      interfaces[0].leds = {{9,0,0}, {9,0x40,0}, {9,0xc0,0}, {9,0xc0,1}, {9,0,0}};
+    } else {
       const u8 vendor[] = {6,0,255,9,1,0xa1,1,0x75,8,0x95,8,0x81,2,0xc0};
-      const u8 broken[] = {5,1,9};  // Only this interface advertises Boot.
+      const u8 broken[] = {5,1,9};  // Boot fallback for both protocols.
       add(hid_keyboard);
       add(hid_mouse);
       add(vendor);
       add(hid_pad);
       add(broken, 2);
+      add(broken, 1);
+      interfaces[0].leds = {{0}, {2}, {3}, {7}, {5}, {4}, {0}};
+      interfaces[5].leds = {{0}, {1}, {0}};
     }
     config[2] = config.size();
     config[4] = interfaces.size();
@@ -55,17 +60,38 @@ struct USBHID {
   const u8* setup(unsigned request, unsigned index, unsigned length) {
     if (index >= interfaces.size()) fail("HID request to wrong interface");
     auto& iface = interfaces[index];
+    if ((request & 0xffff) == 0x0921) {
+      if (iface.leds.empty() || request >> 16 != (combined ? 0x0209u : 0x0200u) ||
+          length != iface.leds.front().size()) fail("Bad keyboard SET_REPORT");
+      return nullptr;
+    }
     if (request == 0x22000681 && length == iface.report.size()) {
       iface.fetched = true;
       return iface.report.data();
     }
     if (!length && request == 0x0a21) return nullptr;
-    if (!length && request == 0x0b21 && index == 4) {
-      boot = true;
+    if (!length && request == 0x0b21 && (index == 4 || index == 5)) {
+      iface.boot = true;
       return nullptr;
     }
     fail("Unexpected HID control request");
     return nullptr;
+  }
+
+  bool output(CartUSB& usb, unsigned length) {
+    unsigned index = usb.ram[1] & 0xffff;
+    auto& leds = interfaces.at(index).leds;
+    if (leds.empty() || length != leds.front().size()) fail("Unexpected HID Output");
+    for (unsigned i = 0; i < length; ++i)
+      if (usb.byte(0x180+i) != leds.front()[i]) fail("Wrong keyboard LED state");
+    leds.pop_front();
+    // Stall the first Num Lock change on the boot keyboard. Subsequent
+    // input and the next LED command must still reach interface 5.
+    if (index == 5 && !stalled && usb.byte(0x180) == 1) {
+      stalled = true;
+      return false;
+    }
+    return true;
   }
 
   void type() {
@@ -77,13 +103,17 @@ struct USBHID {
     } else if (combined) {
       q = {{1,0,8,0,0,0,0,0}, {2,1,250,0,50,0}, {1,0,0,0,0,0,0,0},
            {1,0,16,0,0,0,0,0}, {2,3,4,1,47,0}, {1,0,0,0,0,0,0,0},
-           {1,128,0,0,0,0,0,0}, {1,0,0,0,0,0,0,0}};
+           {1,128,0,0,0,0,0,0}, {1,0,0,0,0,0,0,0},
+           {3,1,0,0,0}, {3,1,64,0,0}, {3,0,64,0,4}, {3,0,64,0,4},
+           {3,0,0,0,0}, {3,1,64,0,4}, {3,0,0,0,0}};
     } else {
-      // Hold U for a second report. The console must see exactly one 'u'.
-      for (u8 key : {24,24,0,22,0,5,0}) q.push_back({0,0,key,0,0,0,0,0});
+      // Duplicate Caps Lock and U must produce one toggle and one uppercase U.
+      for (u8 key : {57,57,0,24,24,0,83,0,71,0,57,0,22,0,5,0,83,0,71,0})
+        q.push_back({0,0,key,0,0,0,0,0});
       interfaces[1].queue = {{5,251,7,255}};
       interfaces[3].queue = {{5,1,0x38,236,100}};
       interfaces[4].queue = {{2,1,255}};
+      for (u8 key : {83,0,83,0}) interfaces[5].queue.push_back({0,0,key,0,0,0,0,0});
     }
   }
 
@@ -123,13 +153,17 @@ struct USBHID {
   }
 
   void verify() const {
-    if (!direct && !boot) fail("Boot fallback not selected");
-    for (const auto& iface : interfaces)
+    if (!direct && !stalled) fail("Boot keyboard LED stall missing");
+    if (!direct && !combined && (!interfaces[4].boot || !interfaces[5].boot))
+      fail("Boot fallback not selected");
+    for (const auto& iface : interfaces) {
+      if (!iface.leds.empty()) fail("Missing keyboard LED update");
       if (!iface.fetched || !iface.queue.empty()) fail("Missing HID descriptor or report");
+    }
   }
 
   void checkTV(const std::string& screen) const {
-    const std::string prefix = direct ? "IRIS login: Hi" : "IRIS login: usbx";
+    const std::string prefix = direct ? "IRIS login: Hi" : "IRIS login: Usbx";
     auto pos = screen.rfind(prefix);
     if (pos == std::string::npos) fail("Missing composite USB keyboard input on TV");
     auto text = screen.substr(pos + prefix.size());
@@ -156,7 +190,7 @@ struct USBHID {
     }
     switch (step) {
     case 0: return "sleep 1; hinv -t hid\r";
-    case 1: type(); return "sleep 1; n64input list; n64input ukbd; n64input umouse; n64input umouse; n64input umouse 1; n64input ugamepad\r";
+    case 1: type(); return "sleep 1; n64input list; n64input ukbd; n64input ukbd 1; n64input umouse; n64input umouse; n64input umouse 1; n64input ugamepad\r";
     case 2: return "if su user -c 'n64input ukbd'; then echo HID-FAILED; else echo HID-PRIVATE; fi\r";
     case 3: verify();
             // Disconnect while holding X, independently of the time spent in su.

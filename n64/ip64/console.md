@@ -484,6 +484,23 @@ disconnecting the keyboard or closing the TV session stops the repeat.
 The console timer generates these characters independently of the
 USB report rate. Raw reads still report the physical keyboard state.
 
+Each USB keyboard starts with Caps Lock, Num Lock and Scroll Lock off.
+Pressing a lock key toggles the corresponding LED once. Holding the key
+or receiving a duplicate report leaves the LED unchanged. Caps Lock
+follows the keyboard mapper. Num Lock and Scroll Lock control the
+indicators only. They do not change keypad translation or pause output.
+
+The USB worker sends `SET_REPORT` on the keyboard interface's control
+pipe. It uses the LED positions and Report IDs declared in the Output
+items, or the standard one-byte layout in boot mode. See
+[USB HID 1.11, sections 7.2.2 and B.1](https://www.usb.org/sites/default/files/hid1_11.pdf)
+and the [LED usage page](https://www.usb.org/sites/default/files/hut1_5.pdf#page=98).
+The driver tracks up to eight Output IDs per interface and accepts
+reports up to 64 bytes including the ID. It skips reports that also
+control unrelated functions. Compose and Kana stay off. If a device
+rejects a write, the driver logs the first failure for that interface
+and continues processing input.
+
 Use `lsusb -t` for the physical topology and `hinv -t hid` for the
 functions currently attached. The device address links the two views.
 For example, a receiver with two interfaces may appear as
@@ -530,7 +547,7 @@ The driver supports up to eight applications per interface and one
 interrupt IN endpoint per interface. A report must fit a single packet
 of up to 64 bytes including any ID. The report descriptor limit is
 2048 bytes. Multitouch gestures, vendor-specific protocols such as
-XInput, output effects and keyboard LED updates are outside this driver.
+XInput and gamepad output effects are outside this driver.
 
 ### Composite receiver on hardware
 
@@ -554,6 +571,10 @@ on the same N64 with `irix-ip64.z64` built from commit `314e293`. The SDK
 EFS was unchanged. Both kernels reported `12260833` in `uname -a`.
 To identify the tested ROM, run `cksum /romfs/irix-ip64.z64`. Its
 checksum was `769275400` and its size was 2,064,384 bytes.
+
+On the same N64, the Caps Lock, Num Lock and Scroll Lock LEDs all
+worked with the updated `irix-ip64.z64` (POSIX `cksum` `3548145374`,
+2,064,384 bytes). The SDK EFS and boot settings were unchanged.
 
 ## Hardware check
 

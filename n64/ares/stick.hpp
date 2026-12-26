@@ -438,7 +438,14 @@ struct USBStick {
       if (cmd != (in ? 8u : 4u) || buf != (0x4400u | (pid << 13) | (in ? 0 : 0x8000) | n))
         fail("Bad control data or status direction, toggle or length");
       if (phase == Data) {
-        if (!in) {
+        if (!in && hid.enabled) {
+          if (!hid.output(usb, n)) {
+            r[0x50/4] |= 0x20000000;
+            phase = Setup;
+            return;
+          }
+          offset += n;
+        } else if (!in) {
           if (!nic.enabled || n != 1) fail("Unexpected control OUT data");
           nic.reg(usb, ram[0] >> 16, usb.byte(0x180));
           ++offset;
@@ -528,7 +535,8 @@ struct USBStick {
     } else if (hub) {
       unsigned events = rw || nic.enabled || hid.enabled ? 2 : scenario == "hubplug" ? 3 : 0;
       unsigned boots = scenario == "hubcycle" ? 2 : 1;
-      if (resets != boots || aborts || root.step != 6 || !described || !enabled || change ||
+      if (resets != boots || aborts != unsigned(hid.stalled) ||
+          root.step != 6 || !described || !enabled || change ||
           complete != (events ? 2u : boots) || portResets != complete || !armed ||
           notifications != events || scans != events + boots)
         fail("Incomplete hub enumeration or change handling");

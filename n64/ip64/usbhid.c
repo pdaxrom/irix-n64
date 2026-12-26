@@ -10,6 +10,7 @@
 #include <sys/uio.h>
 #include <usb/usbvar.h>
 #include <usb/usbhid.h>
+#include <usb/usb_task.h>
 #include <input/kbd.h>
 #include "hidreport.h"
 #include "hidinput.h"
@@ -17,6 +18,9 @@
 #include "ip64invent.h"
 
 #define REPORT_DESCRIPTOR 0x22
+#define OUTPUT_REPORT 2
+#define KEY_SCROLL_LOCK 0x47
+#define KEY_NUM_LOCK 0x53
 #define DESCRIPTOR_LIMIT 2048
 #define NUNITS (IP64_HID_TYPES * IP64_HID_UNITS)
 
@@ -24,6 +28,9 @@ struct hid_softc {
     struct hid_map map;
     struct usb_pipe *pipe;
     struct usb_xfer *xfer;
+    struct usb_task led_task;
+    unsigned char leds[HID_MAX_FUNCTIONS];
+    unsigned pending, warned;
     uByte report[HID_MAX_PACKET];
     int rearming;
 };
@@ -166,14 +173,29 @@ iphid_repeat(void)
 }
 
 static void
+queue_leds(struct hid_softc *sc, unsigned fn, unsigned changed)
+{
+    unsigned i;
+    for (i = 0; i < sc->map.outputs; ++i) {
+        const struct hid_output *r = &sc->map.output[i];
+        if (r->function == fn && (r->mask & changed)) sc->pending |= 1u << i;
+    }
+    if (sc->pending) usb_task_schedule(&sc->led_task);
+}
+
+static void
 keyboard(struct hid_unit *u, const struct ip64_hid_state *st)
 {
+    struct hid_softc *sc = u->owner;
+    unsigned old = sc->leds[u->function], leds = old;
     unsigned j, k, pressed, head;
     if (tty.source == u && !IP64_KEY_DOWN(st, tty.repeat.key)) tty.source = 0;
     for (j = 0; j < 28; ++j) {
         pressed = st->keys[j] & ~u->sample.state.keys[j];
         for (k = 8*j; pressed; ++k, pressed >>= 1) {
             if (!(pressed & 1)) continue;
+            if (k == KEY_NUM_LOCK) leds ^= HID_LED_NUM;
+            if (k == KEY_SCROLL_LOCK) leds ^= HID_LED_SCROLL;
             head = tty.head;
             kbd_mapper_key_down(&u->mapper, st->keys[28], k, emit, 0);
             /* Lock keys and unmapped usages emit no console bytes. */
@@ -182,6 +204,13 @@ keyboard(struct hid_unit *u, const struct ip64_hid_state *st)
                 ip64_repeat_start(&tty.repeat, k, lbolt);
             }
         }
+    }
+    /* ReBSD's mapper owns Caps Lock, including on keyboards without LEDs. */
+    if (u->mapper.km_caps_lock) leds |= HID_LED_CAPS;
+    else leds &= ~HID_LED_CAPS;
+    if (leds != old) {
+        sc->leds[u->function] = leds;
+        queue_leds(sc, u->function, old ^ leds);
     }
 }
 
@@ -238,6 +267,33 @@ request(struct usb_interface *iface, unsigned type, unsigned code, unsigned valu
     USETW(req.wLength, length);
     e = usb_control_request(iface->ui_device, &req, data, length, USB_ENUM_TIMEOUT_MS, &actual);
     return !e && actual != length ? USB_STATUS_SHORT_XFER : e;
+}
+
+/* The host worker runs this after rearming interrupt IN, outside splhi.
+ * A receiver may reject LED writes. Keep input working and never spin
+ * on a failed output request. */
+static void
+send_leds(void *arg)
+{
+    struct usb_interface *iface = arg;
+    struct hid_softc *sc = iface->ui_private;
+    uByte data[HID_MAX_PACKET];
+    unsigned i, len;
+    usb_error_t err;
+    for (i = 0; i < sc->map.outputs; ++i) {
+        const struct hid_output *r = &sc->map.output[i];
+        if (!(sc->pending & (1u << i))) continue;
+        sc->pending &= ~(1u << i);
+        len = hid_encode_leds(r, sc->leds[r->function], data);
+        err = request(iface, UT_WRITE_CLASS_INTERFACE, UR_SET_REPORT,
+                      (OUTPUT_REPORT << 8) | r->id, data, len);
+        if (err && !sc->warned) {
+            printf("usb0: HID addr=%d interface=%d LEDs: %s\n",
+                   iface->ui_device->ud_address, iface->ui_desc.bInterfaceNumber,
+                   usb_status_string(err));
+            sc->warned = 1;
+        }
+    }
 }
 
 /* The HID descriptor belongs to this interface and alternate setting.
@@ -303,6 +359,7 @@ detach(struct usb_interface *iface)
     unsigned i;
     int s;
     if (!sc) return;
+    usb_task_cancel(&sc->led_task);
     iface->ui_private = 0;
     s = splhi();
     for (i = 0; i < NUNITS; ++i) {
@@ -345,6 +402,7 @@ attach(struct usb_interface *iface)
     sc = kmem_zalloc(sizeof(*sc), KM_NOSLEEP);
     if (!sc) return 0;
     iface->ui_private = sc;
+    usb_task_init(&sc->led_task, send_leds, iface);
     if (!configure(iface, &sc->map)) goto skip;
     err = usb_open_pipe(iface, addr, &sc->pipe);
     if (err) goto fail;
@@ -368,6 +426,8 @@ attach(struct usb_interface *iface)
         u->sample.contact = 1;
         kbd_mapper_init(&u->mapper);
         u->owner = sc;
+        if (kind == IP64_HID_KEYBOARD)
+            queue_leds(sc, fn, HID_LED_CAPS | HID_LED_NUM | HID_LED_SCROLL);
         ++count;
         ++attached;
     }
