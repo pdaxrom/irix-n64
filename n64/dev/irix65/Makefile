@@ -30,7 +30,7 @@ SIMPLE := basename cat chmod chown cmp cut date dd df diff du echo egrep env exp
           fgrep find grep head id logname ls mkdir mv od pfmt printf pwd rm rmdir \
           sleep sort stty sulogin swap sync tail tar tee test touch tr tty uadmin \
           uname uniq wc who whoami xargs
-PROGRAMS := $(SIMPLE) cksum ftp ifconfig init make ping sed sh
+PROGRAMS := $(SIMPLE) cksum ftp ifconfig init make pmake ping sed sh
 PROGRAMS += csh ex more tput ftpd gzip passwd nawk
 .PHONY: all
 all: $(addprefix $(T)/,$(PROGRAMS)) $(T)/showprods
@@ -48,6 +48,7 @@ include $(P)/terminfo.mk
 include $(P)/link.mk
 include $(P)/audio.mk
 include $(P)/disk/tools.mk
+include $(P)/pmake.mk
 include $(P)/full.mk
 
 # These programs also serve smaller images that have a different libc.
@@ -166,6 +167,9 @@ verify:
 	    test "$$("$(EFSCAT)" "$(EFS)" "$$1")" = "$$2" || { echo "Bad link at $$1" >&2; exit 1; }; \
 	}; \
 	check_file /unix "$(KERNEL)"; \
+	check_link /usr/sbin/smake pmake; \
+	check_file /usr/include/make/releasedefs $(D)/rules/releasedefs; \
+	for f in $(PMAKE)/lib/mk/*.mk; do check_file /usr/include/make/$${f##*/} "$$f"; done; \
 	if test "$(FULL_USB)" = 1; then \
 	    for p in $(filter-out inst,$(FULL_TOOLS)); do check_file /usr/bin/$$p $(T)/$$p; done; \
 	    check_file /usr/sbin/inst $(T)/inst; \
@@ -182,6 +186,7 @@ verify:
 	    case $$p in \
 	        ftp|head) path=/usr/bsd/$$p;; \
 	        ftpd|ifconfig|ping) path=/usr/etc/$$p;; \
+	        pmake) path=/usr/sbin/$$p;; \
 	        mv) path=/sbin/ln;; \
 	        *) path=/sbin/$$p;; \
 	    esac; \
@@ -217,7 +222,9 @@ verify:
 	    $(abspath out/dev/inst) $(IDO_MEDIA)/c_dev.idb $(IDO_MEDIA)/c_dev.sw $(addprefix usr/lib/,$(IDO_CC)); \
 	    $(abspath out/dev/inst) $(IDO_MEDIA)/c_eoe.idb $(IDO_MEDIA)/c_eoe.sw usr/lib/libexc.so; \
 	    $(abspath out/dev/inst) $(IDO_MEDIA)/compiler_dev.idb $(IDO_MEDIA)/compiler_dev.sw $(addprefix usr/lib/,$(IDO_TOOLS)); \
-	    $(abspath out/dev/inst) $(OS_MEDIA)/ultra.idb $(OS_MEDIA)/ultra.dev $(OS_ELF) usr/lib/libultra_rom.a); \
+	    mkdir -p usr/include/make; \
+	    $(abspath out/dev/inst) $(OS_MEDIA)/ultra.idb $(OS_MEDIA)/ultra.dev $(OS_ELF) usr/lib/libultra_rom.a usr/include/make/PRdefs); \
+	check_file /usr/include/make/PRdefs "$$tmp/usr/include/make/PRdefs"; \
 	for h in audio.h dmedia/audio.h sys/hdsp.h sys/ip64hid.h; do check_file /usr/include/$$h n64/ip64/include/$$h; done; \
 	check_file /usr/sbin/showprods "$(T)/showprods"; \
 	check_file /sdk/altone.c "$(P)/altone.c"; \

@@ -64,7 +64,6 @@ cp "$(abspath $(EQNCHAR))" usr/pub/eqnchar; \
 cp $(TEXT65)/tmac/tmac.* usr/lib/tmac/; \
 cp $(TEXT65)/me/*.me usr/lib/me/; cp $(TEXT65)/ms/s.* usr/lib/ms/; \
 chmod 644 usr/pub/eqnchar usr/lib/term/tab* usr/lib/font/ft* usr/lib/tmac/tmac.* usr/lib/me/*.me usr/lib/ms/s.*; \
-cp $(CURDIR)/orig/eoe/include/makerules/*defs $(CURDIR)/orig/eoe/include/makerules/*rules usr/include/make/; \
 dest=$$PWD/usr/share/man; \
 (cd "$(CURDIR)" && sh $(P65)/manuals "$$dest"); \
 for item in "orig/irix/kern sys ksys" "orig/irix/kern/bsd ." "orig/eoe/include ." "out/irix-gcc/65/usr/include ."; do \

@@ -127,8 +127,8 @@ make -f n64/dev/irix65/Makefile verify \
 
 ### Where the files come from
 
-* [The IDO build](irix65/Makefile) compiles 74 o32 programs, including
-  `init`, `sh`, `make`, `df`, `swap`, `ifconfig`, `ping`, `ftp`, `ftpd`,
+* [The IDO build](irix65/Makefile) compiles 77 o32 programs, including
+  `init`, `sh`, `make`, `pmake`, `df`, `swap`, `ifconfig`, `ping`, `ftp`, `ftpd`,
   `csh`, `ex` (also `vi` and `view`), `more`, `nawk`, `passwd`, `tput`,
   `mixer` and `gzip`. The [IP64 utility build](../user/Makefile) compiles 22 more
   in `out/dev/irix65/ip64-user`. Both groups use the [same link
@@ -136,7 +136,7 @@ make -f n64/dev/irix65/Makefile verify \
   The 6.5 profile has no dependency on the 6.2 nonshared runtime.
   `login` and `su` also use the rebuilt `libcrypt` and `libgen`.
   `top`, `netstat` and `telnetd` use the rebuilt `libcurses`.
-  The EFS check compares all 96 commands with the build outputs
+  The EFS check compares all 99 commands with the build outputs
   and checks the interpreter on the 22 IP64 utilities.
 * [libc](irix65/libc.mk) and [the startup objects](irix65/startup.mk)
   come from `orig/irix/lib/libc`. The [other o32 libraries](irix65/libraries.mk)
@@ -181,6 +181,14 @@ addresses and reverse lookups. This path serves `gethostbyname` and
 behavior. Proclaim writes the DHCP nameservers to `/var/resolv.conf`.
 
 ### o32 compiler and object tools
+
+All three 6.5 images include the IRIX [pmake build](irix65/pmake.mk)
+and its `smake` entry point in `/usr/sbin`. The original `/sbin/make`
+uses the first line of each makefile to select an alternate make.
+For `#!smake` files, keep `/usr/sbin` on `PATH`. If `smake` cannot
+be found, the System V parser can report a syntax error at the first
+`+=` assignment. The SGI rules in `/usr/include/make` default to MIPS II
+o32 on IP64. The two SDK images also include Nintendo's `PRdefs`.
 
 The [6.5 image rules](irix65/stage.mk) select unmodified binaries from
 the IDO 7.1 disc. They omit `driverwrap`, the n32 linker and object tools,

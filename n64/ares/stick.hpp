@@ -101,6 +101,8 @@ struct USBStick {
       };
       static const char* full[] = {
         "df -k / && showprods -n ultra && test -f /usr/local/n64kit/nusys/sample/nu0/Makefile && echo KIT-OK",
+        "su user -c 'cd /usr/people/user && cp -r /usr/src/PR/demos/autofill . && cd autofill && make -n default' && echo SMAKE-OK",
+        "su user -c 'cd /usr/people/user/autofill && smake -J 1 FINAL=1 NOMAKEMASK=1 default && test -s rom' && echo AUTOFILL-OK",
         "cd /usr/local/n64kit/niff && nifftools/checknb2 niffapi/yellow-cube.niff >/tmp/cube.nt && echo CHECK-OK",
         "nifftools/nt2nb /tmp/cube.nt /tmp/cube.niff && cmp /tmp/cube.niff niffapi/yellow-cube.niff && echo NIFF-OK",
         "head -5 /tmp/cube.nt >/tmp/bad.nt; if nifftools/nt2nb /tmp/bad.nt /tmp/cube.niff; then echo UMASS-FAILED; else cmp /tmp/cube.niff niffapi/yellow-cube.niff && echo BAD-OK; fi",

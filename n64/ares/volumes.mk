@@ -164,10 +164,13 @@ usb-full: $(VOL)/gpt $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(EFSCAT)
 	    $(B)/ip64 "$(PIF)" $(ROM).z64 $$tmp/empty.bin U $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -22 $$log.log; tail -5 $$log.trace; exit 1; }; \
 	for line in 'IP64 root on /hw/disk/usb0p2' 'EFS root mounted read-only' 'EFS root mounted read-write' KIT-OK \
-	    CHECK-OK NIFF-OK BAD-OK NVF-OK ANIM-OK MAN-OK IDO-MAN-OK INST-MAN-OK TROFF-OK \
+	    SMAKE-OK AUTOFILL-OK CHECK-OK NIFF-OK BAD-OK NVF-OK ANIM-OK MAN-OK IDO-MAN-OK INST-MAN-OK TROFF-OK \
 	    PREVIEW-OK INST-OK REINSTALL-OK CC-OK ROM-OK 'IP64 halted'; do \
 	    grep -q "^$$line" $$log.log || { tail -30 $$log.log; exit 1; }; \
 	done; \
+	grep -q -- '-DDEBUG .* -mips2 -o32 .* -c fill.c' $$log.log; \
+	grep -q -- '-D_FINALROM .* -mips2 -o32 .* -c fill.c' $$log.log; \
+	grep -q -- '-lultra_d' $$log.log && grep -q -- '-lultra_rom' $$log.log || exit 1; \
 	nvf=/usr/local/n64kit/niff/nvfview; \
 	$(EFSCAT) $(EFS) $$nvf/scene.nvf >$$tmp/scene; \
 	size=$$(wc -c <$$tmp/scene); size=$$((size)); \

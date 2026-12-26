@@ -82,6 +82,39 @@ it writable. Leave the drive connected until `IP64 halted`.
 Use the [native C example](README.md#build-a-native-irix-program-on-the-n64)
 or [build a ROM](../sdk/README.md#build-a-demo-and-save-the-rom) in a writable directory.
 
+## Building an original SDK demo
+
+Use a fresh copy in your home directory on writable EFS. A normal user
+can build the SDK's `autofill` demo with the unmodified Makefile.
+
+```sh
+cd "$HOME"
+cp -r /usr/src/PR/demos/autofill .
+cd autofill
+PMAKE=-J1 make FINAL=1 NOMAKEMASK=1 default
+cksum rom
+```
+
+`make` reads `#!smake -k` and invokes the installed IRIX `smake`.
+`PMAKE=-J1` runs one job at a time. The equivalent direct command is
+`smake -J 1 FINAL=1 NOMAKEMASK=1 default`. The SDK selects `-O2` and
+`libultra_rom.a` for `FINAL`. `NOMAKEMASK` skips the optional
+`makemask` step. The result is the SDK's `rom` file. The separate
+`/sdk/N64.mk` examples also install a cartridge-compatible IPL3.
+This release build produced identical 1,179,648-byte files on a
+physical 8 MiB N64 and in ares with only the default zram swap.
+
+Without `FINAL`, this demo selects `-g` and the 16.8 MiB
+`libultra_d.a`. On the 8 MiB console in ares with only the default
+zram, the kernel killed `uld` during this link even with a single job.
+With 64 MiB of [additional swap](../ip64/usb-storage.md#additional-swap)
+on the emulated USB drive, `PMAKE=-J1 make default` completed.
+For a smaller link that keeps debug information in the demo objects,
+`PMAKE=-J1 make N64LIB=-lultra default` also worked in ares with zram
+alone. It selects the regular SDK library `libultra.a`.
+Run `make clobber` in the **demo copy** before switching configurations
+so make rebuilds objects with the new flags.
+
 ## Installing SGI packages
 
 [IP64 inst](irix65/inst.c) is a noninteractive installer. Copy the
@@ -149,7 +182,9 @@ cd nvfview
 behind a USB hub. The test checks the read-only mount, writable remount,
 SDK catalog, NIFF round trip, rejected truncated input, static and
 animated viewer data, manuals, install preview, install and reinstall.
-It compiles and runs a native IRIX program, builds `bars.z64` and halts.
+It also runs `make -n default` and a release build of `autofill` as
+`user`, checks both sets of compiler and linker flags, compiles and
+runs a native IRIX program, builds `bars.z64` and halts.
 The host then compares the installed release notes index against an
 independent extraction and checks the embedded NVF modules and key times.
 The test never accesses physical USB storage.

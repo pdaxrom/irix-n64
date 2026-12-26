@@ -57,6 +57,7 @@ cp $(BUILD65)/include/msgs/uxsgicore.h usr/include/msgs/;
 endef
 
 define install_dev65
+load os/ultra dev usr/include/make/PRdefs; \
 cp $(BIN65)/showprods usr/sbin/; \
 cp $(addprefix $(BUILD65)/crt/,crt1.o crtn.o) usr/lib/; \
 mkdir -p usr/lib/coff; \
@@ -72,7 +73,12 @@ cp $(abspath $(AL_BIN)) sbin/;
 endef
 endif
 
+MAKERULES65 := $(CURDIR)/orig/eoe/include/makerules
+RULES65 := $(filter-out %/releasedefs,$(wildcard $(MAKERULES65)/*defs $(MAKERULES65)/*rules))
 define install_base
+mkdir -p usr/include/make; \
+cp $(BIN65)/pmake usr/sbin/; ln -s pmake usr/sbin/smake; \
+cp $(RULES65) $(BUILD65)/rules/releasedefs $(CMD65)/pmake/lib/mk/*.mk usr/include/make/; \
 $(install_dev65) \
 $(install_audio) \
 cp $(LIB65)/libc.so.1 $(LIB65)/libdisk.so $(BUILD65)/rld/rld lib/; \
