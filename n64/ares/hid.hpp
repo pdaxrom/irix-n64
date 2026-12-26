@@ -12,6 +12,7 @@ struct USBHID {
   };
   Bytes config;
   std::vector<Interface> interfaces;
+  u64 heldAt = 0;
 
   void attach(bool replacement) {
     combined = replacement;
@@ -71,7 +72,8 @@ struct USBHID {
     auto& q = interfaces[0].queue;
     if (direct) {
       q = {{2,11,0,0,0,5,0,1}, {0,0,0,0,0,0,255,0},
-           {0,12,0,0,0,0,0,0}, {0,0,0,0,1,2,0,0}};
+           {0,12,0,0,0,0,0,0}, {0,0,0,0,1,2,0,0},
+           {2,4,0,0,1,0,0,0}, {0,4,0,0,1,0,0,0}, {0,0,0,0,1,0,0,0}};
     } else if (combined) {
       q = {{1,0,8,0,0,0,0,0}, {2,1,250,0,50,0}, {1,0,0,0,0,0,0,0},
            {1,0,16,0,0,0,0,0}, {2,3,4,1,47,0}, {1,0,0,0,0,0,0,0},
@@ -97,6 +99,12 @@ struct USBHID {
       auto& iface = interfaces[ep-1];
       auto& buf = ram[(0x80 + 8*slot)/4];
       if (iface.queue.empty() || !(buf & 0x400)) continue;
+      // Hold Shift+A without more packets, then release Shift before A.
+      if (direct && iface.sent >= 4) {
+        auto now = n::cpu.profile.cpuCycles;
+        if (iface.sent == 4) heldAt = now;
+        else if (now - heldAt < 93750ull * (iface.sent == 5 ? 640 : 800)) continue;
+      }
       unsigned base = ram[slot*2] & 0xffff;
       if (base < 0x1c0 || base + 8 > sizeof usb.ram || (base & 63) ||
           (ram[slot*2] >> 16) != 0xac09 || buf != (0x4408 | ((iface.sent & 1) << 13)))
@@ -120,6 +128,25 @@ struct USBHID {
       if (!iface.fetched || !iface.queue.empty()) fail("Missing HID descriptor or report");
   }
 
+  void checkTV(const std::string& screen) const {
+    const std::string prefix = direct ? "IRIS login: Hi" : "IRIS login: usbx";
+    auto pos = screen.rfind(prefix);
+    if (pos == std::string::npos) fail("Missing composite USB keyboard input on TV");
+    auto text = screen.substr(pos + prefix.size());
+    auto n = text.find_first_not_of(direct ? 'A' : 'z');
+    if (n < 3 || n > 9) fail("Wrong initial keyboard repeat count");
+    text.erase(0, n);
+    if (direct) {
+      auto lower = text.find_first_not_of('a');
+      if (lower < 2 || lower > 7 || text.substr(lower) != "\n")
+        fail("USB repeat missed modifier change or key release");
+      std::fprintf(stderr, "USB repeat: %zu A, %zu a\n", n, lower);
+    } else {
+      if (text != "hid\n") fail("Stale repeat after keyboard detach or release");
+      std::fprintf(stderr, "Joybus repeat: %zu z\n", n);
+    }
+  }
+
   const char* shell(unsigned step, bool& cycle) {
     if (direct) {
       if (!step) return "sleep 1; hinv -t hid\r";
@@ -131,7 +158,12 @@ struct USBHID {
     case 0: return "sleep 1; hinv -t hid\r";
     case 1: type(); return "sleep 1; n64input list; n64input ukbd; n64input umouse; n64input umouse; n64input umouse 1; n64input ugamepad\r";
     case 2: return "if su user -c 'n64input ukbd'; then echo HID-FAILED; else echo HID-PRIVATE; fi\r";
-    case 3: verify(); cycle = true; return "sleep 1; if hinv -s -t hid || n64input umouse; then echo HID-FAILED; else echo HID-REMOVED; fi\r";
+    case 3: verify();
+            // Disconnect while holding X, independently of the time spent in su.
+            interfaces[0].queue.push_back({0,0,27,0,0,0,0,0});
+            heldAt = n::cpu.profile.cpuCycles;
+            cycle = true;
+            return "sleep 1; if hinv -s -t hid || n64input umouse; then echo HID-FAILED; else echo HID-REMOVED; fi\r";
     case 4: cycle = true; return "sleep 2; hinv -t hid\r";
     case 5: if (!combined) fail("Missing keyboard/touchpad");
             type(); return "sleep 1; n64input ukbd; su user -c 'n64input umouse'; echo ARES-DONE\r";

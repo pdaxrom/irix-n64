@@ -476,8 +476,13 @@ available for CDC ECM networking.
 Select [`usbmode=host`](bootenv.md) and use a powered adapter or hub.
 USB keyboards feed the TV console alongside Joybus keyboards. UART
 keeps its own login. The TV uses the ReBSD US keyboard map, including
-Shift, Control, Caps Lock, cursor keys and Backspace. Holding a key
-through repeated state reports generates a single press.
+Shift, Control, Caps Lock, cursor keys and Backspace. Both USB and
+Joybus keyboards start repeating a held key after 500 ms, at up to
+25 repeats per second. Shift and Control changes apply to the next
+repeat. Modifier and lock keys do not repeat. Releasing the key,
+disconnecting the keyboard or closing the TV session stops the repeat.
+The console timer generates these characters independently of the
+USB report rate. Raw reads still report the physical keyboard state.
 
 Use `lsusb -t` for the physical topology and `hinv -t hid` for the
 functions currently attached. The device address links the two views.

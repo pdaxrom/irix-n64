@@ -177,6 +177,7 @@ struct USBStick {
     if (phase != Setup || scans <= notifications) return;
     if (hid.enabled) {
       if (!cycle || notifications == 2) return;
+      if (inserted && n::cpu.profile.cpuCycles - hid.heldAt < 100*ms) return;
       cycle = false;
       if (!inserted) {
         if (r[0x54/4] != 2) fail("Stale periodic endpoint after HID detach");

@@ -196,8 +196,8 @@ hid hid-direct: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	if test "$@" = hid-direct; then \
 	    grep -q '^USB HID keyboard: device 1 interface 0 (/hw/ukbd0)' $$log.log; \
 	    grep -q '^USB HID mouse: device 1 interface 0 (/hw/umouse0)' $$log.log; \
-	    grep -q '^umouse0: buttons=0x00000001 delta=7,-1 wheel=1 reports=4' $$log.log; \
-	    grep -q '^ukbd0: modifiers=0x00 keys= reports=4' $$log.log; exit 0; \
+	    grep -q '^umouse0: buttons=0x00000001 delta=7,-1 wheel=1 reports=7' $$log.log; \
+	    grep -q '^ukbd0: modifiers=0x00 keys= reports=7' $$log.log; exit 0; \
 	fi; \
 	if grep -q '^HID-FAILED' $$log.log; then exit 1; fi; \
 	grep -q '^USB HID keyboard: device 2 interface 0 (/hw/ukbd0)' $$log.log; \

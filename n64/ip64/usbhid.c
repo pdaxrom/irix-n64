@@ -13,6 +13,7 @@
 #include <input/kbd.h>
 #include "hidreport.h"
 #include "hidinput.h"
+#include "keyrepeat.h"
 #include "ip64invent.h"
 
 #define REPORT_DESCRIPTOR 0x22
@@ -40,6 +41,8 @@ static int registered;
 static struct {
     unsigned char data[128];
     unsigned head, tail;
+    struct hid_unit *source;
+    struct ip64_repeat repeat;
     int open;
 } tty;
 
@@ -119,6 +122,7 @@ iphid_console(int open)
     int s = splhi();
     tty.open = open;
     tty.head = tty.tail = 0;
+    tty.source = 0;
     splx(s);
 }
 
@@ -145,12 +149,48 @@ emit(void *arg, int ch)
     tty.head = next;
 }
 
+/* Called by the existing tport STREAMS timer, even when SET_IDLE has
+ * suppressed unchanged reports. Never synthesize raw HID input. */
+void
+iphid_repeat(void)
+{
+    struct hid_unit *u;
+    int s;
+    if (!tty.source) return;
+    s = splhi();
+    u = tty.source;
+    if (u && !iphid_ready() && ip64_repeat_due(&tty.repeat, lbolt))
+        kbd_mapper_key_down(&u->mapper, u->sample.state.keys[28],
+                            tty.repeat.key, emit, 0);
+    splx(s);
+}
+
+static void
+keyboard(struct hid_unit *u, const struct ip64_hid_state *st)
+{
+    unsigned j, k, pressed, head;
+    if (tty.source == u && !IP64_KEY_DOWN(st, tty.repeat.key)) tty.source = 0;
+    for (j = 0; j < 28; ++j) {
+        pressed = st->keys[j] & ~u->sample.state.keys[j];
+        for (k = 8*j; pressed; ++k, pressed >>= 1) {
+            if (!(pressed & 1)) continue;
+            head = tty.head;
+            kbd_mapper_key_down(&u->mapper, st->keys[28], k, emit, 0);
+            /* Lock keys and unmapped usages emit no console bytes. */
+            if (head != tty.head) {
+                tty.source = u;
+                ip64_repeat_start(&tty.repeat, k, lbolt);
+            }
+        }
+    }
+}
+
 static void
 deliver(struct hid_softc *sc, unsigned length)
 {
     struct hid_unit *u;
     struct hid_sample next;
-    unsigned i, j, k, pressed;
+    unsigned i;
     int s;
     for (i = 0; i < NUNITS; ++i) {
         u = &units[i];
@@ -163,13 +203,7 @@ deliver(struct hid_softc *sc, unsigned length)
         s = splhi();
         if (next.state.kind == IP64_HID_MOUSE)
             hid_merge_motion(&next.state, &u->sample.state);
-        if (next.state.kind == IP64_HID_KEYBOARD)
-            for (j = 0; j < 28; ++j) {
-                pressed = next.state.keys[j] & ~u->sample.state.keys[j];
-                for (k = 8*j; pressed; ++k, pressed >>= 1)
-                    if (pressed & 1)
-                        kbd_mapper_key_down(&u->mapper, next.state.keys[28], k, emit, 0);
-            }
+        if (next.state.kind == IP64_HID_KEYBOARD) keyboard(u, &next.state);
         u->sample = next;
         splx(s);
     }
@@ -273,6 +307,7 @@ detach(struct usb_interface *iface)
     s = splhi();
     for (i = 0; i < NUNITS; ++i) {
         if (units[i].owner != sc) continue;
+        if (tty.source == &units[i]) tty.source = 0;
         units[i].owner = 0;
         bzero(&units[i].sample, sizeof(units[i].sample));
         --attached;

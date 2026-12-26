@@ -168,7 +168,7 @@ usbn.o: $(CFG)/usbn.c $(CFG)/cart.h $(CFG)/ip64invent.h $(RULES)
 
 USBH=$(BASE)/../out/usbh
 USBH_DEPS=$(USBH)/.stage $(RULES)
-HID_DEPS=$(CFG)/hidinput.h $(CFG)/hidreport.h $(CFG)/include/sys/ip64hid.h
+HID_DEPS=$(CFG)/hidinput.h $(CFG)/hidreport.h $(CFG)/include/sys/ip64hid.h $(CFG)/keyrepeat.h
 usbhid.o: $(CFG)/usbhid.c $(CFG)/ip64invent.h $(HID_DEPS) $(USBH_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/usbhid.c -o $@
 
@@ -235,7 +235,7 @@ bootenv.o: $(CFG)/bootenv.c $(CFG)/bootenv.h $(RULES)
 si.o: $(INPUT)/si.c $(CFG)/cart.h $(INPUT_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(INPUT)/si.c -o $@
 
-joybus.o: $(INPUT)/joybus.c $(INPUT_DEPS)
+joybus.o: $(INPUT)/joybus.c $(INPUT_DEPS) $(CFG)/keyrepeat.h
 	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(INPUT)/joybus.c -o $@
 
 ai.o: $(CFG)/ai.c $(CFG)/kdsp.h $(CFG)/video.h $(CFG)/cart.h

@@ -360,6 +360,10 @@ struct Cart : n::PIDevice {
         if (line == "Password:" || line.ends_with("root password for Single User Mode): "))
           receive((consoles.root + "\r").c_str());
         if (stick.hid.enabled && line == "# ") {
+          if (!stick.hid.direct && prompts == 4) {
+            // About 700 ms at 50 Hz, followed by a release.
+            consoles.kbd->keys.assign(35, Randnet::Report{0xd08, 0});
+          }
           receive(stick.hid.shell(prompts++, stick.cycle));
           return;
         }
@@ -1064,9 +1068,7 @@ int main(int argc, char** argv) {
     }
   }
   memory.report();
-  if (cart.stick.hid.enabled &&
-      !cart.consoles.text().ends_with(cart.stick.hid.direct ? "IRIS login: Hi\n" : "IRIS login: usbhid\n"))
-    fail("Missing composite USB keyboard input on TV");
+  if (cart.stick.hid.enabled) cart.stick.hid.checkTV(cart.consoles.text());
   if (audio.path) {
     if (!cart.consoles.text().ends_with("IRIS login:\n")) fail("Missing TV login after playback");
     audio.verify(cart.consoles.hires);

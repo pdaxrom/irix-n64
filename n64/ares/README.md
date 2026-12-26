@@ -108,14 +108,17 @@ After removal, the model checks that only the hub retained a slot. It
 inserts a low-speed keyboard with an absolute touchpad on the same port.
 Both applications share an endpoint and interleave numbered reports
 without Boot Protocol. The test checks low-speed preambles, endpoint
-intervals and DATA toggles. It decodes the TV framebuffer and requires
-`IRIS login: usbhid` from the two keyboards in sequence. The tests use
-synthetic descriptors and leave physical devices untouched.
+intervals and DATA toggles. It decodes the TV framebuffer and checks
+that unplugging a keyboard while holding X stops the repeat. A held Z
+on Joybus must repeat before the replacement keyboard types `hid`.
+The tests use synthetic descriptors and leave physical devices untouched.
 
 The direct low-speed case runs without a hub or Joybus keyboard. It
 checks keep-alive framing and a keyboard and mouse sharing a single
-unnumbered eight-byte report. The TV must show `Hi` with the correct
-Shift state while the mouse accumulates motion, wheel and buttons.
+unnumbered eight-byte report. After `Hi`, the keyboard sends Shift+A,
+stays silent for 640 ms and releases Shift 160 ms before releasing A.
+The TV must show uppercase and lowercase repeats. The raw keyboard and
+mouse counters must count only the seven actual reports.
 
 ### USB host test
 

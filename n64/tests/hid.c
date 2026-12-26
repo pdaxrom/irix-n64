@@ -5,6 +5,27 @@
 #include <string.h>
 #include "hidreport.h"
 #include "hid-fixtures.h"
+#define HZ 100
+#include "keyrepeat.h"
+
+static void
+repeat(void)
+{
+    struct ip64_repeat r;
+    unsigned start = UINT_MAX - 20;
+    ip64_repeat_start(&r, 4, start);
+    assert(!ip64_repeat_due(&r, start + 49));
+    assert(ip64_repeat_due(&r, start + 50));
+    assert(!ip64_repeat_due(&r, start + 53));
+    assert(ip64_repeat_due(&r, start + 54));
+    /* Backpressure cannot build a backlog of overdue repeats. */
+    assert(ip64_repeat_due(&r, start + 200));
+    assert(!ip64_repeat_due(&r, start + 201));
+    ip64_repeat_start(&r, 42, start + 202);
+    assert(r.key == 42 && !ip64_repeat_due(&r, start + 204));
+    r.key = 0;
+    assert(!ip64_repeat_due(&r, start + 300));
+}
 
 static struct hid_map map;
 #define PARSE(d) hid_parse(&map, d, sizeof(d))
@@ -163,6 +184,7 @@ invalid(void)
 int
 main(void)
 {
+    repeat();
     keyboard();
     pointer();
     gamepad();

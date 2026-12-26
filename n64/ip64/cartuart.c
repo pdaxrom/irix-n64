@@ -109,7 +109,10 @@ ipcu_tick(void *arg, void *b, void *c)
     if (!port || (unsigned)arg != line->generation) return;
     line->timer = STREAMS_TIMEOUT(ipcu_tick, arg, 1);
     if (line == video) {
-        if (!line->blocked && canput(port->q_next)) n64keyboard_console_intr();
+        if (!line->blocked && canput(port->q_next)) {
+            n64keyboard_console_intr();
+            iphid_repeat();
+        }
     } else if (line->xoff_sent || (line->modes.c_iflag & IXOFF))
         ipcu_flow(line, line->blocked || !canput(port->q_next));
     if (!line->blocked && ipcu_ready(line)) qenable(port);

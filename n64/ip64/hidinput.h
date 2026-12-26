@@ -6,6 +6,7 @@ extern void iphid_nodes(void);
 extern int iphid_index(dev_t);
 extern int iphid_read(int, struct uio *);
 extern void iphid_console(int);
+extern void iphid_repeat(void);
 extern int iphid_ready(void);
 extern int iphid_getc(void);
 #endif
