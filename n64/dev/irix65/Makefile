@@ -231,7 +231,14 @@ verify:
 	for f in $(IDO_ELF) $(OS_ELF) usr/lib/libultra_rom.a; do check_file "/$$f" "$$tmp/$$f"; done; \
 	for t in cc as ld ar nm size strip; do check_link "/usr/bin/$$t" "../lib/$$t"; done; \
 	for t in cc as; do check_link "/usr/lib/$$t" driver; done; \
-	for t in ld old_ld; do check_link "/usr/lib/$$t" uld; done; \
+	check_link /usr/lib/old_ld uld; \
+	if test "$(FULL_USB)" = 1; then \
+	    check_file /usr/lib/ld "$(T)/cxxld"; check_link /usr/bin/CC ../lib/driver; \
+	    for t in $(filter-out inst,$(FULL_TOOLS)); do check_file "/usr/bin/$$t" "$(T)/$$t"; done; \
+	    check_file /usr/lib/libimage.a "$(LIB)/libimage.a"; check_file /usr/include/gl/image.h "$(P)/image.h"; \
+	    check_file /usr/sbin/makemask "$(P)/makemask"; check_file /sdk/check-demos "$(P)/check-demos"; \
+	    check_file /usr/sbin/flt2c out/dev/usb-extra/flt2c; \
+	else check_link /usr/lib/ld uld; fi; \
 	for t in ar nm size strip; do check_link "/usr/lib/$$t" "coff/$$t"; done; \
 	LC_ALL=C $(M)readelf -Wh "$$tmp/usr/lib/libultra_rom.a" >"$$tmp/headers"; \
 	awk '/Class:/ {n++; if ($$2 != "ELF32") bad=1} /Flags:.*abi2/ {bad=1} \

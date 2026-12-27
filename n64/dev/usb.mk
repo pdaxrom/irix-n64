@@ -1,4 +1,4 @@
-# Additional payload for a raw 512 MiB EFS USB partition.
+# Additional payload for the 1 GiB USB partition.
 include $(P65)/full-tools.mk
 KIT_ISO ?= $(INST_ROOT)/ISOs/n64kit52.iso
 KIT_ARCHIVE ?= $(MEDIA)/kit52/n64kit52.tgz
@@ -7,6 +7,31 @@ EQNCHAR ?= /Volumes/Distr/IRIX/src/ultrix42-src/usr/pub/eqnchar
 USB_STAGE := $(D)/usb-extra
 USB_BIN := $(filter-out inst,$(FULL_TOOLS))
 USB_AWF := common dev.dumb mac.man mac.ms pass1 pass2.base pass2.man pass2.ms pass3
+
+# Use the o32 EDG front end with the existing IDO driver and ucode tools.
+# The stock CC symlink selects the n32 driver wrapper.
+CXX_DIST := $(MEDIA)/cxx
+CXX_DEV := $(addprefix $(CXX_DIST)/c++_dev.,idb hdr sw)
+CXX_FE := $(addprefix $(CXX_DIST)/c++_fe.,idb sw)
+$(CXX_DEV): $(CXX_DIST)/%: $(IRIX62)/devf/%
+$(CXX_FE): $(CXX_DIST)/%: $(MIPSPRO73)/%
+$(CXX_DEV) $(CXX_FE):
+	@mkdir -p $(@D)
+	@cp "$<" "$@.tmp" && mv "$@.tmp" "$@"
+image: $(CXX_DEV) $(CXX_FE)
+
+define install_cxx
+mkdir -p usr/include/CC/deprecated usr/include/cmplrs usr/lib/DCC usr/lib/c++; \
+load ido71/c++_eoe sw usr/lib/libC.so.1 usr/lib/libCsup.so; \
+ln -s libC.so.1 usr/lib/libC.so; \
+load cxx/c++_fe sw usr/lib/DCC/edgcpfe usr/lib/DCC/edgcpfe.eh; \
+load cxx/c++_dev sw $(addprefix usr/lib/,DCC/delta_init.o c++/c++patch c++init.o c++init_eh.o libC.a libCsup.a libcomplex.a); \
+load cxx/c++_dev hdr $$(awk '$$1=="f" && $$7=="c++_dev.hdr.lib" {print $$5}' "$(abspath $(CXX_DIST))/c++_dev.idb"); \
+for tool in CC DCC NCC; do ln -s ../lib/driver usr/bin/$$tool; done; \
+ln -s driver usr/lib/CC; \
+for tool in as0 as1 ugen uopt ld; do ln -s ../$$tool usr/lib/DCC/$$tool; done; \
+ln -s ../c++/c++patch usr/lib/DCC/c++patch;
+endef
 
 $(MEDIA)/kit52/n64kit52.tgz: $(KIT_ISO)
 	@mkdir -p $(@D)
@@ -36,7 +61,19 @@ $(USB_STAGE)/sdk.stamp: $(USB_STAGE)/inst $(OS_FILES) $(USB_DOCS) $(KIT_ARCHIVE)
 	    if test -d $(@D)/sdk; then mv $(@D)/sdk "$$tmp/old"; fi; \
 	    mv "$$tmp/root" $(@D)/sdk; touch $@
 
-image: $(USB_STAGE)/sdk.stamp $(EQNCHAR)
+# In 2.0L flt2c's parsetree the no-texture path skips initialization
+# of the local texture index, then publishes it to texture_index. Use
+# two spare nops on that path for "li t4,-1" and "sw t4,232(sp)".
+# Only touch a staged copy of the known o32 executable.
+$(USB_STAGE)/flt2c: $(USB_STAGE)/sdk.stamp
+	@set -eu; src=$(@D)/sdk/usr/sbin/flt2c; \
+	    echo '47819294d950e901e4350fb0997454f150872e1eadb6e0b53d836e41d35638c6  '$$src | shasum -a 256 -c -; \
+	    install -m 755 $$src $@.tmp; \
+	    printf '\044\014\377\377' | dd of=$@.tmp bs=4 seek=$$((0x60c0 / 4)) conv=notrunc; \
+	    printf '\257\254\000\350' | dd of=$@.tmp bs=4 seek=$$((0x60c8 / 4)) conv=notrunc; \
+	    mv $@.tmp $@
+
+image: $(USB_STAGE)/flt2c $(EQNCHAR)
 ifeq ($(DISK),test)
 # A genuine optional package for exercising post-boot installation.
 USB_DIST := $(addprefix $(DEV_MEDIA)/,c_dev c_dev.idb c_dev.man)
@@ -45,12 +82,22 @@ endif
 
 # Preserve the installed IP64 headers and the compiler's own versions.
 define install_usb
+$(install_cxx) \
 cp -R "$(abspath $(USB_STAGE))/sdk/." .; \
+install -m 755 "$(abspath $(USB_STAGE))/flt2c" usr/sbin/flt2c; \
 kit=usr/local/n64kit/niff; \
 cp $(BIN65)/niff $$kit/nifftools/nt2nb; \
 ln -s nt2nb $$kit/nifftools/checknb2; \
 ln -s ../nifftools/nt2nb $$kit/nvfview/nvf2bin; \
 cp $(addprefix $(BIN65)/,$(USB_BIN)) usr/bin/; \
+ln -s ../bin/perl usr/sbin/perl; \
+cp $(CMD65)/file/magic etc/magic; \
+mkdir -p usr/include/gl; cp $(CURDIR)/$(P65)/image.h usr/include/gl/image.h; \
+cp $(LIB65)/libimage.a usr/lib/; \
+ln -s imgsize usr/bin/subimg; ln -s imgsize usr/bin/toppm; \
+install -m 755 $(CURDIR)/$(P65)/makemask usr/sbin/makemask; \
+install -m 755 $(CURDIR)/$(P65)/check-demos sdk/check-demos; \
+ln -s ../sbin/makemask usr/bin/makemask; \
 cp $(BIN65)/inst usr/sbin/; \
 ln -s man usr/bin/whatis; ln -s man usr/bin/apropos; \
 ln -s ../../sbin/gzip usr/bin/zcat; ln -s ../../sbin/gzip usr/bin/pcat; \

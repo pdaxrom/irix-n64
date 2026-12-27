@@ -50,6 +50,10 @@ struct USBStick {
     medium.reject = scenario == "hubfail" || scenario == "root-fail";
     medium.admin = scenario == "admin";
     medium.rootDisk = scenario.starts_with("root-");
+    if (scenario == "root-full") {
+      medium.rootBlocks = 1024 * 2048;
+      medium.swapBlocks = 64 * 2048;
+    }
     medium.readOnly = scenario == "root-ro" || scenario == "root-verify" || scenario == "root-fail";
     if (scenario == "mbr" || scenario == "gpt" || scenario == "gptbackup" ||
         scenario == "shell" || medium.admin || medium.rootDisk || scenario.starts_with("fsinfo-"))
@@ -117,6 +121,13 @@ struct USBStick {
         "inst -f /sdk/dist c_dev.man.relnotes && echo REINSTALL-OK",
         "cd /var && TMPDIR=/var make -f /sdk/Makefile OPT=-O2 hello && ./hello && echo CC-OK",
         "TMPDIR=/var make -f /sdk/N64.mk bars.z64 && test -s bars.z64 && echo ROM-OK",
+        "swap -a -p 1 /hw/disk/usb0p3 && swap -l && echo SWAP-OK",
+        "cd /usr/people/user && mkdir scratch && TMPDIR=/usr/people/user/scratch && export TMPDIR",
+        "echo '#include <iostream.h>' > test.c++; echo 'int main(){ cout << \"CXX-OK\" << endl; return 0; }' >> test.c++; CC test.c++ -o testcpp && ./testcpp",
+        "cp -r /usr/src/PR/demos_old/cptest . && (cd cptest && make default && test -s rom && makemask rom) && echo CPTEST-OK",
+        "cp -r /usr/src/PR/demos/topgun . && (cd topgun && make av8b.c && grep gsSPEndDisplayList av8b.c >/dev/null) && echo FLT-OK",
+        "D=/usr/src/PR/demos/gs2dex; subimg $D/L2_TV.rgb cut.rgb 4 19 8 15 && imgsize cut.rgb && file cut.rgb && toppm cut.rgb cut.ppm && perl $D/ppm8to5.perl <cut.ppm >tiny.ppm && test -s tiny.ppm && echo IMAGE-OK",
+        "swap -d /hw/disk/usb0p3 && echo UNSWAP-OK",
         "sync && halt"
       };
       std::string command;

@@ -12,7 +12,7 @@ make -j6 ares-usb-full
 | Output | Use |
 | --- | --- |
 | `out/irix-dev65.z64` | Boot ROM for N64cart |
-| `out/dev/usb-irix65/irix.efs` | Raw 512 MiB EFS partition image for the flash drive |
+| `out/dev/usb-irix65/irix.efs` | Raw 1 GiB EFS partition image for the flash drive |
 | `out/macos-efs/accounts/passwords` | Initial passwords for the production image |
 | `out/dev/usb-irix65/test.efs` | Disposable ares image with test accounts and an optional SGI package |
 | `out/ip64-ares/irix-dev65-root-full.log` | Guest console transcript |
@@ -29,6 +29,8 @@ and `.man` images for `c_dev`, `compiler_dev` and `compiler_eoe`, and these file
 | `KIT_ISO` | `$(INST_ROOT)/ISOs/n64kit52.iso` | `isoinfo` extracts the SGI kit from the Joliet tree. Set `KIT_ARCHIVE` to an existing `n64kit52.tgz` to skip ISO extraction. |
 | `BSD_CMD` | `/Volumes/Distr/IRIX/src/RISC_os-src/bsd_cmd` | BSD `nroff`, `troff`, `tbl`, `eqn`, `neqn` source directories and `roff-lib` data |
 | `EQNCHAR` | `/Volumes/Distr/IRIX/src/ultrix42-src/usr/pub/eqnchar` | Equation character definitions |
+| `MIPSPRO73` | `$(INST_ROOT)/IRIX/irix65x/mipspro-7.3/dist` | o32 EDG front end from `c++_fe.idb` and `c++_fe.sw` |
+| `IRIX62` | `$(INST_ROOT)/IRIX/irix62` | `devf/c++_dev.{idb,hdr,sw}` and `devopts-7.1/dist/c++_eoe.{idb,sw}` |
 
 Use a case-sensitive build directory. The Kit includes both
 `Niffeditor2` and `niffeditor2`. All build products stay under `out/`.
@@ -51,11 +53,11 @@ are absent from this system as well.
 
 ## Installing the EFS
 
-The production EFS occupies exactly 1,048,576 sectors of 512 bytes.
+The production EFS occupies exactly 2,097,152 sectors of 512 bytes.
 Writing it **replaces all files on the selected partition**. Halt IRIX
 before disconnecting the drive. Check the partition size and identity
 on the Mac with `diskutil list` and `diskutil info`. Select only the
-dedicated, unmounted 512 MiB EFS partition. Never write this image to
+dedicated, unmounted 1 GiB EFS partition. Never write this image to
 the whole drive, a mounted filesystem or the cartridge.
 
 ```sh
@@ -114,6 +116,69 @@ For a smaller link that keeps debug information in the demo objects,
 alone. It selects the regular SDK library `libultra.a`.
 Run `make clobber` in the **demo copy** before switching configurations
 so make rebuilds objects with the new flags.
+
+## Native C++ and the complete demo build
+
+`CC` uses the o32 IDO driver, EDG front end from the IRIX 6.2 distribution
+of MIPSpro 7.3, IDO ucode tools, `uld` and the IDO 7.1 C++ runtime.
+The USB build omits the n32 driver wrapper and template prelinker.
+Programs relying on automatic template instantiation across multiple
+translation units may need explicit instantiations.
+
+```sh
+cd "$HOME"
+mkdir scratch
+TMPDIR=$HOME/scratch
+export TMPDIR
+echo '#include <iostream.h>' >hello.c++
+echo 'int main(){ cout << "IRIX C++" << endl; return 0; }' >>hello.c++
+CC -o hello hello.c++ && ./hello
+```
+
+Large textures can exhaust the 1 MiB RAM filesystem even with swap.
+Use a writable EFS working directory for compiler temporary files.
+For an 8 MiB console, first check the partition table as root. If slot 3
+is a dedicated swap partition and is absent from `swap -l`, run
+`swap -a -p 1 /hw/disk/usb0p3`. Keep the drive attached until halt.
+
+Run the following as an ordinary user. Allow several hours on a real N64.
+
+```sh
+cd "$HOME"
+mkdir sdk-test && cd sdk-test
+/sdk/check-demos >build.log 2>&1
+```
+
+The [runner](irix65/check-demos) copies both demo trees, builds the
+shared textures first, selects one job even for `#!smake -k -J 4`,
+and sets `TMPDIR` to the new EFS directory. It checks the exit status
+and expected files for all 53 Makefiles. See `build.log`, `logs/` and
+`checksums`. The prebuilt `spin` ROM has no Makefile. SDK ROMs may still
+require the [cartridge IPL3 step](../sdk/README.md).
+
+On a physical 8 MiB N64 with the 1 GiB USB EFS, zram and 64 MiB of
+USB swap, all 46 targets in `demos` and seven in `demos_old` passed.
+The builds took 9 h 6 min 53 s from the first target to the last.
+During `spritemonkey`, one sample showed 42.45 MiB of USB swap in use
+and a 9,809,920-byte compiler temporary file on EFS. This explains
+why adding swap alone cannot make the 1 MiB RAM filesystem sufficient.
+
+The 74 checked outputs include 51 `makerom` images and three
+`makedisk` outputs for 64DD (`ddspgame` and the two `reboot` payloads).
+Both tools reported the OS version warning and selected their IRIX 6.x
+fallback. The test checks compilation and output files. It does not
+boot the images. A native IRIX C++ program using `iostream.h` also
+compiled and ran on the console.
+
+The full profile builds IRIX `file` with a read-only ELF section reader
+and the Perl 5.004 core interpreter without dynamic extensions. The
+IP64 image tools read 8-bit planar or RLE SGI images with one to four
+channels. `libimage.a` implements `iopen`, `getrow` and `iclose` for
+reading. `makemask rom` installs libdragon's compatibility IPL3 in
+bytes 64 through 4095. It only supports the single-file SDK invocation.
+For the 2.0L `flt2c` build, the image rule verifies the SHA-256 digest
+and initializes the texture index to -1 on the untextured path.
+The original installation media and extracted SDK remain unchanged.
 
 ## Installing SGI packages
 
@@ -184,7 +249,9 @@ SDK catalog, NIFF round trip, rejected truncated input, static and
 animated viewer data, manuals, install preview, install and reinstall.
 It also runs `make -n default` and a release build of `autofill` as
 `user`, checks both sets of compiler and linker flags, compiles and
-runs a native IRIX program, builds `bars.z64` and halts.
+runs native IRIX C and C++ programs, builds `bars.z64` and `cptest`,
+converts the `topgun` model and tests image conversion and Perl. The
+guest adds and removes a dedicated 64 MiB USB swap partition before halt.
 The host then compares the installed release notes index against an
 independent extraction and checks the embedded NVF modules and key times.
 The test never accesses physical USB storage.

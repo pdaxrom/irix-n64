@@ -1,0 +1,69 @@
+#!/bin/sh
+# Run as an ordinary user from a writable directory on EFS. Do not reuse
+# old outputs. A #!smake -k build can exit successfully without a ROM.
+if test "`id -u`" = 0; then
+    echo 'Run check-demos as an ordinary user.' >&2
+    exit 2
+fi
+mkdir tmp logs || exit 2
+for dir in demos demos_old; do
+    test ! -d "$dir" && cp -r "/usr/src/PR/$dir" . || exit 2
+done
+TMPDIR=`pwd`/tmp
+PMAKE=-J1
+export TMPDIR PMAKE
+unset FINAL NOMAKEMASK
+id
+date
+failed=0
+count=0
+# Texture comes first. spin has a prebuilt ROM and no Makefile.
+for path in demos/Texture demos/*/Makefile demos_old/*/Makefile; do
+    case "$path" in
+        demos/Texture/Makefile) continue;;
+        */Makefile) path=`dirname "$path"`;;
+    esac
+    name=`basename "$path"`
+    count=`expr "$count" + 1`
+    echo START "$path" `date +%H:%M:%S`
+    (
+        cd "$path" || exit 2
+        # gs2dex invokes the local rgb2u64 by name.
+        if test "$name" = gs2dex; then PATH=$PATH:`pwd`; export PATH; fi
+        # Some shebangs force -J 4 even if PMAKE specifies one job.
+        if head -1 Makefile | grep '^#! *smake' >/dev/null; then
+            exec smake -J 1 default
+        fi
+        exec make default
+    ) >"logs/$name.log" 2>&1
+    rc=$?
+    case "$name" in
+        Texture) files="RGBA16brick.h RGBA16brickMM.h RGBA16chainlink.h RGBA16chainlinkMM.h RGBA16checker.h RGBA16checkerMM.h RGBA16mario.h RGBA16marioMM.h RGBA16molecule.h RGBA16moleculeMM.h letters_img.h";;
+        gl) files='gl pt';;
+        greset) files='greset';;
+        nosPak) files='lib/libnos.a lib/libnos_jpn.a test/rom';;
+        reboot) files='rom dwrite fat hello.rom onetri.rom';;
+        hostio) files='host game rom';;
+        simple) files='simple_d/rom simple/rom simple_rom/rom';;
+        *) files=rom;;
+    esac
+    miss=
+    for file in $files; do
+        if test -s "$path/$file"; then
+            cksum "$path/$file" >>checksums || miss="$miss $file"
+        else
+            miss="$miss $file"
+        fi
+    done
+    if test "$rc" = 0 && test -z "$miss"; then
+        echo PASS "$path" `date +%H:%M:%S`
+    else
+        echo FAIL "$path" `date +%H:%M:%S` "rc=$rc missing=$miss"
+        tail -5 "logs/$name.log"
+        failed=`expr "$failed" + 1`
+    fi
+done
+date
+df -k / /tmp
+echo SDK-END "total=$count failed=$failed"
+test "$count" = 53 && test "$failed" = 0

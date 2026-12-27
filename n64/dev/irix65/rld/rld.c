@@ -198,6 +198,13 @@ relocate(const Object *o)
         if (index < o->first) continue;
         value = resolve(o, o->symbols + index);
         old = (o->flags & RHF_QUICKSTART) ? o->got[o->nlocal + index - o->first] : 0;
+        /* Even without QUICKSTART, uld binds the executable's own
+         * SGI text/data definitions at link time. In particular the
+         * C++ constructor list already contains absolute addresses. */
+        if (o == objects && (o->flags & RHF_SGI_ONLY) &&
+            (o->symbols[index].st_shndx == SHN_MIPS_TEXT ||
+             o->symbols[index].st_shndx == SHN_MIPS_DATA))
+            old = o->symbols[index].st_value;
         if (value != old) *where += value - old;
     }
     for (i = o->first; i < o->count; i++) {

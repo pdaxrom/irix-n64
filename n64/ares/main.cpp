@@ -1019,6 +1019,7 @@ int main(int argc, char** argv) {
   if (cart.stick.medium.directory) budget = 3000000000ull;
   if (cart.stick.medium.admin) budget = 6000000000ull;
   if (cart.stick.medium.rootDisk) budget = 20000000000ull;
+  if (cart.stick.scenario == "root-full") budget = 50000000000ull;
   if (cart.readers) budget = 3000000000ull;
   if (cart.power != Cart::Power::None) budget = 1800000000ull;
   if (cart.romfsTest) budget = 900000000ull;

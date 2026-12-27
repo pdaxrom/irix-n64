@@ -10,7 +10,7 @@ For a command you can run at the IRIX shell prompt, follow
 The same SDK image supports both workflows.
 
 For the full source-built system with the SDK demonstration tree, Kit 5.2,
-manuals and the o32 NIFF commands, see the [512 MiB USB profile](../dev/USB.md).
+manuals and the o32 NIFF commands, see the [1 GiB USB profile](../dev/USB.md).
 
 ## Prepare the cartridge on the Mac
 

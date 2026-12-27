@@ -26,9 +26,9 @@ media. The default is `/Volumes/Distr/IRIX/inst`.
 | --- | --- |
 | `IRIX/irix62/1/dist` | IRIX 6.2 profiles only. `eoe.idb`, `eoe.sw`, `eoe.hdr`. The 6.2 SDK builds also use `c++_eoe.idb` and `c++_eoe.sw`. |
 | `IRIX/irix62/devopts-7.1/dist` | IDO only. IDBs and selected images from `c_dev`, `compiler_dev`, `dev`, `compiler_eoe` and `c_eoe`. SDK builds also read the `dev` product descriptor. |
-| `IRIX/irix62/devf` | MIPSpro only. IDBs and software images for `c_dev`, `compiler_dev` and `compiler_eoe`, plus `compiler_dev.hdr` and `compiler_eoe.sw32`. Optional FLEXlm utilities require `license_eoe.idb` and `license_eoe.sw`. |
+| `IRIX/irix62/devf` | MIPSpro uses IDBs and software images for `c_dev`, `compiler_dev` and `compiler_eoe`, plus `compiler_dev.hdr` and `compiler_eoe.sw32`. Optional FLEXlm utilities require `license_eoe.idb` and `license_eoe.sw`. The full USB profile reads `c++_dev` here. |
 | `IRIX/irix62/devlibs` | MIPSpro only. `dev.idb` and `dev.sw` supply the IRIX startup objects. SDK builds also read `dev`. |
-| `IRIX/irix65x/mipspro-7.3/dist` | MIPSpro only. Use `c_fe.idb` and `c_fe.sw` from the IRIX 6.2 distribution. Set `MIPSPRO73` to override this directory. Avoid `dist6.5`. |
+| `IRIX/irix65x/mipspro-7.3/dist` | MIPSpro uses `c_fe.idb` and `c_fe.sw` from the IRIX 6.2 distribution. Full USB uses `c++_fe.idb` and `c++_fe.sw`. Set `MIPSPRO73` to override this directory. Avoid `dist6.5`. |
 | `n64/OS2.0L/dist` | SDK targets also read `ultra.idb` and `ultra.dev` |
 
 The [host makefile](host.mk) caches installer files in `out/dev/media`.
@@ -64,7 +64,7 @@ to fetch the Open64 math sources.
 | --- | --- | --- |
 | `make rootfs65` | `out/dev/system-irix65/irix.efs` | 16 MiB, 109 o32 ELF files. The kernel, IP64 runtime linker, nine shared libraries and 98 commands all come from source. |
 | `make sdk-rootfs65` | `out/dev/sdk20l-irix65/irix.efs` | 48 MiB by default, 137 o32 ELF files. Adds IDO 7.1, SDK 2.0L, development headers, startup objects and the IP64 `showprods`. |
-| `make usb-rootfs65` | `out/dev/usb-irix65/irix.efs` | [512 MiB USB partition](USB.md) with the expanded headers, manuals, `inst`, IDO 7.1, SDK 2.0L and Kit 5.2. Test with `make ares-usb-full`. |
+| `make usb-rootfs65` | `out/dev/usb-irix65/irix.efs` | [1 GiB USB partition](USB.md) with expanded headers, manuals, `inst`, IDO 7.1, C++, SDK 2.0L and Kit 5.2. Test with `make ares-usb-full`. |
 
 The standalone image requires no IRIX installation media. The guest
 contains no compiler, SDK or product database. `make ares-rootfs65` runs
@@ -198,7 +198,7 @@ image. The 6.2 IDO and MIPSpro profiles retain their original launchers.
 | Command | Installed o32 implementation |
 | --- | --- |
 | `cc`, `as` | `/usr/lib/driver` selects the operation from the command name. |
-| `ld`, `/usr/lib/old_ld` | Both resolve to `/usr/lib/uld`. The `-old_ld` option is optional here. |
+| `ld`, `/usr/lib/old_ld` | Both invoke `/usr/lib/uld`. Full USB filters incompatible C++ diagnostic flags through [cxxld](irix65/cxxld.c) for `ld`. |
 | `ar`, `nm`, `size`, `strip` | `/usr/lib/coff/` from `compiler_dev.sw.util`. These SGI tools handle o32 ELF objects. |
 
 Run `make ares-dev65` to check the headers and boot the SDK image.

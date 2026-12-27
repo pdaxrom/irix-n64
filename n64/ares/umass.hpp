@@ -12,7 +12,8 @@ struct USBMedium {
   unsigned mountSectors = 0, expectedFree = 0, infoLBA = 0, fatLBA = 0;
   bool mounted = false, scan = false, admin = false;
   bool rootDisk = false, readOnly = false, guard = false;
-  static constexpr unsigned rootStart = 2048, rootBlocks = 512 * 2048;
+  static constexpr unsigned rootStart = 2048;
+  unsigned rootBlocks = 512 * 2048, swapBlocks = 0;
   const char *directory = nullptr;
   static constexpr unsigned first = 273, blocks = 3;
   static constexpr unsigned page = 1024, pageBlocks = 8;
@@ -54,7 +55,7 @@ struct USBMedium {
     directory = std::getenv("IP64_VOLUME_OUTPUT");
     if (!path || !directory) fail("Missing partition fixture");
     auto file = std::fopen(path, "rb");
-    sectors = rootDisk ? rootStart + rootBlocks + 2048 : TEST_USB_SECTORS;
+    sectors = rootDisk ? rootStart + rootBlocks + swapBlocks + 2048 : TEST_USB_SECTORS;
     auto& image = rootDisk ? cache : saved;
     image.resize(sectors * block);
     if (!file || std::fread(image.data(), 1, image.size(), file) != image.size() ||
@@ -212,8 +213,9 @@ struct USBMedium {
                    op == 0x28 ? "READ" : "WRITE", lba, count, tag);
       if (rootDisk) {
         bool partition = lba >= rootStart && lba + count <= rootStart + rootBlocks;
+        bool swap = lba >= rootStart + rootBlocks && lba + count <= rootStart + rootBlocks + swapBlocks;
         if (op == 0x2a) {
-          if (guard || !partition) fail("Unexpected USB root write");
+          if (guard || (!partition && !swap)) fail("Unexpected USB root write");
           if (reject) { status = 1; ++failures; }
           else if (readOnly) fail("Unexpected write on read-only boot");
         }

@@ -1,0 +1,12 @@
+#!/bin/sh
+# The SDK's single-ROM invocation. Keep makerom's header and payload.
+set -eu
+if test "$#" -ne 1 || test ! -f "$1" || test ! -w "$1" ||
+   test "`od -An -tx1 -N4 "$1" | tr -cd 0-9`" != 80371240 ||
+   test "`wc -c < "$1"`" -lt 4096 ||
+   test "`wc -c < /sdk/ipl3_compat.z64`" -ne 4096
+then
+    echo 'Usage: makemask writable-big-endian-rom' >&2
+    exit 1
+fi
+exec dd if=/sdk/ipl3_compat.z64 of="$1" bs=64 skip=1 seek=1 count=63 conv=notrunc

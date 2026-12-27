@@ -154,9 +154,10 @@ usb-full: $(VOL)/gpt $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(EFSCAT)
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(VOL)/full.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	disk=$$tmp/disk.img; log=$(B)/$(ARES_IMAGE)-root-full; \
-	test "$$(wc -c <$(EFS))" -eq 536870912; \
-	dd if=/dev/zero of=$$disk bs=1048576 count=0 seek=514 2>/dev/null; \
-	$(VOL)/gpt -c $$disk && $(VOL)/gpt -a -b 2048 -s 1048576 -l EFS $$disk 2; \
+	test "$$(wc -c <$(EFS))" -eq 1073741824; \
+	dd if=/dev/zero of=$$disk bs=1048576 count=0 seek=1090 2>/dev/null; \
+	$(VOL)/gpt -c $$disk && $(VOL)/gpt -a -b 2048 -s 2097152 -l EFS $$disk 2; \
+	$(VOL)/gpt -a -b 2099200 -s 131072 -t 0657fd6d-a4ab-43c4-84e5-0933c84b4f4f -l SWAP $$disk 3; \
 	dd if=$(EFS) of=$$disk bs=1048576 seek=1 conv=notrunc 2>/dev/null; \
 	$(B)/pack --empty $$tmp/empty.bin; \
 	$(LOGIN_ENV) IP64_INITSTATE=2 IP64_USBMODE=host IP64_STICK=root-full \
@@ -165,7 +166,8 @@ usb-full: $(VOL)/gpt $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(EFSCAT)
 	    >$$log.log 2>$$log.trace || { tail -22 $$log.log; tail -5 $$log.trace; exit 1; }; \
 	for line in 'IP64 root on /hw/disk/usb0p2' 'EFS root mounted read-only' 'EFS root mounted read-write' KIT-OK \
 	    SMAKE-OK AUTOFILL-OK CHECK-OK NIFF-OK BAD-OK NVF-OK ANIM-OK MAN-OK IDO-MAN-OK INST-MAN-OK TROFF-OK \
-	    PREVIEW-OK INST-OK REINSTALL-OK CC-OK ROM-OK 'IP64 halted'; do \
+	    PREVIEW-OK INST-OK REINSTALL-OK CC-OK ROM-OK SWAP-OK CXX-OK CPTEST-OK FLT-OK \
+	    '16 8 4' IMAGE-OK UNSWAP-OK 'IP64 halted'; do \
 	    grep -q "^$$line" $$log.log || { tail -30 $$log.log; exit 1; }; \
 	done; \
 	grep -q -- '-DDEBUG .* -mips2 -o32 .* -c fill.c' $$log.log; \

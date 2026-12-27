@@ -29,9 +29,9 @@ define install_drivers
 for tool in cc ld as $(OBJTOOLS); do ln -s ../lib/driverwrap usr/bin/$$tool; done;
 endef
 CC_HDR := alloca float inttypes math stdarg svr4_math values varargs
-ifeq ($(COMPILER),mipspro73)
 # The 7.3 disc carries a separate C front end for IRIX 6.2 in dist/.
 MIPSPRO73 ?= $(INST_ROOT)/IRIX/irix65x/mipspro-7.3/dist
+ifeq ($(COMPILER),mipspro73)
 DEV_FILES += $(addprefix $(DEV_MEDIA)/,compiler_dev.hdr c_fe.idb c_fe.sw)
 TOOLS += sysinfo
 install_sysinfo = ln -s ../sbin/sysinfo etc/sysinfo;
@@ -77,6 +77,7 @@ OS := $(INST_ROOT)/n64/OS2.0L/dist
 OS_FILES := $(MEDIA)/os/ultra.idb $(MEDIA)/os/ultra.dev
 ifeq ($(FULL_USB),1)
 OS_FILES += $(MEDIA)/os/ultra
+DEV_FILES += $(addprefix $(DEV_MEDIA)/,c++_eoe.idb c++_eoe.sw)
 DEV_FILES += $(addprefix $(DEV_MEDIA)/,c_dev c_dev.man compiler_dev compiler_dev.man compiler_eoe compiler_eoe.man)
 endif
 LIBDRAGON ?= $(HOME)/Work/N64/libdragon
@@ -159,7 +160,7 @@ export SDK_ROOTFS_KB ?= $(SDK_MIN_KB)
 endif
 GEOMETRY := $$((SDK_ROOTFS_KB * 2)) $(SDK_INODES) 1 32 511 1 1
 ifeq ($(FULL_USB),1)
-GEOMETRY := 1048576 32768 1 32 30832 1 1
+GEOMETRY := 2097152 32768 1 32 30832 1 1
 else
 .PHONY: check-sdk-size
 image: check-sdk-size
