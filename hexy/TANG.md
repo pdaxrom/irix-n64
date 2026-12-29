@@ -2,12 +2,20 @@
 
 [План этапа 11](STAGE11.md) · [Сбой чтения SD и сравнение с Ultrix](SD-DEBUG.md) · [Инструменты](tang/README.md)
 
-[Испытания HXR1 и IRIX 12291252 из RAM](TE0-TANG.md) проводились без изменения установленной на SD версии.
+[Установка 12291505 с RX DMA на SD](TE0-DMA-SD.md) ·
+[Единая прошивка LE/BE и проверка HXD1 из RAM](TE0-DUAL96-TANG.md) ·
+[Предыдущие испытания HXR1 и IRIX 12291252 из RAM](TE0-TANG.md)
 
 ## Стенд и загрузка с SD в multi-user
 
-На `sd0p20` установлена IRIX 6.5.7m O32 BE, версия 12290018.
-Для разового запуска открыть консоль BE BIOS клавишей C.
+На `sd0p20` установлена IRIX 6.5.7m O32 BE, версия 12291505.
+Базовый образ для следующих обновлений — [dma-sd/root.efs](../out/ip63/tang11/dma-sd/root.efs).
+При наличии HXD1 драйвер te0 использует RX DMA в DDR3.
+В SPI Flash записан единый битстрим LE/BE с двумя банками HXD1.
+По умолчанию BIOS запускает Ultrix с p18 через 15 секунд.
+В единой прошивке остановить таймер клавишей Del или F2 и открыть консоль
+клавишей C. BIOS выбирает BE по заголовку ELF. В старом фиксированном
+профиле нужен BE BIOS.
 Команда `boot` использует параметры из RAM, без сохранения на FAT16.
 
 ```text
@@ -19,9 +27,39 @@ printenv
 boot
 ```
 
+### Холодный старт из SPI Flash, 29 декабря 2026 года
+
+На Tang Primer 20K Dock записан [битстрим](../out/ip63/tang-dual96/hexy_tang_dock.fs)
+с SHA-256 `7c2050240a09a80054635ed3f809a97d0bdd1dba38d9c687ccf4d8abfdc2a806`.
+[Программатор стенда](../out/ip63/tang11/flash-dual96/flash.log) работал
+на 100 кГц. При раннем опросе в состоянии Preamble он получил нулевой
+UserCode и вывел `CRC check : FAIL`. После окончания конфигурации
+[пять чтений](../out/ip63/tang11/flash-dual96/reload-status.log) дали
+статус `0x6020` и UserCode `0xA463` из заголовка битстрима.
+Побайтовой сверки Flash не было.
+
+При каждом из двух отключений питания UART исчезал и подключался снова.
+Между включениями FPGA не программировали. Оба раза ROM открыл HEXYLE.BIN
+с FAT16 и предложил прежний таймер Ultrix.
+
+* [Первый запуск](../out/ip63/tang11/flash-dual96/ultrix/rx.bin).
+  Без команд с Mac BIOS прочитал UFS1 и запустил ECOFF
+  `sd0p18:/vmunix` в LE с параметрами `root=msd0p18 -a`.
+  На UART появилось приглашение `ULTRIX V4.3A (tang-ultrix)` и `login:`.
+  [Статус FPGA](../out/ip63/tang11/flash-dual96/ultrix-status.log) совпал 5/5.
+* [Второй запуск](../out/ip63/tang11/flash-dual96/irix/rx.bin).
+  [Временные команды](../out/ip63/tang11/flash-dual96/irix/actions)
+  остановили таймер и выбрали `sd0p20:/unix`. BIOS распознал ELF и
+  выполнил `AUTO BE`. IRIX 12291505 смонтировал EFS только для чтения,
+  драйвер te0 включил RX DMA 64 × 2048 байт.
+  DHCP выдал 192.168.1.15, на UART появилось `IRIS console login:`.
+  [ICMP с Mac](../out/ip63/tang11/flash-dual96/mac-cold.log) прошёл
+  10/10 с 1472 байтами данных.
+  [Статус FPGA](../out/ip63/tang11/flash-dual96/irix-status.log) совпал 5/5.
+
 ### Установка 12290018 и проверка загрузки с SD
 
-Базовый образ для последующих обновлений и подмены секторов в RAM —
+Базовый образ для перехода с 12290018 на 12291505 —
 [te0-sd/root.efs](../out/ip63/tang11/te0-sd/root.efs). Его
 [SHA-256](../out/ip63/tang11/te0-sd/root.sha256) равен
 `8f648ac7ddcce41a8da02d22c3b01e837d375f6960d803a089ffec1518fc9b15`.

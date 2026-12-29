@@ -1,4 +1,4 @@
-/* Dock RMII, legacy slots and HXR1 descriptor FIFO. */
+/* Dock RMII, legacy slots, HXR1 descriptor FIFO and optional DDR receive DMA. */
 #include <sys/types.h>
 #include <sys/param.h>
 #include <sys/sema.h>
@@ -42,6 +42,75 @@ static void drain_rx(unsigned status, struct ifnet *ifp);
 static void collect(struct ifnet *ifp, unsigned status);
 static void te_intrd(void *, void *);
 #define HXR1 0x48585231u
+#define HXD1 0x48584431u
+#define DMA_BYTES 131072u
+#define DMA_BLOCKED (1u<<23)
+#define DMA_ACTIVE (1u<<22)
+#define DMA_FAULT (1u<<21)
+#define DMA_BUSY (15u<<16)
+#define DMA_RETURN 1u
+#define DMA_MASK 2u
+#define DMA_UNMASK 4u
+#define DMA_CLEAR 8u
+#ifndef HX_RX_BUDGET
+#define HX_RX_BUDGET 8
+#endif
+#if HX_RX_BUDGET < 1 || HX_RX_BUDGET > 64
+#error Invalid RX DMA batch size
+#endif
+extern void *hx_dma(unsigned, unsigned);
+extern void flush_cache(void), __synchronize(void);
+static volatile unsigned *dma_area;
+static struct hx_net_dma dma_diag;
+static unsigned dma_depth(unsigned status)
+{
+    return (status - (status >> 8)) & 127;
+}
+static void dma_start(void)
+{
+#ifndef HX_FORCE_PIO
+    volatile unsigned *area;
+    unsigned pa;
+    /* This read is only legal after positive HXR1 detection. */
+    if (MAC[3] != HXD1)
+        return;
+    /* Reserved for the lifetime of te0, including down/up and bridge faults. */
+#ifdef HX_NO_DMA_MEMORY
+    area = 0; /* Private test kernel, simulate failure of contiguous allocation. */
+#else
+    area = hx_dma(DMA_BYTES, DMA_BYTES);
+#endif
+    if (!area)
+        return;
+    pa = (unsigned)area & 0x1fffffff;
+    flush_cache();
+    MAC[22] = pa;
+    if (MAC[22] != pa)
+        return;
+    __synchronize();
+    MAC[23] = 1;
+    if ((MAC[23] & DMA_ACTIVE) != 0) {
+        dma_area = area;
+        dma_diag.active = 1;
+        dma_diag.budget = HX_RX_BUDGET;
+        printf("te0: RX DMA 64 x 2048\n");
+    }
+#endif
+}
+int hx_net_dma_snapshot(struct hx_net_dma *out)
+{
+    struct ifnet *ifp = eiftoifp(&net);
+    if (!(ip63_irq_mask & 0x4000))
+        return ENXIO;
+    IFNET_LOCK(ifp);
+    *out = dma_diag;
+    if (dma_area) {
+        out->status = MAC[23];
+        out->published = out->returned + dma_depth(out->status);
+    }
+    IFNET_UNLOCK(ifp);
+    return 0;
+}
 #define RING_ENABLE 32u
 #define RING_READY 256u
 #define POOL_SIZE 16
@@ -237,6 +306,35 @@ static unsigned control(void)
     return phy_control | (up && hx_stats.speed ?
         MAC_RUN | IRQ_ENABLE | (hx_stats.speed == 10 ? SPEED_10 : 0) : 0);
 }
+/* Enter with IFNET_LOCK after stopping the MAC. The IRQ cannot dequeue
+ * slots. Drain committed frames and let pending BL8s finish before UP.
+ * A failed fence pins the allocation and prevents reuse across a reset. */
+static void dma_stop(struct ifnet *ifp)
+{
+    unsigned start, info, depth;
+    if (!dma_area || dma_diag.faults)
+        return;
+    MAC[24] = DMA_MASK;
+    start = TICKS;
+    do {
+        info = MAC[23];
+        depth = dma_depth(info);
+        if ((info & (DMA_ACTIVE | DMA_FAULT)) != DMA_ACTIVE || depth > 64)
+            break;
+        if (depth) {
+            MAC[24] = DMA_RETURN;
+            ++dma_diag.returned;
+            ++dma_diag.cancelled;
+            ++hx_stats.drops;
+            ++ifp->if_iqdrops;
+        } else if (!(info & DMA_BUSY) && !MAC[9] && TICKS - start >= 192) {
+            MAC[24] = DMA_UNMASK;
+            return;
+        }
+    } while (TICKS - start < 960000);
+    ++dma_diag.faults;
+    printf("te0: cannot drain RX DMA, status %x\n", info);
+}
 /* IRIX if_slowtimo and eif_init both enter with IFNET_LOCK held. */
 static void link_check(struct ifnet *ifp)
 {
@@ -251,6 +349,8 @@ static void link_check(struct ifnet *ifp)
     diag.bmcr = c;
     if (s >= 0 && c >= 0 && (s & 0x24) == 0x24 && (c & 256))
         rate = c & 8192 ? 100 : 10;
+    if (dma_diag.faults)
+        rate = 0;
     if (rate && stocked < POOL_SIZE)
         refill();
     level = spl7();
@@ -279,9 +379,13 @@ static void link_check(struct ifnet *ifp)
     if (status & (RX_EVENTS | TX_DONE))
         collect(ifp, status);
     splx(level);
+    if (old && !rate)
+        dma_stop(ifp);
 }
 static int te_init(struct etherif *e, int flags)
 {
+    if (dma_diag.faults)
+        return EIO;
     if (!(rx_thread.thd_flags & THD_REG)) {
         rx_thread.thd_flags = THD_REG;
         xthread_setup("te0", netthread_pri, &rx_thread, te_intrd, 0);
@@ -309,12 +413,14 @@ static void te_reset(struct etherif *e)
     up = 0;
     MAC[1] = phy_control;
     /* The RMII writer retains its next slot across link and interface down/up. */
-    drain_rx(MAC[2], 0);
+    if (!dma_area)
+        drain_rx(MAC[2], 0);
     cancel_tx(eiftoifp(e));
     MAC[4] = TX_DONE | RX_FULL | BAD_FRAME;
     hx_stats.speed = 0;
     eiftoifp(e)->if_timer = 0;
     splx(s);
+    dma_stop(eiftoifp(e));
     while (stocked)
         m_freem(reserve[--stocked]);
     if_dropall(&rxq);
@@ -440,6 +546,15 @@ static struct mbuf *rx_buffer(unsigned n, struct ifnet *ifp)
         ++ifp->if_iqdrops;
         return 0;
     }
+#ifdef HX_RX_ALLOC_TEST
+    /* The simulator injects a 91-byte frame while te0 is active. */
+    if (n == 91) {
+        ++diag.no_mbuf;
+        ++hx_stats.drops;
+        ++ifp->if_iqdrops;
+        return 0;
+    }
+#endif
     if (stocked) {
         m = reserve[--stocked];
         m->m_len = sizeof(struct etherbufhead) + n - 14;
@@ -599,10 +714,97 @@ static void collect(struct ifnet *ifp, unsigned s)
     }
     if (s & (TX_DONE | RX_FULL | BAD_FRAME))
         MAC[4] = s & (TX_DONE | RX_FULL | BAD_FRAME);
-    if (s & RX_READY)
-        drain_rx(s, up && hx_stats.speed ? ifp : 0);
+    if (s & RX_READY) {
+        if (dma_area) {
+            MAC[24] = DMA_MASK;
+            ++dma_diag.wakes;
+            wake_worker();
+        } else
+            drain_rx(s, up && hx_stats.speed ? ifp : 0);
+    }
     if ((empty && rxq.ifq_len) || ((s & TX_DONE) && tx_count))
         wake_worker();
+}
+/* KSEG1 only. The 16-bit length shares the first word with the first
+ * two destination bytes. Nothing after the indicated frame reaches IP. */
+static struct mbuf *dma_copy(unsigned slot, struct ifnet *ifp)
+{
+    volatile unsigned *src = dma_area + (slot << 9);
+    unsigned first = *src++, len = first >> 16, i, w, *dst;
+    struct mbuf *m = rx_buffer(len, ifp);
+    unsigned char *p;
+    if (!m)
+        return 0;
+    p = (unsigned char *)&mtod(m, struct etherbufhead *)->ebh_ether;
+    *(unsigned short *)p = first;
+    dst = (unsigned *)(p + 2);
+    len -= 2;
+    while (len >= 4) {
+        *dst++ = *src++;
+        len -= 4;
+    }
+    if (len) {
+        w = *src;
+        p = (unsigned char *)dst;
+        for (i = 0; i < len; i++, w <<= 8)
+            p[i] = w >> 24;
+    }
+    return m;
+}
+/* The worker alone owns the DDR consumer. No network lock in IP6.
+ * Process a bounded group before returning to TX and releasing IFNET_LOCK. */
+static int dma_batch(struct ifnet *ifp)
+{
+    unsigned info = MAC[23], count = dma_depth(info), i, start, elapsed;
+    struct mbuf *m;
+    if ((info & (DMA_ACTIVE | DMA_FAULT)) != DMA_ACTIVE || count > 64) {
+        MAC[24] = DMA_MASK;
+        if (!dma_diag.faults) {
+            ++dma_diag.faults;
+            printf("te0: DMA stopped, status %x\n", info);
+        }
+        return 0;
+    }
+    if (info & DMA_BLOCKED) {
+        ++dma_diag.blocked;
+        MAC[24] = DMA_CLEAR;
+    }
+    if (count > dma_diag.peak)
+        dma_diag.peak = count;
+    if (count > HX_RX_BUDGET)
+        count = HX_RX_BUDGET;
+    if (count) {
+        ++dma_diag.batches;
+        __synchronize();
+        for (i = 0; i < count; i++) {
+            start = TICKS;
+            m = up && hx_stats.speed ? dma_copy(((info >> 8) + i) & 63, ifp) : 0;
+            __synchronize();
+            MAC[24] = DMA_RETURN;
+            ++dma_diag.returned;
+            elapsed = TICKS - start;
+            if (elapsed > dma_diag.max_ticks)
+                dma_diag.max_ticks = elapsed;
+            next_rx = (next_rx + 1) & 31;
+            if (!next_rx)
+                ++hx_stats.rx_wrap;
+            if (m) {
+                ++hx_stats.rx;
+                ++ifp->if_ipackets;
+                ether_input(&net, 0, m);
+            } else
+                ++dma_diag.cancelled;
+        }
+        return 1;
+    }
+    MAC[24] = DMA_UNMASK;
+    /* A concurrent edge either appears in this snapshot or leaves a
+     * semaphore token. Level-triggered RX remains independent of TX. */
+    if (dma_depth(MAC[23])) {
+        MAC[24] = DMA_MASK;
+        return 1;
+    }
+    return 0;
 }
 /* Like netproc in IRIX netisr.c, sleep on an interrupt semaphore.
  * Only this thread calls the stack. Never acquire IFNET_LOCK in the ISR. */
@@ -613,6 +815,15 @@ static void te_intrd(void *arg, void *arg2)
     for (;;) {
         IFNET_LOCK(ifp);
         start_tx();
+        if (dma_area) {
+            int more = dma_batch(ifp);
+            if (up && (!more || stocked < POOL_SIZE / 2))
+                refill();
+            IFNET_UNLOCK(ifp);
+            if (!more)
+                ipsema(&rx_thread.thd_isync);
+            continue;
+        }
         IF_DEQUEUE(&rxq, m);
         if (m)
             ether_input(&net, 0, m);
@@ -625,7 +836,11 @@ static void te_intrd(void *arg, void *arg2)
 }
 void hx_net_irq(void)
 {
+    unsigned start = TICKS, elapsed;
     collect(eiftoifp(&net), MAC[2]);
+    elapsed = TICKS - start;
+    if (elapsed > dma_diag.max_irq)
+        dma_diag.max_irq = elapsed;
 }
 void hx_net(void)
 {
@@ -661,6 +876,8 @@ void hx_net(void)
         printf("te0: cannot verify EEE advertisement\n");
     if (mdio(24, 0) < 0 || mdio(4, 0x141) < 0 || mdio(0, RESTART_AN) < 0)
         return;
+    if (ring)
+        dma_start();
     IFQ_INITLOCK(&rxq);
     rxq.ifq_maxlen = IFQ_MAXLEN;
     ether_attach(&net, "te", 0, (caddr_t)&net, &ops, &station, 0, 0);

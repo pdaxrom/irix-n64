@@ -17,7 +17,7 @@ check("HX CHECK PASS" in uart and "HX FAIL" not in uart, "guest test")
 check("HX PACE filtered 16 full 0" in uart and "HX PACE UDP 16 PASS" in uart, "paced RX")
 check("HX POLL received 1 irq 0" in uart, "IRQ suppressed during watchdog test")
 check("HX PHY RECOVERY PASS" in uart and "HX ERRORS PASS" in uart, "recovery")
-check(re.search(r"HX RX poll=[1-9]\d* restart=1 resync=0 q=0 peak=[1-9]\d* qfull=0 nomem=0 len=0", uart),
+check(re.search(r"HX RX poll=[1-9]\d* restart=1 resync=0 q=0 peak=\d+ qfull=0 nomem=0 len=0", uart),
       "queue, allocation or watchdog counters")
 check("HX RX ORDER PASS" in uart and " speed 0 " in uart, "wrap and link down")
 check(re.search(r"PASS Tang RTL .*writes=0", (root / "rtl.log").read_text()), "RTL completion or SD writing")
@@ -77,7 +77,16 @@ if ring:
     published, missed, desc, space, invalid, filtered, peak, age, pending = map(int, totals[-1])
     check(published == int(final[0]) and filtered == 24 and invalid == bad, "MAC counters")
     check(rx == published + filtered + invalid and not (missed or desc or space or pending), "RX accounting")
-    check(4 <= peak <= 32 and age, "queue measurements")
+    dma = re.findall(r"HX DDR status=([0-9a-f]+) pub=(\d+) done=(\d+) peak=(\d+) stalls=(\d+) cancel=(\d+) faults=(\d+)", uart)
+    if dma:
+        status, pub, done, depth, stalls, cancel, faults = dma[-1]
+        check(int(status, 16) & 0x600000 == 0x400000 and int(pub) == int(done) == published, "DMA publication")
+        check(1 <= int(depth) <= 64 and int(cancel) == int(faults) == 0, "DMA ownership")
+        check(1 <= peak <= 32 and age, "staging FIFO")
+    else:
+        check(4 <= peak <= 32 and age, "queue measurements")
+    if "RX DMA 64 x 2048" in uart:
+        check(dma, "no DMA statistics")
     check(int(final[2]) == filtered + invalid, "software loss accounting")
     check(re.search(r"HX POOL ready=16 empty=\d+ txq=0 peak=\d+ full=0 cancel=0", uart), "RX pool or TX queue")
 print(f"PASS te0 {final[3]} Mb/s, RMII TX={tx} RX={rx}, bad FCS={bad}, paced UDP 16/16, burst {len(bursts)}")

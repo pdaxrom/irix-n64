@@ -37,6 +37,9 @@ int main(int argc, char **argv)
     enum filesystem type;
     const char *err = source_parse(&s,"sd0p20:/unix");
     if (!err) err = kernel_read(&s,read_sector,disk,SECTORS,elf,sizeof elf,&size,&type);
+#ifdef TANG_DUAL_ENDIAN
+    if (!err && image_order(elf,size)!=HEXY_BE) return 10;
+#endif
     if (!err) err = plan(&im,elf,size,HEXY_BE);
     if (err) {
         fprintf(stderr, "%s\n",err);

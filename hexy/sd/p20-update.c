@@ -1,5 +1,5 @@
-/* One-card transition from release2 to 12281624, or with P20_TE0
- * from 12281624 to the staged 12290018 image.
+/* One-card transition from release2 to 12281624, with P20_TE0 to
+ * the staged 12290018 image, or with P20_HXD1 from 12290018 to 12291505.
  * Read-only dry run unless --apply-p20 was explicitly selected. */
 #define main upstream_main
 #include "uart-boot.c"
@@ -28,7 +28,9 @@ static unsigned char *image(const char *path, const char *sha)
     return p;
 }
 
-#ifdef P20_TE0
+#if defined(P20_TE0) && defined(P20_HXD1)
+#error Choose only one p20 transition
+#elif defined(P20_TE0) || defined(P20_HXD1)
 #include "p20-te0.inc"
 #else
 static const uint32_t offsets[] = {COPY_OFFSETS};

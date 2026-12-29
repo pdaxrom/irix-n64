@@ -3,6 +3,12 @@
         if((dut.profile_flags&64) && dut.profile_pc!=last_pc){
             last_pc=dut.profile_pc;
             auto h=trace.find(last_pc);
+#ifdef HX_RX_LATENCY
+            if(h!=trace.end() && h->second=="ether_input"){
+                std::cerr<<"[rxstack "<<std::dec<<cycles<<"]\n";
+                h=trace.end();
+            }
+#endif
             if(h!=trace.end() && h->second=="siglvl" && seen_bad++<12)
                 std::cerr<<"[init siglvl "<<gpr[4]<<" epc "<<std::hex<<dut.debug_epc<<" va "<<dut.debug_badvaddr<<std::dec<<"]\n";
             if(h!=trace.end() && seen_bad>12 && (h->second=="siglvl" || h->second=="sigreturn" || h->second=="sigtouthread" || h->second=="post_sig"))h=trace.end();

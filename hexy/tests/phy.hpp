@@ -12,7 +12,7 @@ struct Phy {
 #ifdef HX_NET_TEST
     bool block_irq = false, silent = false, hold_clock = false;
     unsigned resume_at = 0, idle_ticks = 0, check_gap = 0;
-    unsigned paced = 0, tight = 0;
+    unsigned paced = 0, tight = 0, load_left = 0, load_gap = 0;
     void foreign(unsigned count)
     {
         Bytes b(60);
@@ -122,6 +122,9 @@ struct Phy {
         b[7] = 0xd5;
         responses.push_back(std::move(b));
     }
+#ifdef HX_SERVICES
+#include "services.hpp"
+#endif
     void packet()
     {
         record("TX", tx);
@@ -142,6 +145,9 @@ struct Phy {
         Bytes q = p;
         std::copy_n(&p[6], 6, &q[0]);
         std::copy_n(mac, 6, &q[6]);
+#ifdef HX_SERVICES
+        if (service(p,q)) return;
+#endif
         if (type == 0x806 && get(p, 20) == 1 && p[41] == 2) {
             ++arp;
             set(q, 20, 2);
@@ -165,17 +171,49 @@ struct Phy {
                 ++udp;
                 set(q, 34, 7000);
                 set(q, 36, get(p, 34));
-            } else if (p[23] == 17 && (get(p, 36) >= 7001 && get(p, 36) <= 7003) && n > 28) {
+            } else if (p[23] == 17 && ((get(p, 36) >= 7001 && get(p, 36) <= 7003)
+#ifdef HX_NET_TEST
+                       || (get(p, 36) == 7005 && n >= 33)
+#endif
+                       ) && n > 28) {
                 unsigned count = 4;
 #ifdef HX_NET_TEST
                 if (get(p, 36) == 7002)
                     paced = count = 16;
                 if (get(p, 36) == 7003)
                     tight = count = 16;
+                if (get(p, 36) == 7005) {
+                    const unsigned period = get(p, 44) * 50;
+                    const unsigned wire = (n + 26) * 4;
+                    count = p[43];
+                    if (!count || count > 192 || speed != 100 || load_left)
+                        throw std::runtime_error("unexpected RX profile");
+                    load_gap = period > wire + 48 ? period - wire : 48;
+                    load_left = count;
+                    if (p[46] == 1) {
+                        block_irq = true;
+                        resume_at = sent + count;
+                    }
+                }
 #endif
                 set(q, 34, get(p, 36));
                 set(q, 36, get(p, 34));
                 for (unsigned i = 0; i < count; i++) {
+#ifdef HX_NET_TEST
+                    if (get(p, 36) == 7005 && p[46] == 2 && i == count / 2) {
+                        // Replace part of one idle gap by a full-size ICMP echo.
+                        Bytes ping(q.begin(), q.begin()+34);
+                        ping.resize(1514);
+                        set(ping, 16, 1500);
+                        ping[23] = 1;
+                        set(ping, 24, 0);
+                        set(ping, 24, sum(&ping[14], 20));
+                        ping[34] = 8;
+                        set(ping, 40, sent);
+                        set(ping, 36, sum(&ping[34], 1480));
+                        send(ping);
+                    }
+#endif
                     q[42] = i;
                     set(q, 40, 0);
                     Bytes data(q.begin() + 26, q.begin() + 34);
@@ -241,6 +279,9 @@ struct Phy {
                 if (++rx_index == rx.size() * 4) {
                     record("RX", rx);
                     trace << "RX " << ++sent << " " << rx.size() << std::endl;
+#ifdef HX_NET_TEST
+                    bool ping = load_left && rx[8 + 23] == 1;
+#endif
                     rx.clear();
                     rx_index = 0;
                     gap = 64 * (speed == 10 ? 10 : 1);
@@ -248,6 +289,14 @@ struct Phy {
                     if (resume_at && sent == resume_at) {
                         resume_at = 0;
                         block_irq = false;
+                    }
+                    if (load_left) {
+                        if (ping)
+                            check_gap = gap = 48;
+                        else if (--load_left) {
+                            bool next_ping = !responses.empty() && responses.front()[8+23] == 1;
+                            check_gap = gap = load_gap - (next_ping ? 1526*4+48 : 0);
+                        }
                     }
                     if (tight && --tight)
                         check_gap = gap = 48 * (speed == 10 ? 10 : 1);

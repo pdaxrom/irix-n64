@@ -112,6 +112,13 @@ int hxioctl(dev_t d, int cmd, void *a, int flags, cred_t *c, int *rv)
         hx_stats.irq[7] = ip63_compare_irqs;
         return copyout(&hx_stats, a, sizeof(hx_stats)) ? EFAULT : 0;
     }
+    if (i == CTL && cmd == HX_NET_DMA) {
+        struct hx_net_dma info;
+        int error = hx_net_dma_snapshot(&info);
+        if (error)
+            return error;
+        return copyout(&info, a, sizeof(info)) ? EFAULT : 0;
+    }
     if (i == CTL && cmd == HX_NET_RING) {
         struct hx_net_ring info;
         int error = hx_net_ring_snapshot(&info);

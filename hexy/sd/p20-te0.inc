@@ -1,9 +1,20 @@
-/* 12281624 -> 12290018 only. All addresses are relative to p20.
+/* Pinned three-file transitions. All addresses are relative to p20.
  * The data and indirect table precede the three inode switches.
  * No on-card copies, no writes to existing file contents. */
+#ifdef P20_HXD1
+#define VERSION "12291505"
+#define CHANGED 3577u
+#else
+#define VERSION "12290018"
+#define CHANGED 3566u
+#endif
 static const struct { unsigned at,n; } changes[] = {
+#ifdef P20_HXD1
+    {644096,3601}, {339784,1}, {678937,1}, {515,1}, {158,3}, {1,1}
+#else
     {640000,3589}, {339784,1}, {678937,1}, {515,1},
     {2,2}, {27,1}, {148,1}, {158,2}, {1,1}
+#endif
 };
 
 static void verify(unsigned at,unsigned n,const unsigned char *expected)
@@ -42,7 +53,7 @@ static unsigned update_te0(unsigned char *old,const unsigned char *target,int ap
                apply?"VERIFIED":"PLAN",changes[i].at,changes[i].n,total);
         fflush(stdout);
     }
-    if (total!=3566 || memcmp(old,target,BYTES)) fail("full local replay");
+    if (total!=CHANGED || memcmp(old,target,BYTES)) fail("full local replay");
     return total;
 }
 
@@ -52,10 +63,17 @@ int main(int argc,char **argv)
         fail("expected --plan or --apply-p20");
     if (BLOCKS*512!=BYTES || ROOT_START!=4196352 || ROOT_END!=6293504 ||
         GROUP!=8 || HG_SD_MAX_CLEAR!=128) fail("card geometry");
+#ifdef P20_HXD1
+    const char *path="out/ip63/tang11/te0-sd/root.efs";
+    const char *digest="8f648ac7ddcce41a8da02d22c3b01e837d375f6960d803a089ffec1518fc9b15";
+    const unsigned char *target=image("out/ip63/tang11/dma-sd/root.efs",
+        "711b3dfb096b16d72e2da493653ef02743dd5ce738ab94a87003afb3a01f9cdb");
+#else
     const char *path="out/ip63/tang11/multi-sd/root.efs";
     const char *digest="9cd8c23012e7aa0149016f3cb41a083861de518631b08e8cf906c6c410335c6b";
     const unsigned char *target=image("out/ip63/tang11/te0-sd/root.efs",
         "8f648ac7ddcce41a8da02d22c3b01e837d375f6960d803a089ffec1518fc9b15");
+#endif
     unsigned char *old=image(path,digest);
     update_te0(old,target,0);
     puts("PASS full local replay 2097152 sectors");
@@ -67,6 +85,9 @@ int main(int argc,char **argv)
     int tcp=open_transport(port,3000000);
     if (command(HG_INFO,0,NULL,0,5)!=HG_SD_INSTALL_ID) fail("installer identity");
     verify(0,4169,old);
+#ifdef P20_HXD1
+    verify(640000,3589,old);
+#endif
     verify(BLOCKS-128,128,old);
     for (unsigned i=0;i<sizeof changes/sizeof *changes;++i)
         verify(changes[i].at,changes[i].n,old);
@@ -75,6 +96,6 @@ int main(int argc,char **argv)
     unsigned n=update_te0(old,target,1);
     verify(0,637,target);
     close_transport(tcp);
-    printf("PASS 12290018 p20 %u sectors written, read back and verified\n",n);
+    printf("PASS " VERSION " p20 %u sectors written, read back and verified\n",n);
     return 0;
 }

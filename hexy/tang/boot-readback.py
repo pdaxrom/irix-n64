@@ -8,9 +8,11 @@ import tempfile
 first, end = 4196352, 6293504
 parser = argparse.ArgumentParser()
 parser.add_argument("--read", action="store_true", help="fetch sectors from the Tang in HG")
-parser.add_argument("--te0", action="store_true", help="check installed 12290018 layout")
+layout = parser.add_mutually_exclusive_group()
+layout.add_argument("--te0", action="store_true", help="check installed 12290018 layout")
+layout.add_argument("--dma", action="store_true", help="check installed 12291505 layout")
 args = parser.parse_args()
-base = Path("out/ip63/tang11") / ("te0-sd" if args.te0 else "multi-sd")
+base = Path("out/ip63/tang11") / ("dma-sd" if args.dma else "te0-sd" if args.te0 else "multi-sd")
 
 def check(ok, what):
     if not ok:
@@ -54,31 +56,45 @@ with tempfile.TemporaryDirectory(dir=base) as tmp:
             check(data == (base/"before"/p.name).read_bytes(), f"metadata LBA {lba}")
             disk.seek(lba*512)
             disk.write(data)
-        for name in ["fatmeta.bin", "HEXYBE.BIN"]:
+        files = ["fatmeta.bin", "HEXYBE.BIN"]
+        if args.dma:
+            files += ["HEXYLE.BIN", "PMAXLE.CFG", "SD0P18.ENV"]
+        for name in files:
             check((base/"before"/name).read_bytes() == (base/"after"/name).read_bytes(), name)
         # Includes the indirect extent table, root directory and all
         # sectors needed by the PMAX loader, including its final read.
         ranges = [(0,4169)]
-        if args.te0:
+        if args.dma:
+            ranges = [(0,637), (339784,1), (678937,1), (644096,3601)]
+        elif args.te0:
             ranges = [(0,637), (339784,1), (678937,1), (640000,3589)]
         for offset,count in ranges:
             boot = fetch(offset,count)
             disk.seek((first+offset)*512)
             disk.write(boot)
     kernel = (base/"unix.sd").read_bytes()
-    if args.te0:
-        check(sha(kernel) == "ff9c940c9adbeecf83df46324344f382a22ab48fa644eab25289be1c23d707b8",
-              "expected IP63 12290018")
+    if args.dma or args.te0:
+        if args.dma:
+            check(sha(kernel) == "75848c5f56e73f0271dd190abeda63106a52734eff7c26dffd340af31d7ee552",
+                  "expected IP63 12291505")
+            offsets = [3546,3597]
+            source = base.parent/"dual96/multi/root.efs"
+        else:
+            check(sha(kernel) == "ff9c940c9adbeecf83df46324344f382a22ab48fa644eab25289be1c23d707b8",
+                  "expected IP63 12290018")
+            offsets = [3535,3586]
+            source = "out/ip63/te0/multi/root.efs"
         check(boot.startswith(kernel), "kernel content")
-        for offset,path in [(3535,"/sbin/hxcheck"), (3586,"/usr/include/sys/hx.h")]:
-            file = subprocess.check_output(["out/macos-efs/efscat","out/ip63/te0/multi/root.efs",path])
+        for offset,path in zip(offsets, ["/sbin/hxcheck", "/usr/include/sys/hx.h"]):
+            file = subprocess.check_output(["out/macos-efs/efscat",source,path])
             check(boot[offset*512:offset*512+len(file)] == file,path)
             print("PASS",path,len(file),"bytes")
     else:
         check(sha(kernel) == "451e0417946cb739e0a7e65d6509c90662d407e41dc750ff706dd8f5d0201159",
               "expected IP63 12281624")
         check(boot[637*512:637*512+len(kernel)] == kernel, "kernel content")
-    result = subprocess.check_output(["out/ip63/sd-ido/check",card,base/"unix.sd"])
+    checker = base/"check" if args.dma else "out/ip63/sd-ido/check"
+    result = subprocess.check_output([checker,card,base/"unix.sd"])
     print(result.decode().splitlines()[-1])
     print("PASS /unix SHA-256",sha(kernel))
 

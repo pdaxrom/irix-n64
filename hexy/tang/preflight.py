@@ -12,6 +12,9 @@ def check(value, reason):
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
+dual = sys.argv[-1:] == ["--dual"]
+if dual:
+    sys.argv.pop()
 dest = Path(sys.argv[1])
 dest.mkdir(exist_ok=False)
 source = Path("out/ip63/sd-ido/published")
@@ -67,19 +70,28 @@ def file_bytes(d):
         result.extend(read(base+data+first-2,count,f"cluster-{first}"))
     return bytes(result[:length])
 
-bios=False
+expected = {b"HEXYBE.BIN": "b62b234a2100cb8bf54f86bffd29b5ef0b3bda9a2a6032e091c1248455cd77ae"}
+if dual:
+    expected = {
+        b"HEXYBE.BIN": "33ffa90aafd36209891664fdfbee201b56e93b0a938b6471c9437d2922c8f124",
+        b"HEXYLE.BIN": "13fdce64265db4f953a4256f01a3cdaddfe7ef14b328d189c9f8dbad728e1864",
+        b"PMAXLE.CFG": sha(b"sd0p18:/vmunix\nauto=15\n"),
+        b"SD0P18.ENV": sha(b"initstate=2\n"),
+    }
+    check(meta == Path("out/ip63/tang11/dual96/post.meta").read_bytes(), "FAT16 changed")
+seen=set()
 for off in range((res+nfat*fs)*512,data*512,32):
     d=meta[off:off+32]
     if d[0]==0: break
     name=d[:8].rstrip()+b'.'+d[8:11].rstrip()
-    if name not in (b'HEXYBE.BIN', b'HEXYBE.CFG', b'PMAXBE.CFG', b'SD0P20.ENV'): continue
+    if name not in expected and name not in (b'HEXYBE.CFG', b'PMAXBE.CFG', b'SD0P20.ENV'): continue
     buf=file_bytes(d)
     (dest/name.decode()).write_bytes(buf)
     print(name.decode(),len(buf),sha(buf))
-    if name==b'HEXYBE.BIN':
-        check(sha(buf)=="b62b234a2100cb8bf54f86bffd29b5ef0b3bda9a2a6032e091c1248455cd77ae","unexpected BIOS")
-        bios=True
+    if name in expected:
+        check(name not in seen and sha(buf)==expected[name], f"unexpected {name!r}")
+        seen.add(name)
     if name.endswith(b'.CFG'):
         print("timer", [x for x in buf.splitlines() if x.startswith(b"auto=")])
-check(bios,"BE BIOS missing")
-print("PASS HEXYBE.BIN matches new Verilator BIOS")
+check(seen == set(expected),"missing boot files")
+print("PASS dual BIOS and unchanged startup settings" if dual else "PASS HEXYBE.BIN matches new Verilator BIOS")

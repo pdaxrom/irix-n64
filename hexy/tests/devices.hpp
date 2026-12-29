@@ -146,6 +146,17 @@ struct PS2 {
 };
 struct Devices {
     Phy phy;
+#ifdef HX_RX_LATENCY
+    unsigned rxStage[5] = {};
+    void stage(unsigned i, unsigned value, uint64_t t)
+    {
+        if (value != rxStage[i]) {
+            if (value != ++rxStage[i])
+                throw std::runtime_error("RX stage skipped");
+            std::cerr << "[rxstage " << std::dec << i << " " << value << " " << t << "]\n";
+        }
+    }
+#endif
     const bool keyboard = std::getenv("KEYBOARD") != nullptr;
     bool mixing = false;
     uint64_t nextInput = 0, mixStart = 0;
@@ -157,6 +168,22 @@ struct Devices {
     };
     std::vector<Region> regions;
     uint64_t outside = 0, bytes[4] = {};
+    uint64_t rxWrites=0;
+    void rx_dma(Vtang_dock_sim &d)
+    {
+        if (!d.rx_dma_req) return;
+        if (!d.cmd_en || d.cmd!=0) throw std::runtime_error("RX grant without write");
+        const unsigned app=d.ddr_address;
+        const unsigned pa=((app>>10 & 0x1fff)<<14)|((app>>24 & 7)<<11)|((app&1023)<<1);
+        if (pa!=d.rx_dma_pa || (pa&15) || (pa&2047)>1504)
+            throw std::runtime_error("RX BL8 address");
+        for (const auto &r:regions)
+            if (r.hi-r.lo==131072 && pa>=r.lo && pa+16<=r.hi) {
+                ++rxWrites;
+                return;
+            }
+        throw std::runtime_error("RX wrote outside its own allocation");
+    }
     void memory(unsigned addr, unsigned len)
     {
         if (regions.empty())
@@ -289,6 +316,17 @@ struct Devices {
             key.press(0x66);
         }
 #ifdef HX_NET_TEST
+        if (ends(s, "HX NO MBUF")) {
+            Phy::Bytes packet(91);
+            std::fill_n(packet.begin(),6,0xff);
+            packet[6]=2;
+            Phy::set(packet,12,0x88b5);
+            phy.send(packet);
+        }
+        if (ends(s, "HX RATE 10"))
+            phy.speed=10;
+        if (ends(s, "HX RATE 100"))
+            phy.speed=100;
         if (ends(s, "HX GROUP INJECT")) {
             Phy::Bytes b(60);
             const unsigned char da[6] = {1, 0, 0x5e, 0x11, 0x22, 0x33};
@@ -301,14 +339,15 @@ struct Devices {
             phy.hold_clock = true;
         if (ends(s, "HX TX RELEASE"))
             phy.hold_clock = false;
-        if (ends(s, "HX RING SATURATE")) {
+        if (ends(s, "HX RING SATURATE") || ends(s, "HX DMA SATURATE")) {
+            const int count = ends(s, "HX DMA SATURATE") ? 106 : 40;
             phy.block_irq = true;
-            phy.resume_at = phy.sent + 40;
+            phy.resume_at = phy.sent + count;
             Phy::Bytes b(60);
             std::fill_n(b.begin(), 6, 0xff);
             b[6] = 2;
             Phy::set(b, 12, 0x88b5);
-            for (int i = 0; i < 40; ++i) {
+            for (int i = 0; i < count; ++i) {
                 b[14] = i;
                 phy.send(b);
             }
@@ -383,6 +422,14 @@ struct Devices {
     }
     void tick(Vtang_dock_sim &d, uint64_t t, Uart &uart)
     {
+#ifdef HX_RX_LATENCY
+        // tick follows SYS. sent increments on the last RMII dibit, including FCS.
+        stage(0, phy.sent, t);
+        stage(1, d.rootp->tang_dock_sim__DOT__packets, t);
+        stage(2, d.rootp->tang_dock_sim__DOT__acks, t);
+        stage(3, d.rootp->tang_dock_sim__DOT__visible, t);
+        stage(4, d.rootp->tang_dock_sim__DOT__returned, t);
+#endif
 #ifdef HX_NET_TEST
         d.block_eth_irq = phy.block_irq;
 #endif
@@ -458,6 +505,7 @@ struct Devices {
                   << " udp " << phy.udp << "]\n";
         std::cerr << "[RTL frames " << frames << " nonblack " << colored << " PS2 " << key.received
                   << "/" << mouse.received << " DMA " << dma << " blit " << blits << " IRQ";
+        std::cerr << " RX_BL8=" << rxWrites;
         for (auto n : irqs)
             std::cerr << " " << n;
         std::cerr << "]\n";

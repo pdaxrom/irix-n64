@@ -34,6 +34,13 @@ if [[ ${DIRECT:-0} == 1 ]]; then
         : >monitor.hex
         words=8
     fi
+    if [[ ${HX_BIG_ENDIAN:-1} == 2 ]]; then
+        # The shared profile powers up LE. Read boot_mode in the ROM,
+        # request HXE3 once, then enter the normal BE diagnostic stub.
+        printf '%s\n' 3c08b000 8d090008 00000000 00094d02 31290003 15200006 \
+            00000000 3c094858 35294533 ad09001c 1000ffff 00000000 >>monitor.hex
+        words=$((words+12))
+    fi
     printf '%s\n' 24040001 3c058002 24a5fd00 24a60010 00003821 3c088002 01000008 00000000 >>monitor.hex
     for ((i=words;i<2560;i++)); do echo 00000000; done >>monitor.hex
 else

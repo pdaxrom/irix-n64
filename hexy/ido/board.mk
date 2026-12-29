@@ -61,3 +61,15 @@ $(D)/out/fault.elf: $(D)/out/direct.elf $(D)/test-hxfb.o $(D)/test-hxio.o
 	$(M)ld -EB -m elf32ebmip -G 8 -T $(LINK_SCRIPT) -o $@ \
 	    $(subst $(D)/obj/startup.o,$(D)/startup-rtl.o,$(fault_objects)) $(BOARD_EXTRA) $(D)/optional.a
 	$(M)objcopy -O binary $@ $(D)/fault.bin
+
+# Isolated simulator kernels. Never substitute test objects in /unix.
+$(D)/te-alloc.o: NET_TEST = -DHX_RX_ALLOC_TEST
+$(D)/te-pio.o: NET_TEST = -DHX_NO_DMA_MEMORY
+$(D)/te-4.o: NET_TEST = -DHX_RX_BUDGET=4
+$(D)/te-16.o: NET_TEST = -DHX_RX_BUDGET=16
+$(D)/te-%.o: hexy/ip63/hxnet.c $(D)/.stage hexy/ip63/hx.h hexy/ip63/hxkern.h hexy/ido/board.mk
+	$(ICC) $(CF) $(NET_TEST) -c $< -o $@
+$(D)/out/te-%.elf: $(D)/out/direct.elf $(D)/te-%.o
+	$(M)ld -EB -m elf32ebmip -G 8 -T $(LINK_SCRIPT) -o $@ \
+	    $(subst $(D)/obj/hxnet.o,$(D)/te-$*.o,$(subst $(D)/obj/startup.o,$(D)/startup-rtl.o,$(link_objects))) $(BOARD_EXTRA) $(D)/optional.a
+	$(M)objcopy -O binary $@ $(D)/te-$*.bin

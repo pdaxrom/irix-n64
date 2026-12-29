@@ -4,7 +4,11 @@
 #include <sys/poll.h>
 #include <sys/hx.h>
 #include <sys/socket.h>
+#include <net/if.h>
 #include <netinet/in.h>
+#include <sys/time.h>
+#include <sys/sysmp.h>
+#include <sys/tcpipstats.h>
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -14,6 +18,13 @@
 #include <errno.h>
 #define T(x) do {if (!(x)) {printf("FAIL %d errno %d\n",__LINE__,errno);exit(1);}} while(0)
 static int ctl;
+/* As in hxcheck's rate test, snapshot kernel UDP drops independently of MAC. */
+static unsigned fullsock(void)
+{
+    static struct kna kna;
+    T(sysmp(MP_SAGET,MPSA_TCPIPSTATS,&kna,sizeof(kna))>=0);
+    return (unsigned)kna.udpstat.udps_fullsock;
+}
 static void snap(struct hx_net_ring *r,struct hx_net_diag *d)
 {
     T(ioctl(ctl,HX_NET_RING,r)==0 && r->active);
@@ -26,6 +37,7 @@ int main(int argc,char **argv)
     struct hx_net_ring r,b;
     struct hx_net_diag d,e;
     unsigned char tx[5]={'H','X','R','1',0},rx[1500],data[1472];
+    unsigned before;
     int i,j,s,g,k,n,size,expect,count,last,stale,err,silent=0;
     int buf=131072,len=sizeof(buf);
     setbuf(stdout,0);
@@ -52,6 +64,7 @@ int main(int argc,char **argv)
         last=-1;
         expect=count=size=stale=0;
         snap(&b,&e);
+        before=fullsock();
         tx[4]=j;
         T(send(s,tx,sizeof(tx),0)==sizeof(tx));
         for(k=0;k<256;k++){
@@ -69,11 +82,11 @@ int main(int argc,char **argv)
         }
         sginap(3);
         snap(&r,&d);
-        printf("R %d n=%d got=%d/%d stale=%d ok=%u miss=%u desc=%u bad=%u filt=%u hw=%u q=%u qfull=%u mem=%u pool=%u pend=%u\n",
+        printf("R %d n=%d got=%d/%d stale=%d ok=%u miss=%u desc=%u bad=%u filt=%u hw=%u q=%u qfull=%u mem=%u pool=%u pend=%u fullsock=%u\n",
             j,size,count,expect,stale,r.accepted-b.accepted,r.missed-b.missed,
             r.no_desc-b.no_desc,r.bad-b.bad,r.filtered-b.filtered,r.peak,
             d.highwater,d.queue_full-e.queue_full,d.no_mbuf-e.no_mbuf,
-            r.pool_empty-b.pool_empty,r.ready);
+            r.pool_empty-b.pool_empty,r.ready,fullsock()-before);
         silent=count?0:silent+1;
         T(silent<2);
     }

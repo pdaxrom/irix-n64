@@ -13,4 +13,5 @@
     output wire [5:0] interrupts,
     output wire [26:0] dma_pa,
     output wire dma_req,blit_req,
-    output wire [26:0] blit_pa,
+    output wire [26:0] rx_dma_pa,blit_pa,
+    output wire rx_dma_req,

@@ -32,14 +32,19 @@ def multi_sd(d,version="12281624"):
     # the actual GO handoff and the exact volatile console commands.
     events=[json.loads(x) for x in (d/"events.jsonl").read_text().splitlines()]
     tx=[ev[3] for ev in events if ev[1]=="tx"]
-    require(tx==["C","select sd0p20:/unix\r","setenv kernname=/unix\r",
-                 "setenv initstate=2\r","setenv rootrw=0\r","printenv\r","boot\r"],
-            "unexpected BIOS commands")
+    commands="select sd0p20:/unix\rsetenv kernname=/unix\rsetenv initstate=2\rsetenv rootrw=0\rprintenv\rboot\r"
+    expected=("\x7fc" if version=="12291505" else "C")+commands
+    require("".join(tx)==expected,"unexpected BIOS commands")
     raw=(d/"rx.bin").read_bytes().replace(b"\r",b"").decode("latin1")
     bios,go,text=raw.partition("HexyCore GO sd0p20:/unix")
     screen=re.sub(r"\x1b\[[?0-9;]*[A-Za-z]","",bios)
     require(go and "EFS sd0p20:/unix" in screen and "Starting image" in screen,
             "missing EFS handoff")
+    if version=="12291505":
+        require(re.search(r"HexyCore BIOS\s*/\s*LE.*EFS sd0p20:/unix.*ELF.*AUTO BE",screen,re.S),
+                "missing automatic LE to BE switch")
+        require(text.count("te0: RX DMA 64 x 2048")==1 and "DMA stopped" not in text,
+                "missing RX DMA or DMA fault")
     require("IP63 HexyCore O32 BE" in text and "IP63 EARLY PASS" in text and
             f"IP63_O32 IP63 Version {version} System V" in text,"unexpected SD kernel")
     require("SD retry" not in text and "HexyCore ROM" not in text,"SD retry or reset")
@@ -186,7 +191,9 @@ def validate(d):
         require("\nIP63\n" in "\n"+tail and "Root sd0p20" in tail,"uname, hinv after IDO")
         print("PASS native IDO, uname and hinv")
 
-if sys.argv[1:]==["--te0-sd"]:
+if sys.argv[1:]==["--dma-sd"]:
+    multi_sd(root/"dma-sd/boot","12291505")
+elif sys.argv[1:]==["--te0-sd"]:
     multi_sd(root/"te0-sd/boot","12290018")
 elif sys.argv[1:2] in (["--multi"],["--multi-sd"]):
     require(len(sys.argv)>2,"provide multi-user log directories")

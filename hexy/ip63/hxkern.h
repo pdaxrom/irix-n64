@@ -24,6 +24,7 @@ extern void flush_cache(void), __synchronize(void), hx_key(unsigned);
 extern void *hx_dma(unsigned, unsigned);
 extern int hx_node(int, const char *, int, int, int);
 extern void hx_video(void), hx_text(void), hx_input(void), hx_audio(void), hx_net(void);
+extern int hx_net_dma_snapshot(struct hx_net_dma *);
 extern int hx_net_ring_snapshot(struct hx_net_ring *);
 extern void hx_net_account(void);
 extern int hx_net_snapshot(struct hx_net_diag *);

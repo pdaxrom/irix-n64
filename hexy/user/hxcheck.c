@@ -18,6 +18,9 @@
 #include <string.h>
 #include <time.h>
 #include "hx.h"
+#if defined(TE_IDO_LOAD) || defined(TE_SERVICES)
+#include <sys/wait.h>
+#endif
 static int pid1;
 static void fail(int line, const char *what)
 {
@@ -87,6 +90,17 @@ static void net_diag(void)
                r.no_desc, r.missed - r.no_desc, r.bad, r.filtered, r.peak, r.max_age256, r.ready);
         printf("HX POOL ready=%u empty=%u txq=%u peak=%u full=%u cancel=%u\n",
                r.pool, r.pool_empty, r.tx_depth, r.tx_peak, r.tx_full, r.tx_cancel);
+    }
+    {
+        struct hx_net_dma dma;
+        if (ioctl(d, HX_NET_DMA, &dma) == 0) {
+            if (!dma.active)
+                printf("HX PIO irqmax=%u\n", dma.max_irq);
+            else
+                printf("HX DDR status=%x pub=%u done=%u peak=%u stalls=%u cancel=%u faults=%u wakes=%u batches=%u budget=%u max=%u irqmax=%u\n",
+                   dma.status, dma.published, dma.returned, dma.peak, dma.blocked,
+                   dma.cancelled, dma.faults, dma.wakes, dma.batches, dma.budget, dma.max_ticks, dma.max_irq);
+        }
     }
     close(d);
     printf("HX RX fcs=%u full=%u foreign=%u wraps=%u\n",
@@ -326,6 +340,9 @@ static void audio_test(void)
     close(fd);
     puts("HX AUDIO PASS");
 }
+#ifdef TE_DMA_TEST
+static int spacing, mode;
+#endif
 static void udp_batch(int n, int count, int port)
 {
     struct sockaddr_in addr;
@@ -339,6 +356,17 @@ static void udp_batch(int n, int count, int port)
     addr.sin_addr.s_addr = htonl(0xc0000202u);
     for (i = 0; i < n; i++)
         a[i] = i * 17 + 3;
+#ifdef TE_DMA_TEST
+    if (port == 7005) {
+        int size = 131072;
+        CHECK(setsockopt(s, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size)) == 0);
+        a[0] = 0;
+        a[1] = count;
+        a[2] = spacing >> 8;
+        a[3] = spacing;
+        a[4] = mode;
+    }
+#endif
     CHECK(sendto(s, a, n, 0, (struct sockaddr *)&addr, sizeof(addr)) == n);
     p.fd = s;
     p.events = POLLIN;
@@ -390,7 +418,12 @@ static void te_regress(void)
             udp_batch(43, 16, 7003);
         status();
         ctl(ctl_fd, HX_NET_RING, &r);
-        CHECK(stats.rx == first.rx + 80 && !r.missed && r.peak >= 4);
+        {
+            struct hx_net_dma dma;
+            int active = ioctl(ctl_fd, HX_NET_DMA, &dma) == 0 && dma.active;
+            CHECK(stats.rx == first.rx + 80 && !r.missed);
+            CHECK(active ? dma.peak && !dma.faults && !dma.cancelled : r.peak >= 4);
+        }
         CHECK(stats.rx_wrap - first.rx_wrap >= 2);
         puts("HX BURST UDP 80 PASS");
     }
@@ -528,6 +561,121 @@ static void stress(int seconds)
     CHECK(!stats.lost[0] && !stats.lost[1]);
     printf("HX MIX PASS %d loops %d PCM bytes %d keys %d mice\n", n, filled, keys, mice);
 }
+#ifdef TE_IDO_LOAD
+static int start_ido(void)
+{
+    int child;
+    CHECK(mkdir("/var/tmp",0755)==0 || errno==EEXIST);
+    child=fork();
+    CHECK(child>=0);
+    if (!child) {
+        execl("/sbin/sh","sh","-c",
+              "PATH=/usr/bin:/usr/lib:/sbin; TMPDIR=/var/tmp; export PATH TMPDIR; "
+              "echo 'int test(void){return 63;}' >/var/tmp/hx.c; "
+              "cc -O0 -c /var/tmp/hx.c -o /var/tmp/hx.o && test -s /var/tmp/hx.o",(char *)0);
+        _exit(127);
+    }
+    puts("HX IDO START");
+    return child;
+}
+#endif
+#ifdef TE_DMA_TEST
+static void series(int bytes, int number, int us, int control)
+{
+    spacing = us;
+    mode = control;
+    udp_batch(bytes, number, 7005);
+}
+static void dma_test(void)
+{
+    static int sizes[] = {24,32,48,64};
+    static int mtu[] = {5000,3000,2000,1500,1000,500,250,0};
+    static int sweep[] = {1000,750,500,400,300,250,200,0};
+    int i, j, d;
+#ifdef TE_IDO_LOAD
+    int child, rc;
+#endif
+    struct hx_net_dma dma;
+    udp_echo(37);
+    d = device("/dev/hxctl", O_RDONLY);
+    ctl(d, HX_NET_DMA, &dma);
+    CHECK(dma.active);
+#ifdef TE_ONLY_SOAK
+    puts("HX ONLY SOAK");
+#else
+#ifdef TE_ONLY_BURSTS
+    puts("HX ONLY BURSTS");
+#endif
+#ifdef TE_IDO_LOAD
+    child = start_ido();
+#else
+    puts("HX DELAY SHORT");
+    series(43,64,0,1);
+    net_diag();
+    puts("HX DELAY MTU");
+    series(1472,64,0,1);
+    net_diag();
+    ctl(d, HX_NET_DMA, &dma);
+    CHECK(dma.peak == 64 && dma.published == dma.returned);
+    for (i=0;i<6;++i) {
+        series(1472,48,300,0);
+        series(1472,48,0,0);
+    }
+    puts("HX 576 PASS");
+#endif
+    series(43,16,500,0);
+    for (i=0;i<5;++i)
+        series(43,16,0,0);
+    for (i=0;i<4;++i)
+        series(43,sizes[i],0,0);
+    series(1472,1,0,0);
+    puts("HX SHORT PASS");
+    for (i=0;i<8;++i)
+        series(1472,16,mtu[i],0);
+    series(1472,1,0,0);
+    puts("HX MTU PASS");
+    for (j=0;j<3;++j)
+        for (i=0;i<8;++i)
+            series(1472,48,sweep[i],0);
+    series(1472,1,0,0);
+    puts("HX SWEEP PASS");
+#ifdef TE_IDO_LOAD
+    CHECK(waitpid(child, &rc, 0)==child && !rc);
+    puts("HX IDO PASS");
+    net_diag();
+#else
+    for (i=0;i<5;++i) {
+        series(43,16,0,0);
+        series(1472,16,3000,0);
+        series(43,16,500,0);
+    }
+    series(1472,1,0,0);
+    puts("HX MIXED PASS");
+#endif
+#endif
+#ifndef TE_IDO_LOAD
+    for (j=0;j<2;++j) {
+#ifdef TE_ONLY_BURSTS
+        if (j) break;
+#elif defined(TE_ONLY_SOAK)
+        if (!j) continue;
+#endif
+        for (i=0;i<(j ? 20 : 5);++i) {
+            series(43,100,1000,j*2);
+            series(1472,64,3000,j*2);
+            if (j)
+                series(1472,48,1000,2);
+        }
+        series(1472,1,0,0);
+        puts(j ? "HX SOAK PASS" : "HX STEADY PASS");
+        net_diag();
+    }
+#endif
+    ctl(d, HX_NET_DMA, &dma);
+    CHECK(!dma.cancelled && !dma.faults && dma.published == dma.returned);
+    close(d);
+}
+#endif
 #ifdef TE_RING_TEST
 /* Private RTL fixture. Interrupt and RMII gates exist in the test PHY only. */
 static void membership(int fd, int cmd, unsigned suffix)
@@ -546,6 +694,11 @@ static void ring_test(void)
     int fd = socket(AF_INET, SOCK_DGRAM, 0), d, i;
     struct hx_net_ring r;
     struct hx_stats prev;
+    struct hx_net_dma dma;
+    int active;
+#ifdef TE_IDO_LOAD
+    int child, rc;
+#endif
     struct sockaddr_in peer;
     unsigned char buf[128];
     CHECK(fd >= 0);
@@ -590,21 +743,40 @@ static void ring_test(void)
     CHECK(stats.tx == prev.tx + 8 && r.tx_depth == 0 && r.tx_peak == 7 && !r.tx_full);
     puts("HX TX QUEUE PASS");
     prev = stats;
-    puts("HX RING SATURATE");
+    active = ioctl(d, HX_NET_DMA, &dma) == 0 && dma.active;
+    puts(active ? "HX DMA SATURATE" : "HX RING SATURATE");
     sginap(20);
     status();
     net_diag();
     ctl(d, HX_NET_RING, &r);
-    CHECK(r.peak == 32 && r.missed == 8 && r.no_desc == 8 && !r.ready);
-    CHECK(stats.rx_full == prev.rx_full + 8 && stats.rx == prev.rx + 32);
+    CHECK(r.peak == 32 && r.missed == r.no_desc && !r.ready);
+    CHECK(stats.rx_full == prev.rx_full + r.missed);
+    if (active) {
+        ctl(d, HX_NET_DMA, &dma);
+        CHECK(dma.peak == 64 && dma.blocked && dma.returned == dma.published);
+        CHECK(!dma.faults && !dma.cancelled && (r.missed == 8 || r.missed == 9));
+        CHECK(stats.rx == prev.rx + 106 - r.missed);
+    } else
+        CHECK(r.missed == 8 && stats.rx == prev.rx + 32);
     udp_echo(1472);
     puts("HX RING RECOVERY PASS");
     close(d);
     close(fd);
     status();
+#ifdef TE_IDO_LOAD
+    child = start_ido();
+#endif
     stress(4);
+#ifdef TE_IDO_LOAD
+    CHECK(waitpid(child, &rc, 0) == child && !rc);
+    puts("HX IDO PASS");
+    d = device("/dev/hxctl", O_RDONLY);
+    ctl(d, HX_NET_DMA, &dma);
+    CHECK(dma.active && !dma.cancelled && !dma.faults && dma.published == dma.returned);
+    close(d);
+#endif
     net_diag();
-    CHECK(stats.rx_full == 8);
+    CHECK(stats.rx_full == r.missed);
 }
 #endif
 static void errors(void)
@@ -649,6 +821,155 @@ static void errors(void)
     net_diag();
     puts("HX ERRORS PASS");
 }
+#ifdef TE_STREAM
+#include <sys/time.h>
+#include <sys/sysmp.h>
+#include <sys/tcpipstats.h>
+static struct udpstat udp_stats(void)
+{
+    static struct kna kna;
+    CHECK(sysmp(MP_SAGET, MPSA_TCPIPSTATS, &kna, sizeof(kna)) >= 0);
+    return kna.udpstat;
+}
+/* The peer fills one train per request. Measure through the last recv()
+ * and allow a bounded quiet period to collect drops after a full queue. */
+static void rate_test(void)
+{
+#ifdef TE_RATE_SLOW
+    static const unsigned periods[] = {12000,9000,7500};
+#else
+    static const unsigned periods[] = {6000,3000,2000,1000,500,0};
+#endif
+    struct sockaddr_in peer;
+    struct pollfd p;
+    struct hx_net_ring before, after;
+    struct hx_net_dma dma;
+    struct timeval first, last;
+    struct udpstat start_udp, end_udp;
+    int j,i,s,d,n,previous,got,size=131072;
+    unsigned us;
+    unsigned char a[1472],b[1472];
+    udp_echo(37);
+    d=device("/dev/hxctl",O_RDONLY);
+    s=socket(AF_INET,SOCK_DGRAM,0);
+    CHECK(s>=0);
+    CHECK(setsockopt(s,SOL_SOCKET,SO_RCVBUF,&size,sizeof(size))==0);
+    memset(&peer,0,sizeof(peer));
+    peer.sin_family=AF_INET;
+    peer.sin_addr.s_addr=htonl(0xc0000202u);
+    peer.sin_port=htons(7005);
+    CHECK(connect(s,(struct sockaddr*)&peer,sizeof(peer))==0);
+    p.fd=s;p.events=POLLIN;
+    for(j=0;j<sizeof(periods)/sizeof(periods[0]);++j) {
+        for(i=5;i<sizeof(a);++i) a[i]=i*17+3+j;
+        a[0]=0;a[1]=192;a[2]=periods[j]>>8;a[3]=periods[j];a[4]=0;
+        ctl(d,HX_NET_RING,&before);
+        start_udp=udp_stats();
+        previous=-1;got=0;
+        CHECK(gettimeofday(&first,0)==0);
+        CHECK(send(s,a,sizeof(a),0)==sizeof(a));
+        while(got<192) {
+            n=poll(&p,1,200);
+            CHECK(n>=0);
+            if (!n)break;
+            CHECK(recv(s,b,sizeof(b),0)==sizeof(b));
+            CHECK(b[0]>previous && b[0]<192 && !memcmp(a+1,b+1,sizeof(b)-1));
+            previous=b[0];
+            ++got;
+            CHECK(gettimeofday(&last,0)==0);
+        }
+        CHECK(got>0);
+        us=(last.tv_sec-first.tv_sec)*1000000+last.tv_usec-first.tv_usec;
+        ctl(d,HX_NET_RING,&after);
+        ctl(d,HX_NET_DMA,&dma);
+        CHECK(!dma.cancelled && !dma.faults && dma.published==dma.returned);
+        CHECK(!after.ready && after.accepted-before.accepted+after.missed-before.missed==192);
+        printf("HX TRAIN us=%u got=%d/192 accepted=%u missed=%u desc=%u elapsed=%u\n",
+            periods[j],got,after.accepted-before.accepted,after.missed-before.missed,
+            after.no_desc-before.no_desc,us);
+        end_udp=udp_stats();
+        printf("HX UDP in=%u fullsock=%u\n",
+            (unsigned)(end_udp.udps_ipackets-start_udp.udps_ipackets),
+            (unsigned)(end_udp.udps_fullsock-start_udp.udps_fullsock));
+    }
+    close(d);close(s);
+    udp_echo(1472);
+    net_diag();
+    puts("HX STREAM PASS");
+}
+#endif
+#ifdef TE_ALLOC_TEST
+static void allocation_test(void)
+{
+    int d = device("/dev/hxctl", O_RDONLY);
+    struct hx_net_dma dma;
+    struct hx_net_diag diag;
+    udp_echo(37);
+    puts("HX NO MBUF");
+    sginap(10);
+    ctl(d,HX_NET_DMA,&dma);
+    ctl(d,HX_NET_DIAG,&diag);
+    CHECK(dma.active && dma.cancelled == 1 && !dma.faults);
+    CHECK(dma.published == dma.returned && diag.no_mbuf == 1 && !diag.queue_full);
+    udp_echo(1472);
+    puts("HX RATE 10");
+    sginap(115);
+    status();
+    CHECK(stats.speed == 10);
+    udp_echo(1472);
+    puts("HX RATE 100");
+    sginap(115);
+    status();
+    CHECK(stats.speed == 100);
+    udp_echo(1472);
+    net_diag();
+    close(d);
+    puts("HX ALLOC AND RATE PASS");
+}
+#endif
+#ifdef TE_SERVICES
+static void run_guest(char *path, char **args)
+{
+    int rc, child = fork();
+    CHECK(child>=0);
+    if (!child) {
+        execv(path,args);
+        _exit(127);
+    }
+    CHECK(waitpid(child,&rc,0)==child && !rc);
+}
+static void services(void)
+{
+    struct sockaddr_in addr;
+    int i, s, n;
+    unsigned char a[1024], b[1024];
+    char *inv[] = {"hinv","-c","network",0};
+    char *dhcp[] = {"proclaim","-e","te0",0};
+    char *ping[] = {"ping","-n","-c","1","192.0.2.1",0};
+    mkdir("/var/adm", 0755);
+    run_guest("/sbin/hinv",inv);
+    run_guest("/usr/etc/proclaim",dhcp);
+    run_guest("/sbin/ping",ping);
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(s >= 0);
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(7006);
+    addr.sin_addr.s_addr = htonl(0xc0000201u);
+    CHECK(connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    for (i=0;i<sizeof(a);++i)
+        a[i]=i*17+3;
+    CHECK(write(s,a,sizeof(a)) == sizeof(a));
+    for (i=0;i<sizeof(b);i+=n) {
+        n=read(s,b+i,sizeof(b)-i);
+        CHECK(n>0);
+    }
+    CHECK(!memcmp(a,b,sizeof(a)));
+    close(s);
+    puts("HX TCP PASS");
+    net_diag();
+}
+#endif
 #ifdef MIX_BOOT
 static void configure(void)
 {
@@ -680,7 +1001,9 @@ int main(int argc, char **argv)
 #ifdef NET_CHECK
         name = "errors";
 #endif
+#ifndef TE_SERVICES
         configure();
+#endif
 #endif
     }
     setbuf(stdout, 0);
@@ -707,7 +1030,15 @@ int main(int argc, char **argv)
         inventory(3);
         stress(92);
     } else if (!strcmp(name, "mix"))
-#ifdef TE_RING_TEST
+#ifdef TE_STREAM
+        rate_test();
+#elif defined(TE_ALLOC_TEST)
+        allocation_test();
+#elif defined(TE_SERVICES)
+        services();
+#elif defined(TE_DMA_TEST)
+        dma_test();
+#elif defined(TE_RING_TEST)
         ring_test();
 #else
         stress(4);

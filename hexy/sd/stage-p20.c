@@ -1,12 +1,16 @@
-/* Offline only. Place the three 12290018 files in unused space in a
- * private copy of 12281624. Keep the original data intact on the SD.
+/* Offline only. Place the three release files in unused space in a
+ * private copy of the current root. Keep the original data intact on the SD.
  * Use the same trusted reader and extent checks as the N64 tools. */
 #define main efscat_main
 #include "efscat.c"
 #undef main
 
 #define NB (1u << 21)
+#ifdef P20_HXD1
+#define STAGE 644096u
+#else
 #define STAGE 640000u
+#endif
 static unsigned char map[NB/8], released[NB/8];
 static unsigned next = STAGE;
 static int output;
