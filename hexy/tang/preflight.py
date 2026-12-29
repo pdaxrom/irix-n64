@@ -12,7 +12,8 @@ def check(value, reason):
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-dual = sys.argv[-1:] == ["--dual"]
+o32 = sys.argv[-1:] == ["--o32"]
+dual = o32 or sys.argv[-1:] == ["--dual"]
 if dual:
     sys.argv.pop()
 dest = Path(sys.argv[1])
@@ -78,7 +79,14 @@ if dual:
         b"PMAXLE.CFG": sha(b"sd0p18:/vmunix\nauto=15\n"),
         b"SD0P18.ENV": sha(b"initstate=2\n"),
     }
-    check(meta == Path("out/ip63/tang11/dual96/post.meta").read_bytes(), "FAT16 changed")
+    saved = Path("out/ip63/tang11/dual96/post.meta")
+    if o32:
+        saved = Path("out/ip63/tang11/bios-env/post.meta")
+        check(sha(meta) == "1ae81654c53b049012992d597c2a6183e53b4a58a4a46f2cea2384ac45ec9d8b",
+              "O32 FAT metadata")
+        expected[b"HEXYLE.BIN"] = "46cce182b962b2ae7a35657f29519098d66d652df310d325f05fde6fd3e7af26"
+        expected[b"HEXYBE.BIN"] = "649b696549e60837000f8d3875c65424e1eddc6a9cbb3658ded282ac02c62954"
+    check(meta == saved.read_bytes(), "FAT16 changed")
 seen=set()
 for off in range((res+nfat*fs)*512,data*512,32):
     d=meta[off:off+32]

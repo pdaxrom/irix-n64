@@ -11,8 +11,10 @@ parser.add_argument("--read", action="store_true", help="fetch sectors from the 
 layout = parser.add_mutually_exclusive_group()
 layout.add_argument("--te0", action="store_true", help="check installed 12290018 layout")
 layout.add_argument("--dma", action="store_true", help="check installed 12291505 layout")
+layout.add_argument("--power", action="store_true", help="check installed 12292043 layout")
 args = parser.parse_args()
-base = Path("out/ip63/tang11") / ("dma-sd" if args.dma else "te0-sd" if args.te0 else "multi-sd")
+base = Path("out/ip63/tang11") / ("power-sd" if args.power else "dma-sd" if args.dma
+                                 else "te0-sd" if args.te0 else "multi-sd")
 
 def check(ok, what):
     if not ok:
@@ -20,6 +22,28 @@ def check(ok, what):
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+def verify_power_ranges(ranges):
+    # The SD captures above are compared to the staged image by fetch().
+    # Compare both local snapshots to prove that those captures cover
+    # every change, including the EFS metadata and the indirect table.
+    count = 0
+    with (base.parent/"dma-sd/root.efs").open("rb") as old, (base/"root.efs").open("rb") as new:
+        for f, expected in ((old, "711b3dfb096b16d72e2da493653ef02743dd5ce738ab94a87003afb3a01f9cdb"),
+                            (new, "58f8808cc767da828c520be1411b16c4c342bf547e6770307a7bb7070e68d467")):
+            check(hashlib.file_digest(f,"sha256").hexdigest() == expected, "unexpected EFS snapshot")
+            f.seek(0)
+        for offset in range(0,end-first,128):
+            a,b = old.read(65536),new.read(65536)
+            if a == b:
+                continue
+            for i in range(0,len(a),512):
+                if a[i:i+512] != b[i:i+512]:
+                    sector = offset + i//512
+                    check(any(s <= sector < s+n for s,n in ranges), f"unread change {sector}")
+                    count += 1
+    check(count == 3521, "unexpected changed sector count")
+    print("PASS independent BOOTSD readback covers all",count,"changed sectors")
 
 def fetch(offset, count):
     lba = first + offset
@@ -57,14 +81,16 @@ with tempfile.TemporaryDirectory(dir=base) as tmp:
             disk.seek(lba*512)
             disk.write(data)
         files = ["fatmeta.bin", "HEXYBE.BIN"]
-        if args.dma:
+        if args.dma or args.power:
             files += ["HEXYLE.BIN", "PMAXLE.CFG", "SD0P18.ENV"]
         for name in files:
             check((base/"before"/name).read_bytes() == (base/"after"/name).read_bytes(), name)
         # Includes the indirect extent table, root directory and all
         # sectors needed by the PMAX loader, including its final read.
         ranges = [(0,4169)]
-        if args.dma:
+        if args.power:
+            ranges = [(0,637), (648192,3547)]
+        elif args.dma:
             ranges = [(0,637), (339784,1), (678937,1), (644096,3601)]
         elif args.te0:
             ranges = [(0,637), (339784,1), (678937,1), (640000,3589)]
@@ -73,7 +99,12 @@ with tempfile.TemporaryDirectory(dir=base) as tmp:
             disk.seek((first+offset)*512)
             disk.write(boot)
     kernel = (base/"unix.sd").read_bytes()
-    if args.dma or args.te0:
+    if args.power:
+        check(sha(kernel) == "0966c811d63d8b1b40540cdeb21b2a9cb2d1a89cd50a96a13ea040326f8f2f9e",
+              "expected IP63 12292043")
+        check(boot.startswith(kernel), "kernel content")
+        verify_power_ranges(ranges)
+    elif args.dma or args.te0:
         if args.dma:
             check(sha(kernel) == "75848c5f56e73f0271dd190abeda63106a52734eff7c26dffd340af31d7ee552",
                   "expected IP63 12291505")
@@ -93,7 +124,7 @@ with tempfile.TemporaryDirectory(dir=base) as tmp:
         check(sha(kernel) == "451e0417946cb739e0a7e65d6509c90662d407e41dc750ff706dd8f5d0201159",
               "expected IP63 12281624")
         check(boot[637*512:637*512+len(kernel)] == kernel, "kernel content")
-    checker = base/"check" if args.dma else "out/ip63/sd-ido/check"
+    checker = base/"check" if args.dma or args.power else "out/ip63/sd-ido/check"
     result = subprocess.check_output([checker,card,base/"unix.sd"])
     print(result.decode().splitlines()[-1])
     print("PASS /unix SHA-256",sha(kernel))

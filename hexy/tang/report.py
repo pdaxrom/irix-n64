@@ -33,14 +33,15 @@ def multi_sd(d,version="12281624"):
     events=[json.loads(x) for x in (d/"events.jsonl").read_text().splitlines()]
     tx=[ev[3] for ev in events if ev[1]=="tx"]
     commands="select sd0p20:/unix\rsetenv kernname=/unix\rsetenv initstate=2\rsetenv rootrw=0\rprintenv\rboot\r"
-    expected=("\x7fc" if version=="12291505" else "C")+commands
+    dual=version in ("12291505","12292043")
+    expected=("\x7fc" if dual else "C")+commands
     require("".join(tx)==expected,"unexpected BIOS commands")
     raw=(d/"rx.bin").read_bytes().replace(b"\r",b"").decode("latin1")
     bios,go,text=raw.partition("HexyCore GO sd0p20:/unix")
     screen=re.sub(r"\x1b\[[?0-9;]*[A-Za-z]","",bios)
     require(go and "EFS sd0p20:/unix" in screen and "Starting image" in screen,
             "missing EFS handoff")
-    if version=="12291505":
+    if dual:
         require(re.search(r"HexyCore BIOS\s*/\s*LE.*EFS sd0p20:/unix.*ELF.*AUTO BE",screen,re.S),
                 "missing automatic LE to BE switch")
         require(text.count("te0: RX DMA 64 x 2048")==1 and "DMA stopped" not in text,
@@ -191,7 +192,29 @@ def validate(d):
         require("\nIP63\n" in "\n"+tail and "Root sd0p20" in tail,"uname, hinv after IDO")
         print("PASS native IDO, uname and hinv")
 
-if sys.argv[1:]==["--dma-sd"]:
+if sys.argv[1:]==["--power-sd"]:
+    folder=root/"power-sd"
+    for name,command,level in (("boot1","reboot",6),("boot2","halt",0)):
+        multi_sd(folder/name,"12292043")
+        check=(folder/(command+".check")).read_text()
+        require("IRIX IRIS 6.5-IP63_O32 12292043 IP63" in check and
+                "/dev/ttyd1" in check and "run-level 2" in check, "multi-user login")
+        if command=="reboot":
+            require(re.search(r"3341476278\s+1815388\s+/unix",check), "installed cksum")
+        log=(folder/(command+".uart")).read_bytes()
+        markers=["/etc/"+command,"Shutdown started.",f"New run level: {level}"]
+        if command=="reboot":
+            markers+=["IP63 restarting through ROM","HexyCore ROM 0001","SD STAGE1 p1 HEXYLE.BIN","Press DEL"]
+        else:
+            markers+=["IP63 halted. Press Reset to restart."]
+            require(b"HexyCore ROM" not in log, "unexpected restart after halt")
+        for bad in (b"PANIC:", b"cannot drain RX DMA", b"SD retry", b"FAULT vector"):
+            require(bad not in log, bad)
+        for marker in markers:
+            _,found,log=log.partition(marker.encode())
+            require(found,marker)
+        print("PASS",command,"run-level 2 to",level)
+elif sys.argv[1:]==["--dma-sd"]:
     multi_sd(root/"dma-sd/boot","12291505")
 elif sys.argv[1:]==["--te0-sd"]:
     multi_sd(root/"te0-sd/boot","12290018")

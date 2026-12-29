@@ -1,4 +1,4 @@
-/* Offline only. Place the three release files in unused space in a
+/* Offline only. Place the selected release files in unused space in a
  * private copy of the current root. Keep the original data intact on the SD.
  * Use the same trusted reader and extent checks as the N64 tools. */
 #define main efscat_main
@@ -6,7 +6,9 @@
 #undef main
 
 #define NB (1u << 21)
-#ifdef P20_HXD1
+#if defined(P20_POWER)
+#define STAGE 648192u
+#elif defined(P20_HXD1)
 #define STAGE 644096u
 #else
 #define STAGE 640000u
@@ -163,8 +165,10 @@ int main(int argc, char **argv)
         store(buf,sizeof buf,off);
     }
     relocate("/unix",old,source);
+#ifndef P20_POWER
     relocate("/sbin/hxcheck",old,source);
     relocate("/usr/include/sys/hx.h",old,source);
+#endif
     unsigned free_blocks=0;
     for (size_t i=0;i<sizeof map;++i) {
         map[i]|=released[i];
