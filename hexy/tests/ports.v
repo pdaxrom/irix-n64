@@ -1,0 +1,16 @@
+    input wire rmii_clk,rx_valid,mdio_in,
+`ifdef HX_NET_TEST
+    input wire block_eth_irq,
+`endif
+    input wire [1:0] rxd,ps2_clk,ps2_data,
+    output wire [1:0] txd,clock_low,data_low,
+    output wire tx_enable,mdc,mdio_low,phy_reset_n,
+    output wire [9:0] x,y,
+    output wire [23:0] rgb,
+    output wire de,hs,vs,underrun,
+    output wire [15:0] pcm_left,pcm_right,
+    output wire pcm_valid,bck,ws,dac,
+    output wire [5:0] interrupts,
+    output wire [26:0] dma_pa,
+    output wire dma_req,blit_req,
+    output wire [26:0] blit_pa,

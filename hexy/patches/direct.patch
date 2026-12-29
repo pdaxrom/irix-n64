@@ -1,0 +1,12 @@
+--- a/irix/kern/sys/immu.h
++++ b/irix/kern/sys/immu.h
+@@ -1811,5 +1811,8 @@
+ #if IP63
+-#define SMALLMEM_PFNMAX 2047
++#include <sys/IP63.h>
++/* Exception entry stores into ut_exception with EXL set. All IP63 DRAM
++ * has a direct K0/K1 alias, including pages above the first 8 MiB. */
++#define SMALLMEM_PFNMAX ((IP63_RAM_BYTES >> PNUMSHFT) - 1)
+ #define SMALLMEM_K0_PFNMAX SMALLMEM_PFNMAX
+ #define SMALLMEM_K1_PFNMAX SMALLMEM_PFNMAX
+ #elif IP20 || IP22 || IP26 || IP28 || IP30 || SN0

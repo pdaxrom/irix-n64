@@ -4,26 +4,8 @@
 #include "ip64/bootenv.h"
 #include "ip64/video.h"
 
-static void
-uart_puts(const char *s)
-{
-    unsigned len = 0;
-    while (s[len]) ++len;
-    n64_write(s, len);
-}
+#include "common/early-console.h"
 
-static void
-uart_hex(unsigned v)
-{
-    char buf[9];
-    int i;
-    buf[8] = 0;
-    for (i = 7; i >= 0; --i) {
-        buf[i] = "0123456789abcdef"[v & 15];
-        v >>= 4;
-    }
-    uart_puts(buf);
-}
 
 /* Also usable before the IRIX console comes up. Never log inside SPI. */
 void
@@ -63,12 +45,6 @@ extern int n64_tlb_init(void);
 extern unsigned n64_pda_load(unsigned);
 extern int n64_pda_check(unsigned);
 
-struct fault_record {
-    unsigned vector, cause, epc, badva, status;
-    unsigned break_seen, pending_lo, cacheerr, error_epc;
-};
-#define FAULT (*(volatile struct fault_record *)0xa0000400u)
-
 /* Physical, half-open ranges. The first range also reserves
  * IPL flags, vectors, crash record, emergency stack and color padding. */
 struct n64_map {
@@ -79,36 +55,7 @@ unsigned n64_ram_pages;
 int ip64_usb_host;
 const char *ip64_usb_root;
 
-void
-n64_vm_report(unsigned pages, unsigned ticks)
-{
-    uart_puts("IRIX main() K2 OK, lbolt=");
-    uart_hex(ticks);
-    uart_puts(" free pages=");
-    uart_hex(pages);
-    uart_puts("\r\n");
-}
-
-void
-n64_report_fault(void)
-{
-    uart_puts("FAULT vector="); uart_hex(FAULT.vector);
-    uart_puts(" cause="); uart_hex(FAULT.cause);
-    uart_puts(" epc="); uart_hex(FAULT.epc);
-    uart_puts(" badva="); uart_hex(FAULT.badva);
-    uart_puts(" status="); uart_hex(FAULT.status);
-    uart_puts("\r\n");
-}
-
-static void
-install_vector(unsigned offset, unsigned target)
-{
-    volatile unsigned *v = (volatile unsigned *)(K1 + offset);
-    v[0] = 0x3c1a0000u | (target >> 16);      /* lui k0, high */
-    v[1] = 0x375a0000u | (target & 0xffffu);  /* ori k0, k0, low */
-    v[2] = 0x03400008u;                       /* jr k0 */
-    v[3] = 0x241b0000u | offset;             /* addiu k1, zero, vector */
-}
+#include "common/early-vector.h"
 
 static unsigned
 ram_limit(void)

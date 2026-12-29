@@ -1,6 +1,7 @@
 /* Included by the private IP64 copy of os/main.c. */
 #include <sys/errno.h>
 #include <sys/IP64.h>
+#include "../common/rootcheck.h"
 extern unsigned ip64_root_bytes;
 extern const char *ip64_usb_root;
 extern int ip64_root_writable;
@@ -23,10 +24,7 @@ ip64_progress(unsigned state)
 static void
 ip64_before_root(void)
 {
-    dev_t dev = hwgraph_path_to_dev("/hw/disk/root");
-    if (dev == NODEV || dev != rootdev)
-        panic("IP64 missing hwgraph root disk");
-    hwgraph_vertex_unref(dev_to_vhdl(dev));
+    check_root_device();
     ip64_progress(0);
     ip64_register_raw_root();
     if (ip64_usb_root) {
@@ -44,9 +42,7 @@ ip64_before_root(void)
 static void
 ip64_after_root(void)
 {
-    if (!rootdir || rootdir->v_type != VDIR || rootvfs->vfs_dev != rootdev ||
-        !(rootvfs->vfs_flag & VFS_RDONLY) || strcmp(rootfstype, "efs"))
-        panic("IP64 invalid root mount");
+    check_root_mount();
     ip64_progress(2);
 }
 

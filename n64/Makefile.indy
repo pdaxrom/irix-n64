@@ -62,10 +62,10 @@ intrnorm.o: ../ml/LOCORE/intrnorm.s ml/ml.h
 ml.a: $(TLBOBJS)
 	ar cr $@ $(TLBOBJS)
 
-entry.o: $(SRC)/entry.s $(RULES) assym.h ml/ml.h
+entry.o: $(SRC)/common/tlb-entry.inc $(SRC)/common/board-names.h $(SRC)/entry.s $(RULES) assym.h ml/ml.h
 	/usr/bin/as $(MLFLAGS) -o $@ $(SRC)/entry.s
 
-cache.o: $(CFG)/cache.s $(RULES)
+cache.o: $(SRC)/common/cache-aliases.inc $(CFG)/cache.s $(RULES)
 	/usr/bin/as $(KAFLAGS) -o $@ $(CFG)/cache.s
 
 sync_o32.o: $(BASE)/../sync_o32.s
@@ -77,10 +77,10 @@ cart.o: $(CFG)/cart.c $(CFG)/cart.h $(CFG)/video.h $(RULES)
 video.o: $(CFG)/video.c $(CFG)/video.h $(CFG)/bootenv.h $(BASE)/../font.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -I$(BASE)/.. -c $(CFG)/video.c -o $@
 
-early.o: $(SRC)/early.c $(CFG)/cart.h $(CFG)/bootenv.h $(CFG)/video.h $(RULES)
+early.o: $(SRC)/common/early-console.h $(SRC)/common/early-vector.h $(SRC)/common/board-names.h $(SRC)/early.c $(CFG)/cart.h $(CFG)/bootenv.h $(CFG)/video.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(SRC)/early.c -o $@
 
-IP64.o: $(CFG)/IP64.c $(CFG)/IP64.h $(CFG)/video.h $(CFG)/ip64invent.h $(CFG)/cart.h $(CFG)/kdsp.h $(RULES)
+IP64.o: $(SRC)/common/checkpoint.h $(SRC)/common/board-names.h $(CFG)/../common/r4k-up.h $(CFG)/IP64.c $(CFG)/IP64.h $(CFG)/video.h $(CFG)/ip64invent.h $(CFG)/cart.h $(CFG)/kdsp.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/IP64.c -o $@
 
 kopt.o: overlay/os/kopt.c $(RULES)
@@ -89,7 +89,7 @@ kopt.o: overlay/os/kopt.c $(RULES)
 startup.o: overlay/os/startup.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c overlay/os/startup.c -o $@
 
-main.o: overlay/os/main.c $(CFG)/rootcheck.h $(RULES)
+main.o: $(CFG)/../common/rootcheck.h overlay/os/main.c $(CFG)/rootcheck.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c overlay/os/main.c -o $@
 
 subr.o: overlay/os/subr.c $(RULES)
@@ -129,7 +129,7 @@ os.a: startup.o kopt.o main.o subr.o vfs.o lookup.o printf.o page.o uthread.o ex
 
 FORCE:
 
-vardisk.o: $(CFG)/vardisk.c $(CFG)/ip64invent.h $(RULES) FORCE
+vardisk.o: $(SRC)/common/board-names.h $(CFG)/../common/vardisk.h $(CFG)/var-extra.h $(CFG)/vardisk.c $(CFG)/ip64invent.h $(RULES) FORCE
 	/usr/bin/cc $(KCFLAGS) -DIP64_VAR_KB=$(VAR_KB) -DIP64_VAR_COMPRESS=$(VAR_COMPRESS) -DIP64_ZRAM_KB=$(ZRAM_KB) -DIP64_ZRAM_LIMIT_KB=$(ZRAM_LIMIT_KB) -I$(BASE)/../out/ramcomp -c $(CFG)/vardisk.c -o $@
 
 ram.o: overlay/io/ram.c $(RULES)
@@ -169,7 +169,7 @@ usbn.o: $(CFG)/usbn.c $(CFG)/cart.h $(CFG)/ip64invent.h $(RULES)
 USBH=$(BASE)/../out/usbh
 USBH_DEPS=$(USBH)/.stage $(RULES)
 HID_DEPS=$(CFG)/hidinput.h $(CFG)/hidreport.h $(CFG)/include/sys/ip64hid.h $(CFG)/keyrepeat.h
-usbhid.o: $(CFG)/usbhid.c $(CFG)/ip64invent.h $(HID_DEPS) $(USBH_DEPS)
+usbhid.o: $(CFG)/usbhid.c $(CFG)/../common/tty-key.h $(CFG)/ip64invent.h $(HID_DEPS) $(USBH_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(USBH) -c $(CFG)/usbhid.c -o $@
 
 hidreport.o: $(CFG)/hidreport.c $(HID_DEPS) $(RULES)
@@ -223,7 +223,7 @@ romfs.o: $(CFG)/romfs.c $(CFG)/cart.h $(CFG)/bootenv.h $(RULES)
 romfsdrv.o: $(CFG)/romfsdrv.c $(CFG)/cartstore.h $(CFG)/cart.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/romfsdrv.c -o $@
 
-romdisk.o: $(CFG)/romdisk.c $(CFG)/cart.h $(CFG)/cartstore.h $(CFG)/diskio.h $(RULES)
+romdisk.o: $(CFG)/../common/raw-root.h $(CFG)/romdisk.c $(CFG)/cart.h $(CFG)/cartstore.h $(CFG)/diskio.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c $(CFG)/romdisk.c -o $@
 
 INPUT=$(BASE)/../out/input
@@ -247,5 +247,5 @@ kdsp.o: $(CFG)/kdsp.c $(CFG)/kdsp.h $(CFG)/include/sys/hdsp.h $(CFG)/include/dme
 joy.o: $(CFG)/joy.c $(CFG)/video.h $(HID_DEPS) $(INPUT_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(CFG)/joy.c -o $@
 
-cartuart.o: $(CFG)/cartuart.c $(CFG)/video.h $(HID_DEPS) $(INPUT_DEPS)
+cartuart.o: $(CFG)/../common/ipcu.h $(CFG)/cartuart.c $(CFG)/video.h $(HID_DEPS) $(INPUT_DEPS)
 	/usr/bin/cc $(KCFLAGS) -I$(INPUT) -c $(CFG)/cartuart.c -o $@

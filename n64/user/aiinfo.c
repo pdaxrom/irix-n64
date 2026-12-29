@@ -8,14 +8,14 @@
 #include <unistd.h>
 
 void
-ip64_show_ai(int unit, int verbose)
+show_kdsp(int unit, int verbose, const char *label)
 {
     enum { COUNT, RESOURCE, NAME, CHANNELS, BITS, RATE, PORTS, USED, MUTE, END };
     ALpv p[END] = {0};
     char path[48], name[AL_MAX_STRLEN];
     int fd, result;
 
-    printf("N64 Audio Interface (AI)");
+    printf("%s", label);
     sprintf(path, "/dev/hdsp/hdsp%dmaster", unit);
     fd = open(path, O_RDONLY);
     if (fd < 0) {
@@ -49,4 +49,10 @@ ip64_show_ai(int unit, int verbose)
     if (verbose)
         printf("    KDSP mixer: %d/%d playback ports in use, master %s\n",
                p[USED].value.i, p[PORTS].value.i, p[MUTE].value.i ? "muted" : "on");
+}
+
+void
+ip64_show_ai(int unit, int verbose)
+{
+    show_kdsp(unit, verbose, "N64 Audio Interface (AI)");
 }

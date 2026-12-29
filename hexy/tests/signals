@@ -1,0 +1,5 @@
+stty intr '^C' eof '^D'
+sleep 60
+echo IP63-"INT"-OK
+cat
+echo IP63-"EOF"-OK

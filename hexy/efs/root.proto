@@ -1,0 +1,71 @@
+none
+32768 512
+d--755 0 0
+    unix ---755 0 0 out/ip63/out/unix.sd
+    hw d--755 0 0
+    $
+    dev d--755 0 0
+        console l--777 0 0 ../hw/console
+        syscon l--777 0 0 console
+        systty l--777 0 0 console
+        tty l--777 0 0 ../hw/tty
+        null l--777 0 0 ../hw/null
+        zero l--777 0 0 ../hw/zero
+        fb0 l--777 0 0 ../hw/fb0
+        kbd0 l--777 0 0 ../hw/input/keyboard
+        mouse0 l--777 0 0 ../hw/input/mouse
+        audio l--777 0 0 ../hw/audio
+        hxctl l--777 0 0 ../hw/hxctl
+    $
+    etc d--755 0 0
+        init l--777 0 0 ../sbin/init
+        inittab ---644 0 0 hexy/efs/inittab
+        TIMEZONE ---644 0 0 hexy/efs/TIMEZONE
+        passwd ---644 0 0 hexy/efs/passwd
+        group ---644 0 0 hexy/efs/group
+        shadow ---400 0 0 hexy/efs/shadow
+        ioctl.syscon ---644 0 0 n64/dev/irix65/ioctl.syscon
+    $
+    lib d--755 0 0
+        libcrypt.so ---755 0 0 out/dev/irix65/lib/libcrypt.so
+        libgen.so ---755 0 0 out/dev/irix65/lib/libgen.so
+        libm.so ---755 0 0 out/dev/irix65/lib/libm.so
+        libw.so ---755 0 0 out/dev/irix65/lib/libw.so
+        libc.so.1 ---755 0 0 out/dev/irix65/lib/libc.so.1
+        rld ---755 0 0 out/dev/irix65/rld/rld
+    $
+    usr d--755 0 0
+        lib l--777 0 0 ../lib
+        bin l--777 0 0 ../sbin
+    $
+    sbin d--755 0 0
+        test ---755 0 0 out/dev/irix65/bin/test
+        mkdir ---755 0 0 out/dev/irix65/bin/mkdir
+        init ---755 0 0 out/dev/irix65/bin/init
+        sh ---755 0 0 out/dev/irix65/bin/sh
+        sulogin ---755 0 0 out/dev/irix65/bin/sulogin
+        su ---755 0 0 out/dev/irix65/bin/su
+        cat ---755 0 0 out/dev/irix65/bin/cat
+        grep ---755 0 0 out/dev/irix65/bin/grep
+        sed ---755 0 0 out/dev/irix65/bin/sed
+        expr ---755 0 0 out/dev/irix65/bin/expr
+        ls ---755 0 0 out/dev/irix65/bin/ls
+        uname ---755 0 0 out/dev/irix65/bin/uname
+        stty ---755 0 0 out/dev/irix65/bin/stty
+        wc ---755 0 0 out/dev/irix65/bin/wc
+        echo ---755 0 0 out/dev/irix65/bin/echo
+        date ---755 0 0 out/dev/irix65/bin/date
+        sleep ---755 0 0 out/dev/irix65/bin/sleep
+        sync ---755 0 0 out/dev/irix65/bin/sync
+        hinv ---755 0 0 out/ip63/bin/hinv
+        hxcheck ---755 0 0 out/ip63/bin/hxcheck
+        ifconfig ---755 0 0 out/dev/irix65/bin/ifconfig
+        ping ---755 0 0 out/dev/irix65/bin/ping
+    $
+    bin l--777 0 0 sbin
+    tmp l--777 0 0 var/tmp
+    var d--755 0 0
+        adm d--755 0 0
+        $
+    $
+$

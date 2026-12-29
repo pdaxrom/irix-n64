@@ -1,0 +1,5 @@
+none
+32768 512
+d--755 0 0
+    unix ---755 0 0 out/ip63/out/early.elf
+$

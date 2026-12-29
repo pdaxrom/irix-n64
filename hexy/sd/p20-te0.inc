@@ -1,0 +1,80 @@
+/* 12281624 -> 12290018 only. All addresses are relative to p20.
+ * The data and indirect table precede the three inode switches.
+ * No on-card copies, no writes to existing file contents. */
+static const struct { unsigned at,n; } changes[] = {
+    {640000,3589}, {339784,1}, {678937,1}, {515,1},
+    {2,2}, {27,1}, {148,1}, {158,2}, {1,1}
+};
+
+static void verify(unsigned at,unsigned n,const unsigned char *expected)
+{
+    if (at>=BLOCKS || n>BLOCKS-at) fail("verify bounds");
+    while (n) {
+        unsigned count=n>HG_SD_MAX_CLEAR?HG_SD_MAX_CLEAR:n;
+        unsigned char arg[4];
+        put32(arg,count);
+        if (command(HG_SD_HASH,ROOT_START+at,arg,sizeof arg,15)!=crc32(expected+at*512,count*512))
+            fail("unexpected card contents");
+        n-=count;
+        at+=count;
+    }
+}
+
+static unsigned update_te0(unsigned char *old,const unsigned char *target,int apply)
+{
+    unsigned total=0;
+    for (unsigned i=0;i<sizeof changes/sizeof *changes;++i) {
+        unsigned at=changes[i].at,end=at+changes[i].n;
+        if (!at || at>=BLOCKS || changes[i].n>BLOCKS-at) fail("update bounds");
+        while (at<end) {
+            unsigned n=0;
+            while (n<GROUP && at+n<end &&
+                   memcmp(old+(at+n)*512,target+(at+n)*512,512)) ++n;
+            if (!n) {++at;continue;}
+            if (apply && command(HG_SD_INSTALL,ROOT_START+at,target+at*512,n*512,30)!=n)
+                fail("firmware sector readback");
+            memcpy(old+at*512,target+at*512,n*512);
+            total+=n;
+            at+=n;
+        }
+        if (apply) verify(changes[i].at,changes[i].n,target);
+        printf("%s p20 offset %u count %u cumulative changes %u\n",
+               apply?"VERIFIED":"PLAN",changes[i].at,changes[i].n,total);
+        fflush(stdout);
+    }
+    if (total!=3566 || memcmp(old,target,BYTES)) fail("full local replay");
+    return total;
+}
+
+int main(int argc,char **argv)
+{
+    if (argc!=2 || (strcmp(argv[1],"--plan") && strcmp(argv[1],"--apply-p20")))
+        fail("expected --plan or --apply-p20");
+    if (BLOCKS*512!=BYTES || ROOT_START!=4196352 || ROOT_END!=6293504 ||
+        GROUP!=8 || HG_SD_MAX_CLEAR!=128) fail("card geometry");
+    const char *path="out/ip63/tang11/multi-sd/root.efs";
+    const char *digest="9cd8c23012e7aa0149016f3cb41a083861de518631b08e8cf906c6c410335c6b";
+    const unsigned char *target=image("out/ip63/tang11/te0-sd/root.efs",
+        "8f648ac7ddcce41a8da02d22c3b01e837d375f6960d803a089ffec1518fc9b15");
+    unsigned char *old=image(path,digest);
+    update_te0(old,target,0);
+    puts("PASS full local replay 2097152 sectors");
+    if (!strcmp(argv[1],"--plan")) return 0;
+    if (munmap(old,BYTES)) fail("unmap private replay");
+    old=image(path,digest);
+    fast=1;
+    char port[]="dock:FactoryAIOT Pro";
+    int tcp=open_transport(port,3000000);
+    if (command(HG_INFO,0,NULL,0,5)!=HG_SD_INSTALL_ID) fail("installer identity");
+    verify(0,4169,old);
+    verify(BLOCKS-128,128,old);
+    for (unsigned i=0;i<sizeof changes/sizeof *changes;++i)
+        verify(changes[i].at,changes[i].n,old);
+    puts("PASS original superblock, bitmap, /unix, target ranges and tail");
+    fflush(stdout);
+    unsigned n=update_te0(old,target,1);
+    verify(0,637,target);
+    close_transport(tcp);
+    printf("PASS 12290018 p20 %u sectors written, read back and verified\n",n);
+    return 0;
+}

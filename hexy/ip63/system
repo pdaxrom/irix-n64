@@ -1,0 +1,39 @@
+VERSION: 3
+NOPROBE: 1
+KERNEL: kernel
+INCLUDE: sd, uart, hxio, kdsp
+USE: capability, eag, acl, acl_hwg
+USE: uds, bsd, socket, ip_mroute, if_sw, ipfilter
+INCLUDE: nolocks, numa, os, disp, mem, zero, sharena, ksync, kmem
+INCLUDE: io, gentty, ptc, cn, stream
+INCLUDE: specfs, pipefs, proc, fifofs, hwgfs, efs, graph
+USE: fd, namefs, cdl, ipc, msg, sem, psema, usync, klog, usema
+USE: log, sad, ldterm, ptem, pipemod, connld, stty_ld
+USE: nfs, snfs, nfs3, svckudp, autofs
+USE: cprstubs
+ROOTDEV: /dev/root
+SWAPDEV: /dev/swap 0 0
+DUMPDEV: /dev/swap
+CC: @CFG@/cc-master
+LD: /usr/bin/ld
+USE: dnstubs, gfxstubs, prfstubs, quotasstubs, idbgstubs, nfsstubs
+USE: pipefsstubs, vidstubs, ng1stubs, gr2stubs, frsstubs, griostubs
+USE: efsstubs, xfsstubs, xfsquotasstubs, xlvstubs, tpisocketstubs, bpqueuestubs
+USE: dmistubs, xfsdmapistubs, umfsstubs
+USE: macstubs, aclstubs
+USE: satstubs, sesmgrstubs
+USE: xlvplexstubs
+USE: failoverstubs
+USE: cachefsstubs, nlmstubs, lockdstubs, mgrasstubs, crimestubs
+USE: xfsrtstubs, frustubs, cachefsidbgstubs, kaiostubs, devicestubs, mgvstubs
+USE: dfsstubs, postwaitstubs, klistiostubs, uncstubs
+USE: shareIIstubs
+USE: cxfsstubs
+USE: swipestubs
+USE: atmstubs
+USE: lofsstubs, autofsstubs
+LDOPTS: -non_shared -e ip63_start -N -woff 133 -G 8  -woff 84,47,39,17 -mips2 -o32  -nostdlib  -T 80020000    -wall
+TUNE-TAG:32
+TUNE-TAG:NOT_MINIROOT
+TUNE-TAG:NOT_NEED_LPAGES
+CCOPTS: @KERN@ -xansi -D_PAGESZ=4096 -D_KERNEL -DSTATIC=static -D_MP_NETLOCKS -DMP_STREAMS=1 -DSP -DIP63 -D_VCE_AVOIDANCE -DR4000 -g3 -O2 -G 8 -Wc,-pic0 -non_shared -mips2 -o32 -DDEFAULTSEMAMETER=1

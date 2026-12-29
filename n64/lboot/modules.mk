@@ -62,6 +62,15 @@ MASTER_DIR := $(D)/sysgen
 ifeq ($(IDO_TARGET),IP20)
 SYSTEM ?= n64/ido/ip20.system
 finish_master = grep -q 'wd93edtinit, .*0xbfb00000' "$$work/boot/master.c"
+else ifeq ($(IDO_TARGET),IP63)
+SYSTEM ?= hexy/ip63/system
+MASTER_OVERLAY := hexy/ip63/sd hexy/ip63/uart hexy/ip63/hxio n64/ip64/kdsp
+EDT_PATCH := n64/ip64/empty-edt.patch
+define finish_master
+git apply --whitespace=nowarn --directory="$$work/boot" $(EDT_PATCH); \
+	grep -q '^int nedt = 0;' "$$work/boot/master.c"; \
+	grep -q 'iprdstrategy' "$$work/boot/master.c"; grep -q 'ipcuinfo' "$$work/boot/master.c"
+endef
 else
 SYSTEM ?= n64/ip64/system
 MASTER_OVERLAY := n64/ip64/romdisk n64/ip64/cartuart n64/ip64/joy n64/ip64/romfsdrv n64/ip64/usbdisk n64/ip64/fat

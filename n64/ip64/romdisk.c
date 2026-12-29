@@ -11,7 +11,6 @@
 #include <sys/hwgraph.h>
 #include <sys/systm.h>
 #include <sys/uio.h>
-#include "diskio.h"
 #include "cartstore.h"
 extern dev_t rootdev;
 extern dev_t ip64_vardev;
@@ -24,10 +23,8 @@ extern void flush_cache(void);
 
 int iprddevflag = D_MP;
 int ip64_root_writable;
-static dev_t raw_root = NODEV;
 static int writer, checking, remount;
 extern int ipumstrategy(buf_t *), ipumsize(dev_t);
-int iprdstrategy(buf_t *);
 static unsigned char *sector;
 static mutex_t root_lock;
 
@@ -47,17 +44,9 @@ void ip64_enable_rw(void)
     ip64_root_writable = 1;
 }
 
-/* Keep the real partition locked by its mounted block vnode. Only the
- * checker's raw endpoint can issue repair writes before A_REMOUNT. */
-void
-ip64_register_raw_root(void)
-{
-    vertex_hdl_t raw;
-    if (hwgraph_char_device_add(hwgraph_root, "rdisk/root", "iprd", &raw) != GRAPH_SUCCESS)
-        panic("IP64 cannot register raw root");
-    hwgraph_chmod(raw, 0600);
-    raw_root = vhdl_to_dev(raw);
-}
+#define REGISTER_RAW_ROOT ip64_register_raw_root
+#define ROOT_STRATEGY (ip64_usb_root ? ipumstrategy : iprdstrategy)
+#include "../common/raw-root.h"
 
 int
 ip64_begin_remount(void)
@@ -102,38 +91,6 @@ root_blocks(void)
     return ip64_usb_root ? ipumsize(rootdev) : ip64_root_bytes / 512;
 }
 
-int
-iprdioctl(dev_t dev, int cmd, void *arg, int flags, cred_t *cr, int *rval)
-{
-    unsigned n;
-    if (dev != raw_root) return ENXIO;
-    if (cmd == IP64_ROOT_SIZE) {
-        n = root_blocks();
-        return copyout(&n, arg, sizeof n) ? EFAULT : 0;
-    }
-    if (cmd != IP64_ROOT_CHECK) return ENOTTY;
-    if (!writer || !(flags & FWRITE) || remount || cr->cr_uid) return EPERM;
-    checking = 1;
-    return 0;
-}
-
-static int
-root_io(dev_t dev, uio_t *uio, int op)
-{
-    unsigned blocks = root_blocks();
-    off_t start = uio->uio_offset / 512;
-    if (dev != raw_root || !blocks || blocks > 0x7fffffff) return ENXIO;
-    if (op == B_WRITE && (!checking || remount)) return EROFS;
-    if (uio->uio_offset < 0 || uio->uio_offset % 512 || uio->uio_resid % 512)
-        return EINVAL;
-    if (start == blocks && op == B_READ) return 0;
-    if (start >= blocks || uio->uio_resid / 512 > blocks - start) return ENOSPC;
-    return biophysio(ip64_usb_root ? ipumstrategy : iprdstrategy,
-                     0, rootdev, op, start, uio);
-}
-
-int iprdread(dev_t dev, uio_t *uio, cred_t *cr) { return root_io(dev, uio, B_READ); }
-int iprdwrite(dev_t dev, uio_t *uio, cred_t *cr) { return root_io(dev, uio, B_WRITE); }
 int iprdsize(dev_t dev)
 {
     if (dev == ip64_vardev && dev != NODEV) return ip64_var_blocks;

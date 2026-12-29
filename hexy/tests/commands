@@ -1,0 +1,13 @@
+echo IP63-"LOGIN"-OK
+uname -m
+uname -a
+ls -l /
+ls -l /sbin
+cat /etc/inittab
+date
+stty -a
+echo IP63-test > /var/test
+cat /var/test
+ls /sbin | wc -l
+sleep 2
+echo IP63-"SHELL"-OK

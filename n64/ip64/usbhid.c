@@ -15,6 +15,7 @@
 #include "hidreport.h"
 #include "hidinput.h"
 #include "keyrepeat.h"
+#include "../common/tty-key.h"
 #include "ip64invent.h"
 
 #define REPORT_DESCRIPTOR 0x22
@@ -152,7 +153,7 @@ emit(void *arg, int ch)
 {
     unsigned next = (tty.head + 1) % sizeof(tty.data);
     if (!tty.open || next == tty.tail) return;
-    tty.data[tty.head] = ch == 127 ? '\b' : ch;
+    tty.data[tty.head] = ipcu_keyboard_char(ch);
     tty.head = next;
 }
 

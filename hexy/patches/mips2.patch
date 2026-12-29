@@ -1,0 +1,553 @@
+--- a/irix/kern/os/startup.c
++++ b/irix/kern/os/startup.c
+@@ -513,9 +513,7 @@
+     extern unsigned ip63_early(char *, char *);
+     extern unsigned ip63_ram_pages, cachecolorsize;
+     extern char *ip63_environ[];
+-    extern void ip63_prepare(char *, char *);
+     unsigned pda_k0;
+-    ip63_prepare(kedata, kend);
+     getargs(argc, argv, ip63_environ[0] ? ip63_environ : environ);
+     pda_k0 = ip63_early(kedata, kend);
+     if (!pda_k0) return 0;
+@@ -1737,8 +1735,6 @@
+     {
+         vertex_hdl_t block, console, tty;
+         extern void ip63_devices_register(void);
+-        extern const char *ip63_usb_root;
+-        extern dev_t ipum_rootdev(const char *);
+         extern char arg_rootdelay[];
+         int seconds = atoi(arg_rootdelay);
+         ip63_devices_register();
+@@ -1754,10 +1750,6 @@
+             printf("IP63 root delay %d seconds\n", seconds);
+             delay(seconds * HZ);
+         }
+-        if (ip63_usb_root) {
+-            rootdev = ipum_rootdev(ip63_usb_root);
+-            return;
+-        }
+         if (hwgraph_block_device_add(hwgraph_root,
+                 "disk/root", "iprd", &block) != GRAPH_SUCCESS)
+             panic("IP63 cannot register root disk");
+--- a/irix/kern/os/syssgi.c
++++ b/irix/kern/os/syssgi.c
+@@ -950,18 +950,9 @@
+ 			invplace_t iplace = INVPLACE_NONE;
+ 			int count  = uap->arg3;
+ 			int isize = get_sizeof_inventory(abi);
+-			inventory_t item;
+-			extern int ipjb_inventory(inventory_t *);
+-			extern int ip63_usb_inventory(inventory_t *);
+ 
+ 			while ((curr = get_next_inventory(&iplace)) != 0
+ 				&& count >= isize) {
+-				if (curr->inv_class == INV_MISC) {
+-					item = *curr;
+-					if (!ipjb_inventory(&item) || !ip63_usb_inventory(&item))
+-						continue;
+-					curr = &item;
+-				}
+ 				if (XLATE_COPYOUT(curr, buffer, isize,
+ 				    invent_to_irix5, abi, 1))
+ 					return EFAULT;
+--- a/irix/kern/ml/ml.h
++++ b/irix/kern/ml/ml.h
+@@ -565,8 +565,8 @@
+ #define SAVECP1REG(reg)	swc1	$f##reg,PCB_FPREGS+4+reg*8(a3)
+ #define RESTCP1REG(reg)	lwc1	$f##reg,PCB_FPREGS+4+reg*8(a3)
+ 
+-#define EXREG_SAVECP1REG(reg)	sdc1	$f##reg,PCB_FPREGS+reg*8(a3)
+-#define EXREG_RESTCP1REG(reg)	ldc1	$f##reg,PCB_FPREGS+reg*8(a3)
++#define EXREG_SAVECP1REG(reg) SAVECP1REG(reg)
++#define EXREG_RESTCP1REG(reg) RESTCP1REG(reg)
+ 
+ /* The text addresses needed by error.c to track EXL changing.  */
+ #if R4000 && (! _NO_R4000)
+--- a/irix/kern/ml/LOCORE/exc_common.s
++++ b/irix/kern/ml/LOCORE/exc_common.s
+@@ -123,7 +123,7 @@
+ 1:
+ 	.set noreorder
+ 	MFC0(a3,C0_CAUSE)
+-	dmfc0   a0,C0_EPC
++	mfc0    a0,C0_EPC
+ 
+ 	.set reorder
+ 	sreg	a3,EF_CAUSE(k1)
+--- a/irix/kern/ml/usercopy.s
++++ b/irix/kern/ml/usercopy.s
+@@ -14,7 +14,6 @@
+ 
+ #include "ml/ml.h"
+ 
+-#define BZERO64
+ 
+ /* It turns out better to think of LWS/LWB and SWS/SWB as
+  *	smaller-vs-bigger address rather than left-vs-right.
+@@ -1150,7 +1149,7 @@
+ 	sh	v0,K_NOFAULT(t0)
+ 	ulw	v1,0(a0)
+ 	sh	zero,K_NOFAULT(t0)
+-	sreg	v1,0(a1)
++	sw	zero,0(a1); sw v1,4(a1)
+ 	.set reorder			# after sreg to avoid extra BARRIER
+ 	move	v0,zero
+ 	j	ra
+@@ -1174,7 +1173,7 @@
+ 	.set at
+ 	# end expansion of ulh
+ 	sh	zero,K_NOFAULT(t0)
+-	sreg	v1,0(a1)
++	sw	zero,0(a1); sw v1,4(a1)
+ 	.set	reorder			# after sreg to avoid extra BARRIER
+ 	move	v0,zero
+ 	j	ra
+@@ -1198,7 +1197,7 @@
+ 	.set at
+ 	# end expansion of ulhu
+ 	sh	zero,K_NOFAULT(t0)
+-	sreg	v1,0(a1)
++	sw	zero,0(a1); sw v1,4(a1)
+ 	.set	reorder			# after sreg to avoid extra BARRIER
+ 	move	v0,zero
+ 	j	ra
+@@ -1213,10 +1212,10 @@
+ 	li	v0,NF_FIXADE		# LDSLOT
+ 	CACHE_BARRIER			# barrier for a1 (t0 is dependent)
+ 	sh	v0,K_NOFAULT(t0)
+-	ulwu	v1,0(a0)
++	ulw	v1,0(a0)
+ 	sh	zero,K_NOFAULT(t0)
+ 	CACHE_BARRIER			# guard a1
+-	sreg	v1,0(a1)
++	sw	zero,0(a1); sw v1,4(a1)
+ 	.set reorder			# after sreg to avoid extra BARRIER
+ 	move	v0,zero
+ 	j	ra
+@@ -1231,9 +1230,9 @@
+ 	li	v0,NF_FIXADE		# LDSLOT
+ 	CACHE_BARRIER			# barrier for a1 (t0 is dependent)
+ 	sh	v0,K_NOFAULT(t0)
+-	uld	v1,0(a0)
++	ulw	v1,0(a0); ulw t1,4(a0)
+ 	sh	zero,K_NOFAULT(t0)
+-	sd	v1,0(a1)
++	sw	v1,0(a1); sw t1,4(a1)
+ 	.set	reorder			# after sd to avoid extra BARRIER
+ 	move	v0,zero
+ 	j	ra
+@@ -1248,15 +1247,7 @@
+ 	li	v0,NF_FIXADE		# LDSLOT
+ 	CACHE_BARRIER			# barrier for a0 (t0 is dependent)
+ 	sh	v0,K_NOFAULT(t0)
+-#if (_MIPS_SIM == _MIPS_SIM_ABI32)
+-	/* 'value' is a long long, and _MIPS_SIM_ABI32 passes
+-	 * long longs in 2 registers. The register pair starts on
+-	 * an even register, hence the low order word is in reg a3.
+-	 */
+-	dsll32	a2,0
+-	or	a1,a2,a3
+-#endif
+-	usd	a1,0(a0)
++	usw a2,0(a0); usw a3,4(a0)
+ 	sh	zero,K_NOFAULT(t0)
+ 	.set reorder
+ 	move	v0,zero
+@@ -1379,99 +1370,6 @@
+  */
+ goforwards:
+ 	blt	count,MINCOPY,fbcopy
+-/* If possible, align source & destination on 64-bit boundary. */
+-	and	v0,from,7
+-	and	v1,to,7
+-	li	a3,8
+-	bne	v0,v1,align32		# low bits are different
+-
+-/* Pointers 64-bit alignable (may be aligned).  Since v0 == v1, we need only
+- * check what value v0 has to see how to get aligned.  Also, since we have
+- * eliminated tiny copies, we know that the count is large enough to
+- * encompass the alignment copies.
+- */
+-	beq	v0,zero,1f		# If v0==0 then aligned
+-	subu	a3,a3,v1		# a3 = # bytes to get aligned
+-	LDS	v0,0(from)
+-	SDS	v0,0(to)		# copy partial word
+-	PTR_ADDU from,a3
+-	PTR_ADDU to,a3
+-	subu	count,a3
+-1:
+-/* When we get here, source and destination are 64-bit aligned.  Check if
+- * we have at least 64 bytes to move.
+- */
+-	and	a3,count,~(64-1)
+-	beq	a3,zero,forwards	# go do 32-bit copy
+-	PTR_ADDU a3,a3,to
+-64:
+-	/* Splitting d$ banks is faster on the R10000 */
+-#if R10000
+-	ld t0,0(from);	ld t2,16(from)
+-#if IP25 || IP27 || IP30
+-	.set	noreorder
+-EXPORT(bcopy_pref1)
+-	pref	4,384(from)		# R10000 machines with prefetch */
+-	.set	reorder
+-#endif /* IP25 || IP27 || IP30 (no IP28) */		
+-	ld t1,8(from);	ld t3,24(from)
+-	ld ta0,32(from);ld ta2,48(from)
+-	ld ta1,40(from);ld ta3,56(from)
+-#if ECC_RECOVER
+-	.set	noreorder
+-EXPORT(bcopy_stores)
+-#endif /* ECC_RECOVER */
+-	sd t0,0(to);	sd t2,16(to)
+-	sd t1,8(to);	sd t3,24(to)
+-	sd ta0,32(to);	sd ta2,48(to)
+-	sd ta1,40(to);	sd ta3,56(to)
+-#if ECC_RECOVER
+-	.set	reorder
+-#endif /* ECC_RECOVER */
+-#else
+-	ld t0,0(from);	ld t1,8(from);	ld t2,16(from);	ld t3,24(from)
+-	ld ta0,32(from);ld ta1,40(from);ld ta2,48(from);ld ta3,56(from)
+-#if ECC_RECOVER
+-	.set	noreorder
+-EXPORT(bcopy_stores)
+-#endif /* ECC_RECOVER */
+-	sd t0,0(to);	sd t1,8(to);	sd t2,16(to);	sd t3,24(to)
+-#if ECC_RECOVER
+-	.set	reorder
+-#endif /* ECC_RECOVER */
+-	sd ta0,32(to);	sd ta1,40(to);	sd ta2,48(to);	sd ta3,56(to)
+-#endif	/* R10000 */
+-	PTR_ADDU from,64
+-	PTR_ADDU to,64
+-
+-#if !defined(IP25) && !defined(IP27) && !defined(IP30)
+-	bne	a3,to,64b
+-#else	/* IP25 || IP27 || IP30 */
+-	beq	a3,to,pref64end
+-	
+-	/* we unroll r10k another time so we have a big loop which brings
+-	 * in cachelines.  This way we can also perform two different
+-	 * prefetch operations (one for source and one for destination).
+-	 */
+-
+-	ld t0,0(from);   ld t2,16(from)
+-	.set	noreorder
+-EXPORT(bcopy_pref2)
+-	pref	7,384(to)
+-	.set	reorder
+-	ld t1,8(from);  ld t3,24(from)
+-	ld ta0,32(from);  ld ta2,48(from);  ld ta1,40(from);  ld ta3,56(from)
+-	sd t0,0(to);      sd t2,16(to);     sd t1,8(to);      sd t3,24(to)
+-	sd ta0,32(to);    sd ta2,48(to);    sd ta1,40(to);    sd ta3,56(to)
+-	PTR_ADDU from,64
+-	PTR_ADDU to,64
+-	bne	a3,to,64b
+-pref64end:		
+-#endif /* IP25 || IP27 || IP30 */
+-	
+-	and	count,64-1	# still have to copy non-64 multiple bytes
+-	b	forwards		# complete with 32-bit copy
+-
+ align32:
+ 	and	v0,from,3
+ 	and	v1,to,3
+--- a/irix/kern/ml/atomic_ops.s
++++ b/irix/kern/ml/atomic_ops.s
+@@ -490,47 +490,6 @@
+  * a1 - value to add to integer
+  * new value returned in v0
+  */
+-LEAF(atomicAddInt64)
+-XLEAF(atomicAddUint64)
+-	.set 	noreorder
+-
+-	CACHE_BARRIER_AT(0,a0)		# top factored for sc (barrier for a0)
+-
+-#if _MIPS_SIM == _MIPS_SIM_ABI32
+-	dsll	a1,a2,32
+-	dsll	a3,32
+-	dsrl	a3,32
+-	or	a1,a3
+-#endif
+-	# Load the old value
+-1:
+-	lld	t2,0(a0)
+-	daddu	t1,t2,a1
+-
+-	# Try to set the new one
+-	AUTO_CACHE_BARRIERS_DISABLE
+-	scd	t1,0(a0)	
+-	AUTO_CACHE_BARRIERS_ENABLE
+-#ifdef R10K_LLSC_WAR
+-	beql	t1,zero,1b
+-	nop
+-#else
+-	beq	t1,zero,1b
+-#endif
+-
+-	# set return value in branch-delay slot
+-	daddu	v0,t2,a1
+-#if _MIPS_SIM == _MIPS_SIM_ABI32
+-	dsll	v1,v0,32
+-	dsra	v1,32
+-	dsra	v0,32
+-#endif
+-
+-	# Return to caller
+-	j	ra
+-	nop
+-	.set	reorder
+-END(atomicAddInt64)
+ 
+ #if MP
+ /*
+@@ -1408,31 +1367,6 @@
+  * a1 - new value
+  * returns old value
+  */
+-LEAF(swap_int64)
+-#if (_MIPS_SZPTR == 64)
+-XLEAF(swap_ptr)
+-#endif
+-#if (_MIPS_SZLONG == 64)
+-XLEAF(swap_long)
+-#endif
+-	.set 	noreorder
+-	AUTO_CACHE_BARRIERS_DISABLE
+-
+-	CACHE_BARRIER_AT(0,a0)		# top factored for sc (barrier for a0)
+-1:	lld	v0,0(a0)
+-	move	t0,a1
+-	scd	t0,0(a0)
+-#ifdef R10K_LLSC_WAR
+-	beql	t0,zero,1b
+-#else
+-	beq	t0,zero,1b
+-#endif
+-	nop
+-	j	ra
+-	nop
+-	AUTO_CACHE_BARRIERS_ENABLE
+-	.set	reorder
+-END(swap_int64)
+ 
+ /*
+  * Set a word to a new value if it equals a particular value
+@@ -1441,56 +1375,6 @@
+  * a2 - new value
+  * returns 1 if the values were swapped
+  */
+-LEAF(compare_and_swap_int64)
+-#if (_MIPS_SZPTR == 64)
+-XLEAF(compare_and_swap_ptr)
+-XLEAF(compare_and_swap_kt)
+-#endif
+-#if (_MIPS_SZLONG == 64)
+-XLEAF(compare_and_swap_long)
+-#endif
+-	.set 	noreorder
+-
+-	CACHE_BARRIER_AT(0,a0)		# top factored for sc (barrier for a0)
+-1:
+-	# Load the old value
+-	lld	t0,0(a0)
+-
+-	# Check for match
+-	bne	t0,a1,2f
+-	move	v0,a2
+-
+-	# Try to set to the new value
+-	AUTO_CACHE_BARRIERS_DISABLE
+-	scd	v0,0(a0)	
+-	AUTO_CACHE_BARRIERS_ENABLE
+-#ifdef R10K_LLSC_WAR
+-	beql	v0,zero,1b
+-#else
+-	beq	v0,zero,1b
+-#endif
+-	nop
+-
+-	# Return success to caller
+-	j	ra
+-	nop
+-2:
+-#ifdef R10K_LLSC_WAR
+-	# We need 32 instructions between an LL and any possible path to
+-	# another LL to avoid the LL/SC hazard in early R10K parts.
+-	# We use 28 NOP's here since we already have 4 instructions
+-	# in this speculative path root.
+-	#
+-	nop; nop; nop; nop; nop; nop; nop; nop;
+-	nop; nop; nop; nop; nop; nop; nop; nop;
+-	nop; nop; nop; nop; nop; nop; nop; nop;
+-	nop; nop; nop; nop; 
+-#endif
+-	# Return failure to caller
+-	j	ra
+-	move	v0,zero
+-	.set	reorder
+-END(compare_and_swap_int64)
+ 
+ /*
+  * Load the word from given address, and swap it to new value only if
+--- a/irix/kern/ml/soft_fp/fpload_d.s
++++ b/irix/kern/ml/soft_fp/fpload_d.s
+@@ -52,15 +52,10 @@
+ LEAF(fpunit_fpload_d)
+ 	sll	v0,a0,PTR_SCALESHIFT
+ 
+-	bne	a1,zero,1f
+ 	srl	v0,1
+ 	PTR_L	v0,cp_2w_tab(v0)
+ 	j	v0
+ 
+-1:
+-	PTR_L	v0,exreg_cp_2w_tab(v0)
+-	j	v0
+-
+ 	.rdata
+ cp_2w_tab:
+ 	PTR_WORD	cp_2w_fpr0:1,  cp_2w_fpr2:1,  cp_2w_fpr4:1
+@@ -91,61 +86,5 @@
+ 
+ 	.set	reorder
+ 
+-	.rdata
+-exreg_cp_2w_tab:
+-	PTR_WORD	exreg_cp_2w_fpr0:1,	exreg_cp_2w_fpr1:1
+-	PTR_WORD	exreg_cp_2w_fpr2:1,	exreg_cp_2w_fpr3:1
+-	PTR_WORD	exreg_cp_2w_fpr4:1,	exreg_cp_2w_fpr5:1
+-	PTR_WORD	exreg_cp_2w_fpr6:1,	exreg_cp_2w_fpr7:1
+-	PTR_WORD	exreg_cp_2w_fpr8:1,	exreg_cp_2w_fpr9:1
+-	PTR_WORD	exreg_cp_2w_fpr10:1,	exreg_cp_2w_fpr11:1
+-	PTR_WORD	exreg_cp_2w_fpr12:1,	exreg_cp_2w_fpr13:1
+-	PTR_WORD	exreg_cp_2w_fpr14:1,	exreg_cp_2w_fpr15:1
+-	PTR_WORD	exreg_cp_2w_fpr16:1,	exreg_cp_2w_fpr17:1
+-	PTR_WORD	exreg_cp_2w_fpr18:1,	exreg_cp_2w_fpr19:1
+-	PTR_WORD	exreg_cp_2w_fpr20:1,	exreg_cp_2w_fpr21:1
+-	PTR_WORD	exreg_cp_2w_fpr22:1,	exreg_cp_2w_fpr23:1
+-	PTR_WORD	exreg_cp_2w_fpr24:1,	exreg_cp_2w_fpr25:1
+-	PTR_WORD	exreg_cp_2w_fpr26:1,	exreg_cp_2w_fpr27:1
+-	PTR_WORD	exreg_cp_2w_fpr28:1,	exreg_cp_2w_fpr29:1
+-	PTR_WORD	exreg_cp_2w_fpr30:1,	exreg_cp_2w_fpr31:1
+-
+-	.text
+-	.set	noreorder
+-exreg_cp_2w_fpr0:	EXREG_CP_2W($f0)
+-exreg_cp_2w_fpr1:	EXREG_CP_2W($f1)
+-exreg_cp_2w_fpr2:	EXREG_CP_2W($f2)
+-exreg_cp_2w_fpr3:	EXREG_CP_2W($f3)
+-exreg_cp_2w_fpr4:	EXREG_CP_2W($f4)
+-exreg_cp_2w_fpr5:	EXREG_CP_2W($f5)
+-exreg_cp_2w_fpr6:	EXREG_CP_2W($f6)
+-exreg_cp_2w_fpr7:	EXREG_CP_2W($f7)
+-exreg_cp_2w_fpr8:	EXREG_CP_2W($f8)
+-exreg_cp_2w_fpr9:	EXREG_CP_2W($f9)
+-exreg_cp_2w_fpr10:	EXREG_CP_2W($f10)
+-exreg_cp_2w_fpr11:	EXREG_CP_2W($f11)
+-exreg_cp_2w_fpr12:	EXREG_CP_2W($f12)
+-exreg_cp_2w_fpr13:	EXREG_CP_2W($f13)
+-exreg_cp_2w_fpr14:	EXREG_CP_2W($f14)
+-exreg_cp_2w_fpr15:	EXREG_CP_2W($f15)
+-exreg_cp_2w_fpr16:	EXREG_CP_2W($f16)
+-exreg_cp_2w_fpr17:	EXREG_CP_2W($f17)
+-exreg_cp_2w_fpr18:	EXREG_CP_2W($f18)
+-exreg_cp_2w_fpr19:	EXREG_CP_2W($f19)
+-exreg_cp_2w_fpr20:	EXREG_CP_2W($f20)
+-exreg_cp_2w_fpr21:	EXREG_CP_2W($f21)
+-exreg_cp_2w_fpr22:	EXREG_CP_2W($f22)
+-exreg_cp_2w_fpr23:	EXREG_CP_2W($f23)
+-exreg_cp_2w_fpr24:	EXREG_CP_2W($f24)
+-exreg_cp_2w_fpr25:	EXREG_CP_2W($f25)
+-exreg_cp_2w_fpr26:	EXREG_CP_2W($f26)
+-exreg_cp_2w_fpr27:	EXREG_CP_2W($f27)
+-exreg_cp_2w_fpr28:	EXREG_CP_2W($f28)
+-exreg_cp_2w_fpr29:	EXREG_CP_2W($f29)
+-exreg_cp_2w_fpr30:	EXREG_CP_2W($f30)
+-exreg_cp_2w_fpr31:	EXREG_CP_2W($f31)
+-
+-	.set	reorder
+-
+ END(fpunit_fpload_d)
+ 
+--- a/irix/kern/ml/soft_fp/fpstore_d.s
++++ b/irix/kern/ml/soft_fp/fpstore_d.s
+@@ -74,14 +74,9 @@
+ 1:
+ #endif
+ 
+-	bne	IS_EXMODE,zero,1f		# branch if in exreg_mode
+ 	srl	v0,1
+ 	PTR_L	v0,cp_2w_tab(v0)
+ 	j	v0
+-1:
+-	PTR_L	v0,exreg_cp_2w_tab(v0)
+-	j	v0
+-
+ 	.rdata
+ cp_2w_tab:
+ 	PTR_WORD	cp_2w_fpr0:1,  cp_2w_fpr2:1,  cp_2w_fpr4:1
+@@ -111,60 +106,5 @@
+ cp_2w_fpr30:	CP_2W($f30, $f31)
+ 	.set	reorder
+ 
+-	.rdata
+-exreg_cp_2w_tab:
+-	PTR_WORD	exreg_cp_2w_fpr0:1,	exreg_cp_2w_fpr1:1
+-	PTR_WORD	exreg_cp_2w_fpr2:1,	exreg_cp_2w_fpr3:1
+-	PTR_WORD	exreg_cp_2w_fpr4:1,	exreg_cp_2w_fpr5:1
+-	PTR_WORD	exreg_cp_2w_fpr6:1,	exreg_cp_2w_fpr7:1
+-	PTR_WORD	exreg_cp_2w_fpr8:1,	exreg_cp_2w_fpr9:1
+-	PTR_WORD	exreg_cp_2w_fpr10:1,	exreg_cp_2w_fpr11:1
+-	PTR_WORD	exreg_cp_2w_fpr12:1,	exreg_cp_2w_fpr13:1
+-	PTR_WORD	exreg_cp_2w_fpr14:1,	exreg_cp_2w_fpr15:1
+-	PTR_WORD	exreg_cp_2w_fpr16:1,	exreg_cp_2w_fpr17:1
+-	PTR_WORD	exreg_cp_2w_fpr18:1,	exreg_cp_2w_fpr19:1
+-	PTR_WORD	exreg_cp_2w_fpr20:1,	exreg_cp_2w_fpr21:1
+-	PTR_WORD	exreg_cp_2w_fpr22:1,	exreg_cp_2w_fpr23:1
+-	PTR_WORD	exreg_cp_2w_fpr24:1,	exreg_cp_2w_fpr25:1
+-	PTR_WORD	exreg_cp_2w_fpr26:1,	exreg_cp_2w_fpr27:1
+-	PTR_WORD	exreg_cp_2w_fpr28:1,	exreg_cp_2w_fpr29:1
+-	PTR_WORD	exreg_cp_2w_fpr30:1,	exreg_cp_2w_fpr31:1
+-
+-	.text
+-	.set	noreorder
+-exreg_cp_2w_fpr0:	EXREG_CP_2W($f0)
+-exreg_cp_2w_fpr1:	EXREG_CP_2W($f1)
+-exreg_cp_2w_fpr2:	EXREG_CP_2W($f2)
+-exreg_cp_2w_fpr3:	EXREG_CP_2W($f3)
+-exreg_cp_2w_fpr4:	EXREG_CP_2W($f4)
+-exreg_cp_2w_fpr5:	EXREG_CP_2W($f5)
+-exreg_cp_2w_fpr6:	EXREG_CP_2W($f6)
+-exreg_cp_2w_fpr7:	EXREG_CP_2W($f7)
+-exreg_cp_2w_fpr8:	EXREG_CP_2W($f8)
+-exreg_cp_2w_fpr9:	EXREG_CP_2W($f9)
+-exreg_cp_2w_fpr10:	EXREG_CP_2W($f10)
+-exreg_cp_2w_fpr11:	EXREG_CP_2W($f11)
+-exreg_cp_2w_fpr12:	EXREG_CP_2W($f12)
+-exreg_cp_2w_fpr13:	EXREG_CP_2W($f13)
+-exreg_cp_2w_fpr14:	EXREG_CP_2W($f14)
+-exreg_cp_2w_fpr15:	EXREG_CP_2W($f15)
+-exreg_cp_2w_fpr16:	EXREG_CP_2W($f16)
+-exreg_cp_2w_fpr17:	EXREG_CP_2W($f17)
+-exreg_cp_2w_fpr18:	EXREG_CP_2W($f18)
+-exreg_cp_2w_fpr19:	EXREG_CP_2W($f19)
+-exreg_cp_2w_fpr20:	EXREG_CP_2W($f20)
+-exreg_cp_2w_fpr21:	EXREG_CP_2W($f21)
+-exreg_cp_2w_fpr22:	EXREG_CP_2W($f22)
+-exreg_cp_2w_fpr23:	EXREG_CP_2W($f23)
+-exreg_cp_2w_fpr24:	EXREG_CP_2W($f24)
+-exreg_cp_2w_fpr25:	EXREG_CP_2W($f25)
+-exreg_cp_2w_fpr26:	EXREG_CP_2W($f26)
+-exreg_cp_2w_fpr27:	EXREG_CP_2W($f27)
+-exreg_cp_2w_fpr28:	EXREG_CP_2W($f28)
+-exreg_cp_2w_fpr29:	EXREG_CP_2W($f29)
+-exreg_cp_2w_fpr30:	EXREG_CP_2W($f30)
+-exreg_cp_2w_fpr31:	EXREG_CP_2W($f31)
+-	.set	reorder
+-
+ END(fpunit_fpstore_d)
+ 

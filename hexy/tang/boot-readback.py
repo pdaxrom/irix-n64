@@ -1,0 +1,96 @@
+"""Check the EFS boot path with only sectors returned by BOOTSD."""
+import argparse
+import hashlib
+from pathlib import Path
+import subprocess
+import tempfile
+
+first, end = 4196352, 6293504
+parser = argparse.ArgumentParser()
+parser.add_argument("--read", action="store_true", help="fetch sectors from the Tang in HG")
+parser.add_argument("--te0", action="store_true", help="check installed 12290018 layout")
+args = parser.parse_args()
+base = Path("out/ip63/tang11") / ("te0-sd" if args.te0 else "multi-sd")
+
+def check(ok, what):
+    if not ok:
+        raise ValueError(what)
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def fetch(offset, count):
+    lba = first + offset
+    check(first <= lba < end and 0 < count <= end-lba, "outside p20")
+    p = base / "readback" / f"{lba}.bin"
+    if args.read:
+        reply = subprocess.check_output(["../pmax/build/tang-dock/uart-boot", "--sd",
+                    "dock:FactoryAIOT Pro", "read", str(lba), str(count), p])
+        check(b"BOOTSD v2, SDHC/SDXC" in reply and b"PASS:" in reply, lba)
+    data = p.read_bytes()
+    check(len(data) == count * 512, lba)
+    with (base/"root.efs").open("rb") as image:
+        image.seek(offset * 512)
+        check(data == image.read(len(data)), f"readback mismatch LBA {lba}")
+    print("PASS BOOTSD", lba, count, "sectors", flush=True)
+    return data
+
+if args.read:
+    (base/"readback").mkdir(mode=0o700)
+
+with tempfile.TemporaryDirectory(dir=base) as tmp:
+    card = Path(tmp)/"readback.img"
+    # The PMAX parser must resolve /unix from an initially empty sparse
+    # disk. No bytes from either host EFS are copied into the sparse disk.
+    with card.open("wb") as disk:
+        disk.truncate(6426624*512)
+        metadata = sorted((base/"after").glob("after-*.bin"))
+        check(len(metadata) == 29, "missing preflight")
+        for p in metadata:
+            lba = int(p.stem.split("-")[1])
+            if first <= lba < end:
+                continue
+            data = p.read_bytes()
+            check(data == (base/"before"/p.name).read_bytes(), f"metadata LBA {lba}")
+            disk.seek(lba*512)
+            disk.write(data)
+        for name in ["fatmeta.bin", "HEXYBE.BIN"]:
+            check((base/"before"/name).read_bytes() == (base/"after"/name).read_bytes(), name)
+        # Includes the indirect extent table, root directory and all
+        # sectors needed by the PMAX loader, including its final read.
+        ranges = [(0,4169)]
+        if args.te0:
+            ranges = [(0,637), (339784,1), (678937,1), (640000,3589)]
+        for offset,count in ranges:
+            boot = fetch(offset,count)
+            disk.seek((first+offset)*512)
+            disk.write(boot)
+    kernel = (base/"unix.sd").read_bytes()
+    if args.te0:
+        check(sha(kernel) == "ff9c940c9adbeecf83df46324344f382a22ab48fa644eab25289be1c23d707b8",
+              "expected IP63 12290018")
+        check(boot.startswith(kernel), "kernel content")
+        for offset,path in [(3535,"/sbin/hxcheck"), (3586,"/usr/include/sys/hx.h")]:
+            file = subprocess.check_output(["out/macos-efs/efscat","out/ip63/te0/multi/root.efs",path])
+            check(boot[offset*512:offset*512+len(file)] == file,path)
+            print("PASS",path,len(file),"bytes")
+    else:
+        check(sha(kernel) == "451e0417946cb739e0a7e65d6509c90662d407e41dc750ff706dd8f5d0201159",
+              "expected IP63 12281624")
+        check(boot[637*512:637*512+len(kernel)] == kernel, "kernel content")
+    result = subprocess.check_output(["out/ip63/sd-ido/check",card,base/"unix.sd"])
+    print(result.decode().splitlines()[-1])
+    print("PASS /unix SHA-256",sha(kernel))
+
+for offset, path, image in [
+    (4248, "/etc/inittab", "out/dev/usb-irix65/irix.efs"),
+    (4209, "/etc/init.d/network", base/"root.efs"),
+    (4246, "/etc/config/netif.options", base/"root.efs"),
+    (34174, "/usr/etc/proclaim", base/"root.efs"),
+    (598074, "/sbin/getty", base/"root.efs"),
+    (598547, "/sbin/init", base/"root.efs"),
+]:
+    file = subprocess.check_output(["out/macos-efs/efscat",image,path])
+    data = fetch(offset,(len(file)+511)//512)
+    check(data[:len(file)] == file,path)
+    print("PASS",path,len(file),"bytes")

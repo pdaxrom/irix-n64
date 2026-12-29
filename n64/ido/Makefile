@@ -12,7 +12,18 @@ VAR_COMPRESS ?= 0
 ZRAM_KB ?= 0
 ZRAM_LIMIT_KB ?= 384
 IDO_TARGET ?= IP64
-ifeq ($(IDO_TARGET),IP20)
+LINK_SCRIPT := n64/ido/ip64.ld
+ASM_ISA := -mips3
+BOARD_INC := n64/ip64
+ifeq ($(IDO_TARGET),IP63)
+D := out/ip63
+PRODUCT := IP63_O32
+IMAGE := unix.ip63
+PLATFORM := -DIP63 -D_VCE_AVOIDANCE
+BOARD_INC := hexy/ip63
+LINK_SCRIPT := hexy/ido/ip63.ld
+ASM_ISA := -mips2
+else ifeq ($(IDO_TARGET),IP20)
 D := out/ip20-$(IDO_HEADERS)
 PRODUCT := 4D40_O32
 IMAGE := unix.min
@@ -27,7 +38,7 @@ PRODUCT := IP64_O32
 IMAGE := unix.n64
 PLATFORM := -DIP64 -D_VCE_AVOIDANCE
 else
-$(error IDO_TARGET must be IP20 or IP64)
+$(error IDO_TARGET must be IP20, IP63 or IP64)
 endif
 K := $(D)/irix/kern
 MASTER := $(D)/sysgen/master.c
@@ -35,13 +46,18 @@ include n64/lboot/host.mk
 I := $(D)/include
 RULES := n64/ido/Makefile n64/ido/tools.mk
 PATCHES := n64/common/compat.patch
-ifeq ($(IDO_TARGET),IP64)
+ifeq ($(IDO_TARGET),IP63)
+include hexy/ido/board.mk
+else ifeq ($(IDO_TARGET),IP64)
 PATCHES += n64/ip64/platform.patch n64/ip64/board.patch
 BOARD_HEADER := n64/ip64/IP64.h
 else
 PATCHES += n64/ido/ip20-asm.patch
 endif
 PATCHES += n64/ido/asm.patch
+ifeq ($(IDO_TARGET),IP63)
+PATCHES += $(sort $(wildcard hexy/patches/*.patch))
+endif
 
 # Recreate the private source copy whenever the overlay changes. No target
 # invokes a compiler or runs a patch in orig/. Header search order mirrors
@@ -52,6 +68,7 @@ $(D)/.stage: $(PATCHES) $(BOARD_HEADER) $(RULES)
 	cp -Rf orig/irix/kern $(D)/irix/
 	chmod -R u+w $(K)
 	@set -e; for p in $(PATCHES); do git apply --whitespace=nowarn --directory=$(D) $$p; done
+	$(if $(filter IP63,$(IDO_TARGET)),sh hexy/ido/slots.sh $(K))
 	$(if $(BOARD_HEADER),cp $(BOARD_HEADER) $(K)/sys/)
 	cp -Rf orig/irix/include/rpc orig/eoe/include/arpa $(K)/bsd/{net,netinet,netns} $(I)/
 	cp -f $(K)/bsd/{sys,sesmgr}/*.h $(K)/bsd/tcp-param.h $(K)/os/ksync/klstat.h \
@@ -95,10 +112,13 @@ baseline: kernel
 endif
 
 DEFS := -D_PAGESZ=4096 -D_KERNEL -DSTATIC=static -D_MP_NETLOCKS -DMP_STREAMS=1 -DSP $(PLATFORM) -DR4000
-INC := -nostdinc -I$(K) -I$(D) $(if $(BOARD_HEADER),-In64/ip64) -I$(I) -Iorig/irix/include -Iorig/eoe/include -I$(SYSROOT)
+INC := -nostdinc -I$(K) -I$(D) $(if $(BOARD_HEADER),-I$(BOARD_INC)) -I$(I) -Iorig/irix/include -Iorig/eoe/include -I$(SYSROOT)
 CF := $(DEFS) $(INC) -G 8 -common -Wc,-pic0 -non_shared -mips2 -o32 -O2
-AF := $(DEFS) $(INC) -G 8 -Wb,-pic0 -non_shared -mips3 -32 -O2
+AF := $(DEFS) $(INC) -G 8 -Wb,-pic0 -non_shared $(ASM_ISA) -32 -O2
 COMMON := $(addprefix $(K)/,$(shell cat n64/ido/sources))
+ifeq ($(IDO_TARGET),IP63)
+COMMON := $(filter-out $(K)/ml/llfast.s $(K)/ml/soft_fp/mul64.s,$(COMMON))
+endif
 ifeq ($(IDO_TARGET),IP20)
 # Match the modules linked into the Indy size baseline. The IP20 uses
 # the 8254 timer, Zilog serial, WD93 SCSI and the R4000 parity workarounds.
@@ -108,7 +128,7 @@ COMMON += $(addprefix $(K)/,ml/IP20.c ml/IP20asm.s ml/LOCORE/R4Kvce.s ml/LOCORE/
     ml/LOCORE/ecc_vec.s ml/LOCORE/intrfast.s ml/arcs.c ml/cacheops.s ml/delay.c ml/delayasm.s \
     ml/mcparasm.s ml/mcparity.c ml/pio.c ml/timer_8254.c ml/upgraph.c os/proc/pproc_ckpt.c \
     io/dbg.c io/disksub.c io/dksc.c io/scsi.c io/tpscutil.c io/vdma.c io/vme.c io/wd93.c io/zduart.c)
-else
+else ifneq ($(IDO_TARGET),IP63)
 BOARD := n64/entry.s n64/ip64/romfs.c n64/ip64/flash.c out/usbecm.c n64/ip64/usbn.c \
     n64/early.c n64/ip64/IP64.c n64/ip64/cache.s n64/ip64/cart.c n64/common/sync_o32.s n64/ip64/video.c
 BOARD += n64/ip64/bootenv.c out/input/si.c out/input/joybus.c n64/ip64/ai.c
@@ -134,7 +154,7 @@ OBJS := $(call obj,$(FILES))
 ifneq ($(words $(sort $(OBJS))),$(words $(FILES)))
 $(error Duplicate $(IDO_TARGET) object name)
 endif
-INPUTS := $(D)/.stage $(SDK)/$(IDO_HEADERS)/.headers $(ICC) $(if $(BOARD_HEADER),$(wildcard n64/ip64/*.h))
+INPUTS := $(D)/.stage $(SDK)/$(IDO_HEADERS)/.headers $(ICC) $(if $(BOARD_HEADER),$(wildcard $(BOARD_INC)/*.h))
 $(D)/obj/priface.o: EXTRA = -D_INTERFACE_NATIVE
 $(D)/obj/cart.o: EXTRA = -DIP64_CART_POLL=$(CART_POLL) -DIP64_CART_USB=$(CART_USB)
 $(D)/obj/vardisk.o: EXTRA = -DIP64_VAR_KB=$(VAR_KB) -DIP64_VAR_COMPRESS=$(VAR_COMPRESS) -Iout/ramcomp
@@ -170,6 +190,20 @@ $(call obj,$1): $1 $(INPUTS) $(if $(filter %.s,$1),$(D)/assym.h)
 endef
 $(foreach f,$(FILES),$(eval $(call object_rules,$f)))
 $(D)/obj/cart.o: $(D)/mode
+ifneq ($(IDO_TARGET),IP20)
+$(D)/obj/$(IDO_TARGET).o: n64/common/r4k-up.h n64/common/checkpoint.h n64/common/board-names.h
+$(D)/obj/entry.o $(D)/obj/diagnostic.o: n64/common/tlb-entry.inc n64/common/board-names.h
+$(D)/obj/early.o $(D)/obj/diag-early.o: n64/common/early-console.h n64/common/early-vector.h n64/common/board-names.h
+$(D)/obj/cache.o: n64/common/cache-aliases.inc
+$(D)/obj/uart.o $(D)/obj/cartuart.o: n64/common/ipcu.h
+$(D)/obj/usbhid.o $(D)/obj/hxinput.o: n64/common/tty-key.h
+$(D)/obj/romdisk.o $(D)/obj/sd.o: n64/common/raw-root.h n64/ip64/diskio.h
+$(D)/obj/vardisk.o: n64/common/vardisk.h n64/common/board-names.h
+$(D)/obj/main.o: $(BOARD_INC)/rootcheck.h n64/common/rootcheck.h
+ifeq ($(IDO_TARGET),IP64)
+$(D)/obj/vardisk.o: n64/ip64/var-extra.h
+endif
+endif
 $(D)/obj/video.o: $(N64_INST)/mips64-elf/include/font.h
 
 include n64/lboot/modules.mk
@@ -186,7 +220,7 @@ endif
 ifneq ($(LINK_CONFIG),$(shell cat $(D)/linked 2>/dev/null))
 $(D)/out/$(IMAGE): force-sysgen
 endif
-$(D)/out/$(IMAGE): $(OBJS) $(BOARD_EXTRA) n64/ido/ip64.ld n64/ido/sources
+$(D)/out/$(IMAGE): $(OBJS) $(BOARD_EXTRA) $(LINK_SCRIPT) n64/ido/sources
 	@$(M)readelf -h $(ALL_OBJS) >$(D)/headers
 	@LC_ALL=C awk -v n=$(words $(ALL_OBJS)) '/Class:.*ELF32/ {c++} /Data:.*big endian/ {d++} \
 	    /Machine:.*MIPS/ {m++} /Flags:.*0x[12]000000[01],/ {f++} \
@@ -194,6 +228,6 @@ $(D)/out/$(IMAGE): $(OBJS) $(BOARD_EXTRA) n64/ido/ip64.ld n64/ido/sources
 	@echo "Linking $(words $(link_objects)) $(IDO_TARGET) objects into $@"
 	@set -e; tmp=$$(mktemp -d $(D)/stub.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	    $(M)ar crsD "$$tmp/optional.a" $(optional_objects); mv "$$tmp/optional.a" $(D)/optional.a
-	@$(M)ld -EB -m elf32ebmip -G 8 --no-warn-mismatch $(LINK_FLAGS) -T n64/ido/ip64.ld \
+	@$(M)ld -EB -m elf32ebmip -G 8 $(if $(filter-out IP63,$(IDO_TARGET)),--no-warn-mismatch) $(LINK_FLAGS) -T $(LINK_SCRIPT) \
 	    -Map $(D)/kernel.map -o $@ $(link_objects) $(BOARD_EXTRA) $(D)/optional.a
 	@printf '%s\n' "$(LINK_CONFIG)" >$(D)/linked

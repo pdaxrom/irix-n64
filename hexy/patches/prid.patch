@@ -1,0 +1,12 @@
+--- a/irix/kern/os/machdep.c
++++ b/irix/kern/os/machdep.c
+@@ -185,7 +185,8 @@
+ 		ri.ri_majrev = 1;
+ 		ri.ri_minrev = 5;
+ 	}
+-#if R4000 && !JUMP_WAR
++/* HexyCore exposes 0x400 for CP0 compatibility, not a rev 0 R4000. */
++#if R4000 && !JUMP_WAR && !IP63
+ 	if ((ri.ri_imp == C0_IMP_R4000) &&
+ 	    (ri.ri_majrev <= 2) && 
+ 	    (ri.ri_minrev <= 2))

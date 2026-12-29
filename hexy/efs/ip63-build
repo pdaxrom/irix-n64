@@ -1,0 +1,13 @@
+#!/sbin/sh
+# CPU-side smoke test for the read-only IP63 development system.
+set -e
+PATH=/usr/bin:/usr/sbin:/sbin:/usr/lib
+TMPDIR=/var/tmp
+export PATH TMPDIR
+mkdir -p "$TMPDIR"
+work=/var/ip63.$$
+mkdir "$work"
+cd "$work"
+make -f /sdk/Makefile OPT=-O0 hello
+./hello
+echo IP63-IDO-OK

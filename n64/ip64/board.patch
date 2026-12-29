@@ -626,8 +626,8 @@
 @@ -442,6 +442,7 @@
  #endif
  
- int
 +#include "rootcheck.h"
+ int
  main(void)
  {
  	register void	(**initptr)(void);

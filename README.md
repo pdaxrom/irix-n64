@@ -1,5 +1,9 @@
 # IRIX on Nintendo 64
 
+The separate [HexyCore IP63 port](hexy/README.md) builds IRIX 6.5.7m for
+big-endian MIPS II O32. It reaches a single-user shell from EFS in
+Verilator and on a [Tang Primer 20K Dock](hexy/TANG.md) using `sd0p20:/unix`.
+
 **IP64** is the local board name for the 8 MiB Nintendo 64 with the Expansion Pak. On a physical N64 with N64cart firmware 1.13, [P15 and P16](n64/README.md#comparing-cartridge-modes) booted to a single-user shell and ran `ls -l /` and `uname -a` using the standard IRIX stacks. P15 polled the UART. P16 received input through UART interrupts. Both ran with USB disabled.
 
 In QEMU the IRIX 6.5.7m o32 kernel mounts a read-only EFS root and [a sparse 128 KiB EFS volume at `/var`](n64/README.md#writable-var), starts the Indy's unmodified IRIX 6.2 `/sbin/init` as PID 1 and runs ten stock SGI utilities through a STREAMS terminal over the emulated UART. The N64cart backend supports UART, `romfs:/irix.efs` and USB CDC ECM for `usbn0`.

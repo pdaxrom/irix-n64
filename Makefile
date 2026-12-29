@@ -726,3 +726,6 @@ native-ares-net native-ares-io ido-ares-net ido-ares-io:
 endif
 ares-fetch: | $(OUT)
 	$(MAKE) -f n64/ares/Makefile fetch
+
+# HexyCore simulation is independent of the cartridge builds.
+include hexy/Makefile

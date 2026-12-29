@@ -1,0 +1,11 @@
+--- a/irix/kern/ml/asmsubr.s
++++ b/irix/kern/ml/asmsubr.s
+@@ -301,7 +301,7 @@
+ 	j	ra
+ 	END(set_sr)
+ 
+-#if R4000 || R10000
++#if !IP63 && (R4000 || R10000)
+ LEAF(get_lladdr)
+ 	.set	noreorder
+ 	MFC0(v0, C0_LLADDR)
