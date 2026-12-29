@@ -21,6 +21,11 @@ static int stop(void)
     used = prod = started = 0;
     return 0;
 }
+void hx_pcm_halt(void)
+{
+    if (ring)
+        (void)stop();
+}
 void hx_pcm_irq(void)
 {
     unsigned s = A[5];

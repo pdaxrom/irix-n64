@@ -306,7 +306,8 @@ static unsigned control(void)
     return phy_control | (up && hx_stats.speed ?
         MAC_RUN | IRQ_ENABLE | (hx_stats.speed == 10 ? SPEED_10 : 0) : 0);
 }
-/* Enter with IFNET_LOCK after stopping the MAC. The IRQ cannot dequeue
+/* Enter with IFNET_LOCK or during final shutdown at spl7 on this UP
+ * machine, after stopping the MAC. The IRQ cannot dequeue
  * slots. Drain committed frames and let pending BL8s finish before UP.
  * A failed fence pins the allocation and prevents reuse across a reset. */
 static void dma_stop(struct ifnet *ifp)
@@ -334,6 +335,20 @@ static void dma_stop(struct ifnet *ifp)
     } while (TICKS - start < 960000);
     ++dma_diag.faults;
     printf("te0: cannot drain RX DMA, status %x\n", info);
+}
+/* Leave the allocation pinned even if the DDR fence times out. */
+void hx_net_halt(void)
+{
+    if (!slots)
+        return;
+    up = 0;
+    MAC[1] = phy_control;
+    if (dma_area) {
+        dma_stop(eiftoifp(&net));
+        MAC[24] = DMA_MASK;
+        if (!dma_diag.faults)
+            MAC[23] = 0;
+    }
 }
 /* IRIX if_slowtimo and eif_init both enter with IFNET_LOCK held. */
 static void link_check(struct ifnet *ifp)

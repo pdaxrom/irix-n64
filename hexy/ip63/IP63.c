@@ -37,13 +37,36 @@ void add_ioboard(void)
     hx_attach();
 }
 void init_all_devices(void) {}
-void prom_reinit(void)
+
+/* RST! resets the whole Dock including DDR and the DMA engines. HXE0
+ * only resets the CPU, which is insufficient for an OS restart. */
+#define UART ((volatile unsigned *)0xb0000000u)
+#define WARM_RESET_CAP (1u << 19)
+#define WARM_RESET_KEY 0x52535421u
+#define REPORT(s) ip63_write(s, sizeof(s) - 1)
+static void ip63_shutdown(int restart)
 {
+    extern int ip63_video_private;
     (void)spl7();
-    ip63_write("IP63 halted\r\n",13);
+    ip63_video_private = 0;
+    if (restart && !panicstr) {
+        if (UART[2] & WARM_RESET_CAP) {
+            REPORT("\r\nIP63 restarting through ROM\r\n");
+            /* TX ready includes the last stop bit. */
+            while (!(UART[0] & 1)) {}
+            UART[7] = WARM_RESET_KEY;
+            /* Only reached if a board advertises reset but ignores RST!. */
+            us_delay(1000);
+            REPORT("\r\nIP63 hardware reset failed\r\n");
+        } else {
+            REPORT("\r\nIP63 hardware reset unavailable\r\n");
+        }
+    }
+    REPORT("\r\nIP63 halted. Press Reset to restart.\r\n");
     for (;;) {}
 }
-void prom_autoboot(void) { prom_reinit(); }
+void prom_reinit(void) { ip63_shutdown(0); }
+void prom_autoboot(void) { ip63_shutdown(1); }
 volatile unsigned ip63_fast_ticks;
 volatile unsigned ip63_compare_irqs, ip63_soft_irqs, ip63_uart_irqs;
 volatile unsigned ip63_vm_probe, ip63_free_pages, ip63_main_ready;

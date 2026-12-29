@@ -56,6 +56,19 @@ void hx_attach(void)
     hx_net();
     printf("HX IRQ mask %x\n", ip63_irq_mask);
 }
+/* lboot places this in io_halt. On IP63, mprboot runs it at spl7 on
+ * the only CPU. No interrupts, allocation or sleeping locks here. */
+void hxhalt(void)
+{
+    hx_net_halt();
+    hx_pcm_halt();
+    if (ip63_video_private && !panicstr) {
+        /* getty leaves tport private even after the last close. */
+        hx_console_clear();
+        hx_text();
+    }
+    ip63_video_private = 0;
+}
 int hxopen(dev_t *d, int flags, int otype, cred_t *cr)
 {
     int i = indexof(*d);
