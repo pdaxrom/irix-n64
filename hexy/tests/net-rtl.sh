@@ -66,14 +66,14 @@ with (d/'card.img').open('wb') as f:
     f.seek(65536*512)
     f.write((d/'root.efs').read_bytes())
 PY
-config="${HX_RX_BANKS:-2} ${HX_BIG_ENDIAN:-1} ${ACCEL:-1} ${HX_RX_PROBE:-0} $PMAX"
+config="${HX_RX_BANKS:-2} ${HX_BIG_ENDIAN:-2} ${ACCEL:-1} ${HX_RX_PROBE:-0} $PMAX"
 if [[ ! -f $MODEL/obj/Vtang_dock_sim__ALL.a || $(cat "$MODEL/config" 2>/dev/null || :) != "$config" ||
       hexy/tests/extra.v -nt $MODEL/tang_dock_sim.v ||
       "$PMAX/boards/tang-primer-20k-dock/tang_ethernet.v" -nt $MODEL/tang_dock_sim.v ||
       "$PMAX/boards/tang-primer-20k-dock/tang_ddr_bridge.v" -nt "$MODEL/tang_dock_sim.v" ||
       "$PMAX/rtl/myfpga_sdram_soc.v" -nt "$MODEL/tang_dock_sim.v" ||
       hexy/tests/rx-monitor.v -nt $MODEL/tang_dock_sim.v ||
-      "$PMAX/rtl/mips1_pipeline.v" -nt "$MODEL/tang_dock_sim.v" ||
+      "$PMAX/rtl/mips2_pipeline.v" -nt "$MODEL/tang_dock_sim.v" ||
       "$PMAX/tests/tang_dock_sim.v" -nt "$MODEL/tang_dock_sim.v" ||
       hexy/tests/rx-bridge.v -nt "$MODEL/tang_dock_sim.v" ||
       hexy/tests/connect.v -nt "$MODEL/tang_dock_sim.v" ||

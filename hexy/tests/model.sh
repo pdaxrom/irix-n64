@@ -26,11 +26,11 @@ if grep -q 'module tang_rx_dma ' "$board/tang_ethernet.v"; then
         -e "s/\\.ETHERNET_ENABLE(1)/.ETHERNET_ENABLE(1),.RX_DMA($enabled)/" \
         -e "/\.blit_valid(blit_valid)/r $src/rx-bridge.v" tang_dock_sim.v
 fi
-cpu=(-GMIPS2=1 -GR4K=1 -GBIG_ENDIAN="${HX_BIG_ENDIAN:-1}" -GHW_FPU=1)
+endian=${HX_BIG_ENDIAN:-2}
 if [[ ${HX_ULTRIX:-0} == 1 ]]; then
-    cpu=(-GMIPS2=0 -GR4K=0 -GBIG_ENDIAN=0 -GHW_FPU=1)
+    endian=0
 fi
 verilator --cc -O3 --top-module tang_dock_sim --Mdir obj ${HX_NET_TEST:+-DHX_NET_TEST} \
-    "${cpu[@]}" "${dma[@]}" -Wno-PINMISSING -Wno-WIDTH \
+    -GBIG_ENDIAN="$endian" "${dma[@]}" -Wno-PINMISSING -Wno-WIDTH \
     "$PMAX"/rtl/*.v "$board"/tang_{clocks,ddr_bridge,blitter,ethernet,mdio,rmii,pt8211}.v tang_dock_sim.v
 make -C obj -f Vtang_dock_sim.mk -j6 OPT_FAST="-O3 -march=native" Vtang_dock_sim__ALL.a verilated.o verilated_threads.o

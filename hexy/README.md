@@ -66,7 +66,10 @@ make -j6 ip63-check-multi
 `make ip63-bundle-peripherals` создаёт `out/ip63/peripherals.tgz`
 с минимальной EFS. Распакуйте его в пустой каталог на Linux с Verilator,
 g++, GNU Make, mtools и Python. Укажите абсолютные пути к PMAX и сборке RTL.
-В `WORKSPACE` нужен `build/tang-dock-five-stage-fpu-mips2-r4k/big/firmware/monitor.hex`.
+Соберите в PMAX `make sim` и `make -C bios both`. По умолчанию тест берёт
+ПЗУ из `$WORKSPACE/build/tang-dock/firmware/monitor.hex` и BE BIOS из
+`$PMAX/build/bios/HEXYBE.BIN`. Если при сборке PMAX задан `OUT`, передайте
+этот каталог через `TANG_OUT`.
 Если заголовки Verilator лежат вне `~/Work/FPGA/toolchains/tang-sim/usr/share/verilator/include`,
 задайте `VERILATOR_INCLUDE`.
 [Сценарий загрузки](tests/rtl.sh) сверяет SHA-256 тестового BE BIOS.

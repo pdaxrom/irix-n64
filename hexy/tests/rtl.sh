@@ -4,13 +4,17 @@ set -euo pipefail
 root=$PWD
 : "${PMAX:?Set PMAX to the HexyCore source directory}"
 : "${WORKSPACE:?Set WORKSPACE to the Verilator workspace}"
-sim="$WORKSPACE/build/tang-dock-five-stage-fpu-mips2-r4k/big"
-bios=${BIOS:-"$PMAX/build/bios/mips2-r4k-fpu/HEXYBE.BIN"}
+sim=${TANG_OUT:-"$WORKSPACE/build/tang-dock"}
+bios=${BIOS:-"$PMAX/build/bios/HEXYBE.BIN"}
 if [[ -n ${MODEL:-} ]]; then
-    echo "b62b234a2100cb8bf54f86bffd29b5ef0b3bda9a2a6032e091c1248455cd77ae  $bios" | sha256sum -c -
+    echo "649b696549e60837000f8d3875c65424e1eddc6a9cbb3658ded282ac02c62954  $bios" | sha256sum -c -
 fi
 export PATH="$HOME/Work/FPGA/toolchains/tang-sim/usr/bin:$PATH"
-if [[ -z ${MODEL:-} ]]; then test -x "$sim/sim/obj/Vtang_dock_sim"; fi
+if [[ -z ${MODEL:-} ]]; then
+    test -x "$sim/sim/obj/Vtang_dock_sim"
+    # The stock Tang simulator resets in LE and switches to BE in the ROM.
+    HX_BIG_ENDIAN=2
+fi
 test "$(stat -c %s root.efs)" = 16777216
 if [[ -n ${CANDIDATE:-} ]]; then
 test -f "$CANDIDATE"

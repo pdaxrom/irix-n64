@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${PMAX:?Path to HexyCore sources}"
-: "${WORKSPACE:?Path to BE ROM build}"
+: "${WORKSPACE:?Path to PMAX build workspace}"
 export PATH="$HOME/Work/FPGA/toolchains/tang-sim/usr/bin:$PATH"
 export MODEL=${MODEL:-"$PWD"}
 mode=${1:-prepare}

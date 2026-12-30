@@ -1,5 +1,5 @@
 #define CORE(field) dut.rootp->tang_dock_sim__DOT__machine__DOT__system__DOT__classic_core__DOT__cpu__DOT__##field
-        if(CORE(gpr_write) && CORE(gpr_dest))gpr[CORE(gpr_dest)]=CORE(gpr_data);
+        if(CORE(gpr_write) && CORE(w_dest))gpr[CORE(w_dest)]=CORE(w_value);
         if((dut.profile_flags&64) && dut.profile_pc!=last_pc){
             last_pc=dut.profile_pc;
             auto h=trace.find(last_pc);

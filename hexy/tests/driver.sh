@@ -6,10 +6,8 @@ set -eu
 obj=$sim/sim/obj
 v=$HOME/Work/FPGA/toolchains/tang-sim/usr/share/verilator/include
 src=$PMAX/tests/tang_dock_sim.cpp
-if [[ ! -x driver || $src -nt driver || $obj/Vtang_dock_sim__ALL.a -nt driver ||
-      hexy/tests/driver.sh -nt driver || hexy/tests/load.inc -nt driver ||
-      hexy/tests/console.inc -nt driver || hexy/tests/watch.inc -nt driver ||
-      hexy/tests/trace.inc -nt driver ]]; then
+# full-driver.sh writes a different model to the same executable.
+# Relink the stock driver against this checkout before each run.
 echo '#include "Vtang_dock_sim___024root.h"' > driver.cpp
 sed -e '/^    Uart uart;/r hexy/tests/load.inc' \
     -e '/if(profile)cpu_profile.sample/r hexy/tests/trace.inc' \
@@ -21,7 +19,6 @@ grep -Fq "card.allow_write=false;" driver.cpp
 grep -Fq "transcript.put" driver.cpp
 g++ -O3 -std=c++17 -I"$v" -I"$v/vltstd" -I"$obj" -I"$PMAX/tests" -I"$PMAX/firmware/tang-boot" \
     driver.cpp "$obj"/verilated*.o "$obj"/Vtang_dock_sim__ALL.a -pthread -o driver
-fi
 if [[ ${DIRECT:-0} == 1 ]]; then
     export IP63_PRELOAD="$PWD/out/ip63/direct.bin"
     # Reset stub passes a0=1 a1=0x8001fd00 a2=0x8001fd10 a3=0.
@@ -34,7 +31,7 @@ if [[ ${DIRECT:-0} == 1 ]]; then
         : >monitor.hex
         words=8
     fi
-    if [[ ${HX_BIG_ENDIAN:-1} == 2 ]]; then
+    if [[ ${HX_BIG_ENDIAN:-2} == 2 ]]; then
         # The shared profile powers up LE. Read boot_mode in the ROM,
         # request HXE3 once, then enter the normal BE diagnostic stub.
         printf '%s\n' 3c08b000 8d090008 00000000 00094d02 31290003 15200006 \

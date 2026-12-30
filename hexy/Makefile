@@ -21,6 +21,7 @@ ip63-rootfs: ip63-kernel ip63-userland mkfs_efs
 	 mv "$$tmp/root" out/ip63/root.efs
 
 PMAX ?= ../pmax
+BIOS ?= $(PMAX)/build/bios/HEXYBE.BIN
 IP63_AUDIT = python3 hexy/tests/audit.py --pmax "$(PMAX)" --nm "$(N64_INST)/bin/mips64-elf-nm"
 .PHONY: ip63-audit ip63-baseline
 ip63-audit: ip63-kernel
@@ -115,7 +116,7 @@ ip63-check: ip63-host-test ip63-audit ip63-rootfs out/ip63/o32
 
 .PHONY: ip63-check-card
 ip63-check-card:
-	python3 hexy/tests/image.py out/ip63/card.img out/ip63/root.efs "$(PMAX)/build/bios/mips2-r4k-fpu/HEXYBE.BIN"
+	python3 hexy/tests/image.py out/ip63/card.img out/ip63/root.efs "$(BIOS)"
 
 .PHONY: ip63-bundle-peripherals
 ip63-bundle-peripherals: ip63-check
