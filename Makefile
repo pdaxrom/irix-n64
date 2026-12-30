@@ -52,6 +52,18 @@ PREFIX = $(N64_INST)/bin/mips64-elf-
 .PHONY: native-board native-fetch native-master native-ido-master native-compare-lboot
 .DELETE_ON_ERROR:
 
+# Keep deletion local even if OUT is overridden. SDK archives can unpack
+# read-only directories, and staged trees contain links to source directories.
+.PHONY: clean
+clean:
+	@set -e; for dir in out build-indy; do \
+	    if test -d "$$dir" && test ! -L "$$dir"; then \
+	        find "$$dir" -type d ! -perm -0200 -exec chmod u+w {} +; \
+	    fi; \
+	done
+	rm -rf out build-indy __pycache__
+	find n64 hexy -type d -name __pycache__ -prune -exec rm -rf {} +
+
 # Short names stay local even when INDY is set. Share the IDO targets so
 # asking for both spellings in a parallel build runs each recipe once.
 .PHONY: n64 rom diag-rom measure audit test test-user test-efs

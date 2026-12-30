@@ -15,8 +15,9 @@ make ares-fetch
 make -j6 ares-test
 ```
 
-Run `ares-fetch` only once. If you already have the revision pinned in
-the [Makefile](Makefile), set `ARES` to that checkout instead.
+Run `make ares-fetch` whenever `out/ares/` is missing, including after
+[`make clean`](../../README.md#clean-build). If you already have the revision
+pinned in the [Makefile](Makefile), set `ARES` to that checkout instead.
 The build applies [headless.patch](headless.patch) to private copies.
 
 ## Choose a test

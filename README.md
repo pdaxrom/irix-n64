@@ -50,6 +50,20 @@ The first multiuser build saves the initial `root` and `user` passwords in
 Keep this file private and use an isolated network because Telnet and FTP
 send passwords in clear text.
 
+### Clean build
+
+**`make clean` deletes everything in `out/` and `build-indy/` for both ports.**
+First move any passwords, SD card backups and installation media you need
+to a private location outside these directories.
+
+Run the command from the repository root on Linux or macOS. It also removes
+Python caches in the root, `n64/` and `hexy/`. It leaves `orig/`, `irix-root/`
+and external tools intact.
+
+The next multiuser build generates new passwords. Make downloads IDO and
+Open64 again as needed. For [ares](n64/ares/README.md), run `make ares-fetch`
+again if you use `out/ares/`.
+
 ## Development
 
 * [Build and check the kernel](n64/ido/README.md) or [build on an Indy](n64/native/README.md).
