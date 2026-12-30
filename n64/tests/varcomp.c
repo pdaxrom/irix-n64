@@ -152,7 +152,7 @@ main(void)
         unsigned off = (next_value() % ((SIZE - n) / 512 + 1)) * 512;
         unsigned period = next_value() % 1024 + 1;
         for (j = 0; j < n; ++j)
-            buf[j] = i % 5 == 0 ? 0 : j < period ? next_value() : buf[j-period];
+            buf[j] = i % 5 == 0 ? 0 : j < period ? (char)next_value() : buf[j-period];
         assert(vc_io(&varstore, off, buf, n, 0) == 0);
         memcpy(expected + off, buf, n);
         if (i % 100 == 0) verify();

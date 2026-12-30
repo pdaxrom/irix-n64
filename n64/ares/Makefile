@@ -1,11 +1,12 @@
 # Run from the repository root. Build only ares and the Nintendo 64 core.
+include n64/host.mk
 ARES ?= out/ares
 REV = 99a40a48677075c4b6b120ef69c656fe48fbed98
 B = out/ip64-ares
 A = $(ARES)/ares
 N = $(ARES)/nall/nall
 T = $(ARES)/thirdparty
-ifeq ($(shell uname -s),Darwin)
+ifeq ($(HOST_OS),Darwin)
 LDLIBS += -framework CoreFoundation
 endif
 CPPFLAGS += -I$(B) -isystem $(A) -isystem $(ARES) -isystem $(ARES)/nall -isystem $(T)
@@ -91,7 +92,6 @@ CART_USB ?= 1
 ARES_MODES ?= $(if $(filter 1,$(CART_POLL)),P M,P I U)
 PI_CYCLES ?= 250
 PIF = $(A)/System/Nintendo 64/pif.ntsc.rom
-N64_INST ?= $(HOME)/Library/n64-toolchain
 ROM = out/$(ARES_IMAGE)
 
 # Run each phase in a fresh emulator process. Never open the input file

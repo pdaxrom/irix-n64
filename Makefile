@@ -1,5 +1,5 @@
 # Workstation front end. Native kernel tools run only in the private Indy tree.
-export N64_INST ?= $(HOME)/Library/n64-toolchain
+include n64/host.mk
 INDY ?=
 CART_POLL ?= 0
 CART_USB ?= $(if $(filter 1,$(CART_POLL)),0,1)
@@ -43,7 +43,6 @@ INPUT_STAGE = $(OUT)/input/.stage
 PROCLAIM_SRC = out/proclaim-src
 RAMCOMP_STAGE = $(OUT)/ramcomp/.stage
 RAMCOMP_INPUT = $(if $(filter-out 0,$(VAR_COMPRESS) $(ZRAM_KB)),$(RAMCOMP_STAGE))
-FONT = $(N64_INST)/mips64-elf/include/font.h
 BOARD = n64/Makefile.indy n64/entry.s n64/early.c n64/ip64
 TAR = COPYFILE_DISABLE=1 tar --format ustar
 PREFIX = $(N64_INST)/bin/mips64-elf-
@@ -58,7 +57,7 @@ PREFIX = $(N64_INST)/bin/mips64-elf-
 # asking for both spellings in a parallel build runs each recipe once.
 .PHONY: n64 rom diag-rom measure audit test test-user test-efs
 .PHONY: rootfs net-rootfs cart-kit ares-test ares-net ares-io
-all: macos
+all: cart-kit
 macos: cart-kit
 stage upload ido-upload: ido-stage
 ip20: ido-ip20

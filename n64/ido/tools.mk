@@ -1,3 +1,4 @@
+include n64/host.mk
 # The recompiler distribution does not contain the compiler_dev headers.
 # Fetch the actual LFS objects and check them against the pinned pointers.
 IDO_HEADERS ?= 62
@@ -17,7 +18,8 @@ SHA65 := c75fcf5fb18f36f5ae50f6aeee47fe18d78420cb38c3889148d1f160da29ac36
 SDK := out/irix-gcc
 ARCHIVE := irix$(IDO_HEADERS)-dev.tar.xz
 SYSROOT := $(SDK)/$(IDO_HEADERS)/usr/include
-GMAKE ?= gmake
+# GNU tar matches the leading ./ in the 6.2 archive literally.
+SDK_PREFIX := $(if $(filter 62,$(IDO_HEADERS)),./)
 
 $(IDO_REPO)/Makefile:
 	git init -q $(IDO_REPO)
@@ -46,7 +48,7 @@ $(SDK)/$(IDO_HEADERS)/.headers: $(SDK)/$(ARCHIVE)
 	echo "$(SHA$(IDO_HEADERS))  $<" | shasum -a 256 -c -
 	mkdir -p $(@D)
 	@test ! -d $(SYSROOT) || chmod -R u+w $(SYSROOT)
-	tar -xf $< -C $(@D) usr/include
+	tar -xf $< -C $(@D) $(SDK_PREFIX)usr/include
 	@for h in values stdarg inttypes elf sys/elf sys/mips/elf sys/elftypes sym symconst filehdr scnhdr aouthdr reloc; do \
 	    test -s "$(SYSROOT)/$$h.h" || { echo "Missing $$h.h"; exit 1; }; done
 	touch $@

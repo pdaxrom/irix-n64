@@ -6,7 +6,7 @@ images and simulated peers. No cartridge or Indy is required.
 
 ## Setup
 
-Use a C++20 compiler, Git, the [Mac toolchain](../ido/README.md#inputs)
+Use a C++20 compiler, Git, the [host toolchain](../ido/README.md#inputs)
 and the [installed files](../efs/README.md#inputs) for the minimal image.
 Run from the repository root.
 

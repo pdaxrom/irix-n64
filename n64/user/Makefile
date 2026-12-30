@@ -5,7 +5,6 @@ include n64/ido/tools.mk
 .DEFAULT_GOAL := all
 .DELETE_ON_ERROR:
 
-N64_INST ?= $(HOME)/Library/n64-toolchain
 M := $(N64_INST)/bin/mips64-elf-
 D := $(if $(USER65),$(USER65)/ip64-user,out/ip64-user)
 PROCLAIM := out/proclaim-src
@@ -86,7 +85,7 @@ ifeq ($(USER65),)
 runtime: $(D)/.runtime
 # crt1.o and libtermlib.a are hard links to acrt1.o and libcurses.a.
 $(D)/.runtime: $(SDK)/$(IDO_HEADERS)/.headers $(RULES) | $(D)
-	tar -xf $(SDK)/$(ARCHIVE) -C $(D) $(addprefix usr/lib/nonshared/,acrt1.o crt1.o crtn.o libc.a libPW.a libgen.a libcurses.a libtermlib.a)
+	tar -xf $(SDK)/$(ARCHIVE) -C $(D) $(addprefix $(SDK_PREFIX)usr/lib/nonshared/,acrt1.o crt1.o crtn.o libc.a libPW.a libgen.a libcurses.a libtermlib.a)
 	touch $@
 endif
 

@@ -39,7 +39,7 @@ static void test_mode(unsigned high, unsigned bits, const char *arg)
     assert(cols == (high ? 80 : 40) && rows == (high ? 56 : 26));
     assert(ip64_fb_base == base && base + words * 4 <= IP64_RDRAM_BYTES);
     assert(ip64_fb_width == width && ip64_fb_depth == bits);
-    assert(vi[0] == (high ? 0x3242 : 0x3202) + (bits == 32) && vi[1] == base);
+    assert(vi[0] == (high ? 0x3242u : 0x3202u) + (bits == 32) && vi[1] == base);
     assert(vi[2] == pitch && vi[3] == (high ? 2 : 1023));
     assert(vi[6] == (test_tv ? 525 : 625) - high);
     assert(vi[7] == (test_tv == 0 ? 0x150c69 : test_tv == 2 ? 0x40c11 : 0xc15));

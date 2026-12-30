@@ -15,8 +15,8 @@ $(B)/libw/%.o: EXTRA := -D_SGI_MP_SOURCE -I$(L)/libw/inc
 $(B)/libmalloc/%.o: EXTRA := -DLIBMALLOC -D_SGI_MP_SOURCE -I$(L)/libmalloc
 $(B)/libgen/%.o: EXTRA := -DNDEBUG -U__INLINE_INTRINSICS -I$(L)/libgen/src
 
-# Run the original SVR4 generators in a private directory. macOS echo
-# does not expand the escapes used by maketerm.ed.
+# Use printf for portable escapes and set the bool/num boundary after
+# substitutions, since GNU ed drops marks on replaced lines.
 SCR := $(L)/libcurses/screen/src
 GEN := $(B)/screen
 GENERATORS := $(addprefix $(SCR)/,caps copyright.h keyname.sh) $(wildcard $(SCR)/*.ed)

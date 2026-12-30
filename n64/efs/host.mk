@@ -105,8 +105,8 @@ $(OUT)/multi-root/root.proto: $(OUT)/net-root/root.proto n64/efs/multi.patch
 	cp $< $@
 	git apply --directory=$(@D) --whitespace=error n64/efs/multi.patch
 
-$(EFS_DIR)/mkaccounts: n64/efs/accounts.c | $(MKFS_EFS)
-	$(CC) -std=gnu11 -Wall -Wextra -O2 $< -o $@
+$(EFS_DIR)/mkaccounts: n64/efs/accounts.c n64/host.mk | $(MKFS_EFS)
+	$(CC) -std=gnu11 -Wall -Wextra -O2 $< -o $@ $(CRYPT_LIBS)
 
 # Keep credentials out of both the source tree and the cartridge kit.
 # Use separate credentials for emulator tests.

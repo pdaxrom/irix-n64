@@ -6,7 +6,6 @@
 override IDO_HEADERS := 65
 include n64/ido/tools.mk
 
-N64_INST ?= $(HOME)/Library/n64-toolchain
 M := $(N64_INST)/bin/mips64-elf-
 P := n64/dev/irix65
 K := orig/irix/kern

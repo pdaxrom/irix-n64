@@ -22,6 +22,15 @@ plus `c++_eoe.idb` and `c++_eoe.sw`.
 | `MIPSPRO73` | `$INST_ROOT/IRIX/irix65x/mipspro-7.3/dist` with `c++_fe.idb` and `c++_fe.sw` |
 | `IRIX62` | `$INST_ROOT/IRIX/irix62` with `devf/c++_dev.idb`, `.hdr` and `.sw` |
 
+For example, with the distribution mounted at `/mnt/IRIX` on Linux, run
+
+```sh
+export INST_ROOT=/mnt/IRIX/inst
+export BSD_CMD=/mnt/IRIX/src/RISC_os-src/bsd_cmd
+export EQNCHAR=/mnt/IRIX/src/ultrix42-src/usr/pub/eqnchar
+make -j6 usb-rootfs65
+```
+
 ## Install on USB
 
 Upload only `out/irix-dev65.z64` to [N64cart](../README.md#install-on-n64cart).

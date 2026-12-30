@@ -1,5 +1,5 @@
 # Invoked from out/ by the top-level makefile.
-export N64_INST ?= $(HOME)/Library/n64-toolchain
+include ../n64/host.mk
 N64_ROM_TITLE = "IRIX 6.5.7m IP64"
 N64_ROM_ELFCOMPRESS = 0
 N64_ROM_EXPANSIONPAK = required
@@ -7,10 +7,32 @@ BUILD_DIR = .
 .PHONY: all
 all: irix.z64
 	@test "$$(od -An -tx1 -N4 $< | tr -d '[:space:]')" = 80371240
-include $(N64_INST)/include/n64.mk
+# Older SDKs force compression even for QEMU's direct ELF loader.
+# Keep their cross compiler, but use current ROM tools from libdragon.
+ROM_MK := $(N64_INST)/include/n64.mk
+ifeq ($(shell grep -l N64_ROM_EXPANSIONPAK "$(ROM_MK)" 2>/dev/null),)
+ROM_MK := $(LIBDRAGON)/n64.mk
+ROM_TOOLS := $(CURDIR)/rom-tools
+endif
+include $(ROM_MK)
+ifneq ($(strip $(N64_ROM_ELFCOMPRESS)),0)
+$(error Set LIBDRAGON to a pdaxrom/libdragon checkout with configurable ELF compression)
+endif
+ifdef ROM_TOOLS
+N64_BINDIR := $(ROM_TOOLS)/bin
+ROM_STAMP := $(ROM_TOOLS)/.ready
+$(ROM_TOOLS)/.ready: $(ROM_MK) $(LIBDRAGON)/tools/Makefile ../n64/Makefile
+	mkdir -p $(ROM_TOOLS)/tools
+	tar -C "$(LIBDRAGON)" --exclude='*.o' --exclude='*.d' --exclude='*.a' -cf - \
+	    include src tools/{Makefile,common,n64tool.c,ipl3.h,ed64romconfig.c,n64sym,n64elfcompress} \
+	    | tar -xf - -C $(ROM_TOOLS)
+	$(MAKE) -C $(ROM_TOOLS)/tools INSTALLDIR=$(ROM_TOOLS) CC=cc CXX=c++ \
+	    n64tool-install ed64romconfig-install n64elfcompress-install n64sym-install
+	touch $@
+endif
 
 # mlsetup clears BSS while running on IRIX's initialized interrupt stack.
-irix.elf: unix.n64 ../n64/Makefile
+irix.elf: unix.n64 ../n64/Makefile $(ROM_MK) $(ROM_STAMP)
 	@$(N64_NM) -a $< | awk '$$3=="intstack" && $$2=="D" {stack=1} \
 	    $$3=="_end" && $$1 < "807d8000" {fits=1} END {exit !(stack && fits)}' || \
 	    { echo "Check IP64 interrupt stack and RDRAM layout" >&2; exit 1; }
@@ -22,7 +44,7 @@ diag.elf: irix.elf
 
 QEMU ?= qemu-system-mips64
 TIMEOUT ?= timeout
-GDB = $(N64_GCCPREFIX_TRIPLET)gdb
+GDB ?= $(or $(wildcard $(N64_GCCPREFIX_TRIPLET)gdb),gdb-multiarch)
 MODES ?= 0 1 2 3 4
 .PHONY: test
 test: diag.elf all

@@ -1,19 +1,19 @@
 # IRIX 6.5.7m for N64 and HexyCore
 
 Both ports use a big-endian o32 kernel and an EFS root filesystem.
-Build from the repository root on macOS. The default target is IP64.
+Build from the repository root on Linux or macOS. The default target is IP64.
 
 | Platform | Hardware | Start here |
 | --- | --- | --- |
 | IP64 | Nintendo 64, Expansion Pak (8 MiB), N64cart | [Install and boot](n64/README.md) |
 | IP63 | HexyCore on Tang Primer 20K Dock, 128 MiB, microSD | [Сборка IP63](hexy/README.md) · [Загрузка с карты](hexy/TANG.md) |
 
-## Build on macOS
+## Build
 
 Put the original IRIX 6.5.7m source tree in `orig/` and prepare the
-[host toolchain](n64/ido/README.md#inputs). Keep the source, installed SGI
-files and generated images private. The build works in `out/` and leaves
-the hardware untouched.
+[host toolchain](n64/ido/README.md#inputs). Use a separate `out/` per host
+because it contains native executables. Both hosts use the same output paths,
+including `out/macos-efs/`. Keep the SGI files and generated images private.
 
 ### IP64
 
@@ -45,9 +45,10 @@ make -j6 ip63-check-multi
 
 ### Login
 
-Both multiuser builds use the initial `root` and `user` passwords in
-`out/macos-efs/accounts/passwords`. Keep this file on the Mac. Use an isolated
-network because Telnet and FTP send passwords in clear text.
+The first multiuser build saves the initial `root` and `user` passwords in
+`out/macos-efs/accounts/passwords`. IP63 inherits the SDK accounts.
+Keep this file private and use an isolated network because Telnet and FTP
+send passwords in clear text.
 
 ## Development
 

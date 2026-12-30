@@ -1,6 +1,6 @@
 # Kernel configuration with lboot
 
-The [host build](host.mk) compiles the offline parts of SGI lboot on macOS.
+The [host build](host.mk) compiles the offline parts of SGI lboot on Linux and macOS.
 It reads the board configuration and ELF symbols, then generates device
 tables, tunables and an ordered module list. It supports static builds with
 `NOPROBE: 1`. Hardware probes and live module operations are disabled.

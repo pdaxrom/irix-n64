@@ -12,7 +12,6 @@
 typedef unsigned char unchar;
 typedef unsigned int uint_t;
 typedef uint32_t ulong_t;
-typedef uint32_t ulong;
 typedef short cpuid_t;
 
 #define MAXNAMELEN 256

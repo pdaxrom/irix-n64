@@ -29,7 +29,7 @@ For offline use, cache the verified archive at `out/ntp-4.1.1b.tar.bz2`.
 
 ## Build and inspect
 
-Run from the repository root with the [macOS toolchain](../ido/README.md).
+Run from the repository root with the [host toolchain](../ido/README.md#inputs).
 All paths in the table are relative to `out/macos-efs/`.
 
 | Command | Output |

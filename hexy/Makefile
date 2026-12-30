@@ -1,6 +1,8 @@
 IP63_MAKE = $(MAKE) -f n64/ido/Makefile IDO_TARGET=IP63
 .PHONY: ip63-stage ip63-master ip63-kernel
 ip63-master ip63-kernel: ip63-stage
+# A cold parallel build must prepare the shared IDO compiler only once.
+ip63-kernel ip63-userland: ido-setup
 ip63-stage ip63-master ip63-kernel:
 	$(IP63_MAKE) $(patsubst ip63-%,%,$@)
 

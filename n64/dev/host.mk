@@ -2,6 +2,7 @@
 .DEFAULT_GOAL := image
 .DELETE_ON_ERROR:
 D := out/dev
+include n64/host.mk
 include n64/dev/profile.mk
 MEDIA := $(D)/media
 DEV_MEDIA := $(MEDIA)/$(COMPILER)
@@ -80,7 +81,6 @@ OS_FILES += $(MEDIA)/os/ultra
 DEV_FILES += $(addprefix $(DEV_MEDIA)/,c++_eoe.idb c++_eoe.sw)
 DEV_FILES += $(addprefix $(DEV_MEDIA)/,c_dev c_dev.man compiler_dev compiler_dev.man compiler_eoe compiler_eoe.man)
 endif
-LIBDRAGON ?= $(HOME)/Work/N64/libdragon
 IPL3_COMPAT ?= $(LIBDRAGON)/boot/bin/ipl3_compat.z64
 PR := Boot pif2Boot font romheader nld rspboot.o gspF3DEX2.fifo.o gspF3DEX2.xbus.o
 TRI := onetri.c dram_stack.c rdp_output.c static.c cfb.c rsp_cfb.c brick.h onetri.h spec Makefile

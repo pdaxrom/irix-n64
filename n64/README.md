@@ -7,7 +7,7 @@ also offer a source-built 6.5 userland.
 
 ## Build
 
-Prepare the [macOS tools](ido/README.md#inputs) and [EFS inputs](efs/README.md#inputs).
+Prepare the [host tools](ido/README.md#inputs) and [EFS inputs](efs/README.md#inputs).
 Run from the repository root.
 
 ```sh
@@ -24,7 +24,7 @@ inside EFS match.
 ## Install on N64cart
 
 For a first install, switch the N64 off and put the cartridge in USB ROMFS
-mode. Use the same Mac shell where you set `kit` and `name` above.
+mode. Use the same shell where you set `kit` and `name` above.
 For the [6.5 SDK kit](sdk/README.md) use its directory and name instead.
 
 ```sh
@@ -53,7 +53,7 @@ the copies read back from the cartridge.
 )
 ```
 
-Leave `SHA256SUMS` on the Mac. Close USB ROMFS clients before booting.
+Leave `SHA256SUMS` on the host. Close USB ROMFS clients before booting.
 
 ## First boot
 
@@ -63,7 +63,7 @@ Leave `SHA256SUMS` on the Mac. Close USB ROMFS clients before booting.
    Empty SRAM selects `romfs://irix.efs`. For other images, set the
    [boot variables](ip64/bootenv.md) before launching.
 3. At `IRIS console login:` use `user` or `root` and the initial password
-   in `out/macos-efs/accounts/passwords` on the Mac. Run `uname -a` and
+   in `out/macos-efs/accounts/passwords` on the build host. Run `uname -a` and
    `df -k / /var`. Expect `IP64` and a separate RAM filesystem on `/var`.
 4. Run `halt` as root. Wait for `IP64 halted` before switching off.
    `reboot` reloads the current ROM. RESET can leave a writable volume dirty.
@@ -83,8 +83,9 @@ uploaded EFS with the host copy. For login or DHCP problems see
 
 ## Code and tests
 
-Run these commands on the Mac. QEMU tests use `qemu-system-mips64`,
-`mips64-elf-gdb` and `timeout`. The [test harness](Makefile) uses a Malta
+QEMU tests use `qemu-system-mips64`, `timeout` and the toolchain's
+`mips64-elf-gdb`, falling back to `gdb-multiarch`. Set `GDB` to override
+the debugger. The [test harness](Makefile) uses a Malta
 machine with a VR5432. Use [ares](ares/README.md) for the N64 boot path.
 
 | Command | Coverage |

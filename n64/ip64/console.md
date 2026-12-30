@@ -12,12 +12,12 @@ the first open of `tport`, then each terminal has its own login.
 | `/dev/tport` | Randnet-compatible keyboard or USB keyboard in host mode | 40 × 26 at 320×240, 80 × 56 at 640×480 |
 
 Use `user` for normal work and `root` for administration. The first build
-creates `out/macos-efs/accounts/passwords` on the Mac. Rebuilds reuse it
+creates `out/macos-efs/accounts/passwords` on the build host. Rebuilds reuse it
 while the accounts directory exists. Emulator tests use separate accounts.
 
 On a [writable root](romfs.md#checking-the-root-at-boot), run `passwd` locally
 to change your password or `passwd user` as root. The change stays on that
-EFS. The Mac file still lists the initial passwords. IRIX 6.2 uses the first
+EFS. The host file still lists the initial passwords. IRIX 6.2 uses the first
 eight characters.
 
 The [login profile](../efs/multi/profile) sets Ctrl+C for interrupt.

@@ -1,16 +1,20 @@
 # IRIX development images
 
-Run the build on the Mac from the repository root. Each target produces
+Run the build on Linux or macOS from the repository root. Each target produces
 a development ROM and its matching EFS. Use `irix.efs` for hardware.
 `test.efs` contains separate emulator accounts.
 
 ## IRIX 6.5
 
-Start with the [macOS tools](../ido/README.md#inputs). Add `byacc`, `flex`,
-`ed` and `gm4` to `PATH`. Use the standard IDO checkout in
+Start with the [host tools](../ido/README.md#inputs). Use the standard IDO checkout in
 `out/ido-static-recomp/`. The [old_ld build](irix65/startup.mk) needs
 its source and object files. The first build fetches
 [Open64 math sources](irix65/libm.mk) using Git sparse checkout.
+
+The userland linker needs `elf32bsmip`. If the N64 linker lacks it,
+Make builds GNU ld in `out/host/binutils/` from Ubuntu's `binutils-source`
+package. On either host you can set `BINUTILS_ARCHIVE` to a local GNU
+binutils source tarball or `IRIX_LD` to a compatible linker.
 
 All three images use `out/irix-dev65.z64`. The [userland build](irix65/Makefile)
 compiles the [o32 runtime linker](irix65/rld/), libraries and commands from source.

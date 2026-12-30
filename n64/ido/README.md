@@ -1,26 +1,36 @@
-# Build the kernel on macOS
+# Build the kernel on Linux and macOS
 
 ## Inputs
 
-* Use Apple Silicon macOS with Xcode Command Line Tools, Git, curl,
-  flex, bison, GNU Make, pkg-config and libelf. With Homebrew, run
-  `brew install make pkgconf libelf`. The IDO build calls `gmake`.
-* Place the original IRIX 6.5.7m sources under `orig/` with `irix/` and
-  `eoe/` directly below it. Leave this tree unchanged.
-* Install the big-endian MIPS cross-toolchain under `N64_INST`. Check for
-  `bin/mips64-elf-gcc` and the matching binutils. IP64 also needs `pdaxrom/libdragon`
-  (`include/n64.mk` and `mips64-elf/include/font.h`).
-* IP64 uses `pdaxrom/rebsd` for N64 input, USB, disk and RAM compression
-  drivers and `pdaxrom/N64cart` for `fw/romfs`. Use complete checkouts.
-  [IP63](../../hexy/README.md) uses PMAX for board support.
-
-The path defaults below can be overridden in your shell.
+**Ubuntu 24.04+** (x86-64). Install the host tools for both ports.
 
 ```sh
-export N64_INST="$HOME/Library/n64-toolchain"
-export REBSD="$HOME/Work/N64/retrobsd"
-export N64CART="$HOME/Work/N64/N64cart"
+sudo apt install build-essential git curl pkg-config libelf-dev libcrypt-dev \
+    flex bison byacc ed m4 perl python3 xz-utils bzip2 binutils-source
 ```
+
+For QEMU tests add `qemu-system-mips gdb-multiarch gdb`. For a Kit 5.2 ISO
+add `genisoimage` or supply [KIT_ARCHIVE](../dev/USB.md#inputs).
+
+**macOS** (Apple Silicon). Install Xcode Command Line Tools and run
+`brew install make pkgconf libelf byacc python`. For QEMU tests add
+`qemu` and `coreutils` and install `mips64-elf-gdb` with your cross-toolchain.
+
+**Both hosts**. Place the original sources in `orig/irix/` and `orig/eoe/`.
+Install the big-endian `mips64-elf-gcc` toolchain with matching binutils.
+Override any of these paths with environment variables.
+
+| Variable | Default |
+| --- | --- |
+| `N64_INST` | Linux `~/.local/n64_inst`, macOS `~/Library/n64-toolchain` |
+| `LIBDRAGON` | `~/Work/N64/libdragon` (pdaxrom/libdragon) |
+| `REBSD` | `~/Work/N64/retrobsd` (pdaxrom/rebsd) |
+| `N64CART` | `~/Work/N64/N64cart` (pdaxrom/N64cart) |
+| `PMAX` | `../pmax` for [IP63](../../hexy/README.md) |
+
+IP64 needs the ReBSD drivers and N64cart ROMFS sources. If the installed
+SDK lacks `font.h` or its ROM rules predate Expansion Pak support, the build
+uses the libdragon checkout and builds any missing ROM tools under `out/`.
 
 Run `make ido-setup` to fetch and build IDO 7.1 and extract the SGI headers,
 or let the kernel build do it. [tools.mk](tools.mk) pins the revisions and

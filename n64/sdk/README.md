@@ -2,7 +2,7 @@
 
 ## Prepare the cartridge
 
-On the Mac, supply the [6.5 SDK inputs](../dev/README.md#inputs). Run from
+Supply the [6.5 SDK inputs](../dev/README.md#inputs). Run from
 the repository root.
 
 ```sh

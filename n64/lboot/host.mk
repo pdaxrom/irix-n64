@@ -1,11 +1,11 @@
-# Compile the IRIX offline configurator with the Mac's native compiler.
+# Compile the IRIX offline configurator with the host compiler.
 # Use the Indy offline patch first, then adapt only this private source copy.
 LBOOT_DIR := $(D)/lboot
 LBOOT := $(LBOOT_DIR)/lboot
 LBOOT_SRC := orig/irix/cmd/lboot
 LBOOT_C := drivers.c error.c main.c master.c subr.c util.c tune.c elfsym.c admin.c
 LBOOT_INPUT := $(LBOOT_C) lboot.h mkboot.h boothdr.h tune.h mkboot.y xmkboot.l
-HOSTCC ?= cc
+HOSTCC ?= $(CC)
 PKG_CONFIG ?= pkg-config
 FLEX ?= flex
 BISON ?= bison
@@ -18,7 +18,7 @@ lboot: $(LBOOT)
 
 $(LBOOT): $(addprefix $(LBOOT_SRC)/,$(LBOOT_INPUT)) n64/common/lboot.patch \
     n64/lboot/darwin.patch n64/lboot/darwin.h n64/lboot/host.mk $(LBOOT_PATCH)
-	@$(PKG_CONFIG) --exists libelf || { echo 'Install pkgconf and libelf for macOS lboot.' >&2; exit 1; }
+	@$(PKG_CONFIG) --exists libelf || { echo 'lboot requires pkg-config and libelf development headers.' >&2; exit 1; }
 	mkdir -p $(LBOOT_DIR)
 	cp -f $(addprefix $(LBOOT_SRC)/,$(LBOOT_INPUT)) $(LBOOT_DIR)/
 	cd $(LBOOT_DIR) && chmod u+w $(LBOOT_INPUT)

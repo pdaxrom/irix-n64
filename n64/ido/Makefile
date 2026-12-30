@@ -1,9 +1,7 @@
 # Invoke from the project root. All generated kernel files stay in D.
 include n64/ido/tools.mk
-SHELL := /bin/bash
 .DEFAULT_GOAL := kernel
 .DELETE_ON_ERROR:
-N64_INST ?= $(HOME)/Library/n64-toolchain
 M := $(N64_INST)/bin/mips64-elf-
 CART_POLL ?= 0
 CART_USB ?= $(if $(filter 1,$(CART_POLL)),0,1)
@@ -164,7 +162,7 @@ ifeq ($(IDO_TARGET),IP64)
 $(D)/obj/vardisk.o $(D)/obj/swapalloc.o: EXTRA += -DIP64_ZRAM_KB=$(ZRAM_KB)
 $(D)/obj/vardisk.o $(D)/obj/swapalloc.o: $(D)/varsize
 endif
-$(D)/obj/video.o: EXTRA = -I$(N64_INST)/mips64-elf/include
+$(D)/obj/video.o: EXTRA = -I$(dir $(FONT))
 $(call obj,$(MASTER)): EXTRA = -DDEFAULTSEMAMETER=1 -DNOPROBE
 $(call obj,$(filter $(K)/bsd/%,$(FILES))): EXTRA = -I$(K)/bsd -signed
 
@@ -204,7 +202,7 @@ ifeq ($(IDO_TARGET),IP64)
 $(D)/obj/vardisk.o: n64/ip64/var-extra.h
 endif
 endif
-$(D)/obj/video.o: $(N64_INST)/mips64-elf/include/font.h
+$(D)/obj/video.o: $(FONT)
 
 include n64/lboot/modules.mk
 

@@ -117,7 +117,7 @@ for item in "orig/irix/kern sys ksys" "orig/irix/kern/bsd ." "orig/eoe/include .
     set -- $$item; src=$$1; shift; \
     (cd "$(CURDIR)/$$src"; find "$$@" -type f \( -name '*.h' -o -name '*.i' -o -name '*.s' \) -print >"$$dest/headers"); \
     tar -cf "$$dest/headers.tar" -C "$(CURDIR)/$$src" -T "$$dest/headers"; \
-    tar -xkf "$$dest/headers.tar" -C usr/include; \
+    tar $(if $(filter Linux,$(HOST_OS)),--skip-old-files,-k) -xf "$$dest/headers.tar" -C usr/include; \
 done; \
 rm -f "$$dest/headers" "$$dest/headers.tar"; \
 $(usb_fixture)

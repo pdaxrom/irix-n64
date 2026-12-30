@@ -69,8 +69,8 @@ $(COMPUTED)/.tools: $(addprefix $(CS)/computed_include/,matrix.c make_table.c mb
 $(ICONV)/.generated: $(COMPUTED)/.tools $(M4) $(addprefix $(CS)/iconv/,nonshrsyms.syms nonshrtab.c mbwc_wrap.s)
 	@mkdir -p $(@D)
 	cp -f $(filter-out $<,$^) $(@D)
-	cd $(@D) && gm4 -B65536 -D__date__=IRIX iconv_top_src.m4 > iconv.c && \
-	    gm4 -B65536 -D__date__=IRIX stdlib_top_src.m4 > stdlib.c && \
+	cd $(@D) && $(GM4) -B65536 -D__date__=IRIX iconv_top_src.m4 > iconv.c && \
+	    $(GM4) -B65536 -D__date__=IRIX stdlib_top_src.m4 > stdlib.c && \
 	    cat nonshrsyms.syms stdlib.syms iconv.syms > symtab.syms && \
 	    ../computed_include/make_table symtab.syms symtab.h && touch .generated
 $(addprefix $(ICONV)/,iconv.c stdlib.c nonshrtab.c mbwc_wrap.s): $(ICONV)/.generated

@@ -1,6 +1,26 @@
 --- a/maketerm.ed
 +++ b/maketerm.ed
-@@ -313,22 +313,22 @@
+@@ -235,17 +235,16 @@
+ g/^	./s/^	/	_/
+ w term.h.new
+ e boolvals
+-.kb
+ .r numvals
+-.kn
+ 1,$v/^	/d
+ 1,$s/^	//
+ 1,$s/	[^	].*/	/
+ 1,$s/,/ /
++1;/^Sentinel;/kb
++'b+1,$s/.*/#define &	CURN _&/
+ 1,'bs/.*/#define &	CURB _&/
+-'b+1,'ns/.*/#define &	CURN _&/
+ 1,$g/;/d
+ w term.h.new2
+ e strvals
+ 1,$v/^	/d
+ 1,$s/^	//
+@@ -313,22 +312,22 @@
  1;/^#define auto_left_margin/,/^#define xon_xoff/s/CURB.*/CUR _b/
  1;/^#define auto_left_margin/,/^#define xon_xoff/w tmp.term.h
  1;/^#define auto_left_margin/,/^#define xon_xoff/d
