@@ -6,7 +6,9 @@
 #undef main
 
 #define NB (1u << 21)
-#if defined(P20_POWER)
+#if defined(P20_INETD)
+#define STAGE 652288u
+#elif defined(P20_POWER)
 #define STAGE 648192u
 #elif defined(P20_HXD1)
 #define STAGE 644096u
@@ -164,10 +166,14 @@ int main(int argc, char **argv)
         read_at(buf,sizeof buf,off);
         store(buf,sizeof buf,off);
     }
+#ifdef P20_INETD
+    relocate("/etc/init.d/network",old,source);
+#else
     relocate("/unix",old,source);
 #ifndef P20_POWER
     relocate("/sbin/hxcheck",old,source);
     relocate("/usr/include/sys/hx.h",old,source);
+#endif
 #endif
     unsigned free_blocks=0;
     for (size_t i=0;i<sizeof map;++i) {

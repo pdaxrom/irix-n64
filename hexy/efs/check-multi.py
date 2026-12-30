@@ -28,7 +28,7 @@ removed.update(f"/dev/{kind}{i}" for kind in ("joypad", "mouse", "kbd") for i in
 added = {"/dev/fb0", "/dev/audio", "/dev/hxctl", "/sbin/hxcheck", "/usr/bin/hxcheck",
          "/usr/include/sys/hx.h", "/sdk/ip63-build"}
 changed = {"/unix", "/sbin/hinv", "/dev/kbd0", "/dev/mouse0",
-           "/etc/config/netif.options", "/etc/init.d/network"}
+           "/etc/config/netif.options"}
 check(old.keys() - new.keys() == removed, ("removed", sorted(old.keys() - new.keys())))
 check(new.keys() - old.keys() == added, ("added", sorted(new.keys() - old.keys())))
 check(new["/unix"][:3] == ("---755", "0", "0"), "IP63 kernel permissions")
@@ -40,7 +40,17 @@ for path in ("/etc/inittab", "/sbin/getty", "/sbin/suattr", "/usr/lib/iaf",
              "/etc/shadow", "/etc/passwd", "/etc/group"):
     check(path in old and path in new, path)
 check(b"if1name=te0\n" in read(multi, "/etc/config/netif.options"), "DHCP")
-check(b"/usr/etc/inetd" not in read(multi, "/etc/init.d/network"), "remote login")
+check(any(line.startswith(b"in:23:wait:/sbin/sh /etc/init.d/network start ")
+          for line in read(multi, "/etc/inittab").splitlines()), "multi-user network startup")
+check(read(multi, "/etc/init.d/network").count(b"exec /usr/etc/inetd") == 1, "inetd startup")
+services = [line.split() for line in read(multi, "/etc/inetd.conf").splitlines()]
+for name in (b"telnet", b"ftp"):
+    daemon = name + b"d"
+    entry = [name, b"stream", b"tcp", b"nowait", b"root", b"/usr/etc/" + daemon, daemon]
+    check([line[:7] for line in services if line[:1] == [name]] == [entry], name)
+for binary in ("inetd", "telnetd", "ftpd"):
+    path = "/usr/etc/" + binary
+    check(new[path][:2] == ("---755", "0"), path)
 with multi.open("rb") as image:
     check(hashlib.file_digest(image, "sha256").hexdigest() ==
           (target / "root.sha256").read_text().split()[0], "root checksum")

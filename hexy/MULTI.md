@@ -4,7 +4,7 @@
 За запуск отвечает его [профиль multi-user](../n64/efs/multi/inittab) вместе
 с правилами для полного SDK и [управления питанием](../n64/efs/inittab.power).
 Сборщик IP63 переносит из образа весь `/etc/inittab` без правок. На карте
-в p20 установлена [версия 12290018](TANG.md). Предыдущий образ single-user
+в p20 установлена [версия 12292043 со штатным inetd](TANG.md). Предыдущий образ single-user
 [12280958](../out/ip63/tang11/release2/root.efs) сохранён на Mac.
 
 ## Что было потеряно при переносе
@@ -38,7 +38,7 @@ PS/2 не направляет символы на UART, в том числе в
 | Корень EFS | [Общие проверки](../n64/common/rootcheck.h), [raw-интерфейс для fsck](../n64/common/raw-root.h), `biophysio`, EFS, VFS и hwgraph IRIX | [sd.c](ip63/sd.c) и [spi.c](ip63/spi.c) используют разметку и SD-код PMAX. Запись на SD и переход к записи через remount запрещены |
 | Временные файлы | [Разреженный диск N64](../n64/common/vardisk.h), [форматирование и монтирование EFS](../n64/ip64/board.patch) | 2048 КиБ RAM, страницы по требованию, `/var/adm` и `/var/tmp`. Физический swap не активируется |
 | Аудио | [KDSP](../n64/ip64/kdsp.c), [Audio Library и mixer](../n64/dev/irix65/audio.mk), [опрос микшера для hinv](../n64/user/aiinfo.c) | [Адаптер PCM](ip63/hxkdsp.h) преобразует стерео S16 BE в LE, учитывает пакеты по 16 кадров и счётчик воспроизведения. Прямой клиент `/dev/audio` и KDSP исключают друг друга |
-| Сеть | [ether.c](../orig/irix/kern/bsd/misc/ether.c), mbuf, ifnet и протоколы IRIX, [netstart](../n64/efs/netstart), Proclaim из SDK | [RMII и MDIO](ip63/hxnet.c) для 10/100 Мбит/с. DHCP на `te0`. Loopback и PTY сохранены, запуск inetd отключён |
+| Сеть | [ether.c](../orig/irix/kern/bsd/misc/ether.c), mbuf, ifnet и протоколы IRIX, [netstart](../n64/efs/netstart), Proclaim из SDK | [RMII и MDIO](ip63/hxnet.c) для 10/100 Мбит/с. DHCP на `te0`. Loopback и PTY сохранены. Штатный `inetd` запускает `telnetd` и `ftpd` по запросу |
 | Инвентаризация | hwgraph, `device_inventory_add`, `add_to_inventory`, `syssgi`, `scaninvent`, фильтры [hinv IRIX](../orig/irix/cmd/hinv/hinv.c) | Локальный [форматтер](user/display.h) для типов оборудования HexyCore. Кадровый буфер регистрируется один раз на `fb0`. Консоль `tport` не добавляет дубликат |
 | Сборка | [IDO](../n64/ido/Makefile), [lboot](../n64/lboot/modules.mk), [сборка программ 6.5](../n64/dev/irix65/Makefile), mkfs_efs и efscat из дерева N64 | Отдельный каталог результата, [описание платы](ido/board.mk), [аудит MIPS II](tests/audit.py), адаптация элементов SGI к O32 BE и доступным инструкциям |
 
@@ -62,7 +62,14 @@ gmake -j5 ip63-check-multi ip63-audit ip63-host-test
 учётных данных не копируются в дерево проекта. Образ и временный ELF
 содержат системную базу учётных записей и предназначены для локального стенда.
 
-Сравнение с N64 дало один и тот же набор отличий для
+В [актуальном образе p20](../out/ip63/tang11/inetd-sd/root.efs) с SDK
+побайтно совпадают 10 688 файлов и ссылок, включая `/etc/init.d/network`.
+На уровнях 2 и 3 `init` запускает этот сценарий, а тот запускает `inetd`.
+Отличаются только `/unix`, `/sbin/hinv`, ссылки `/dev/kbd0` и `/dev/mouse0`
+и выбор `te0` в `/etc/config/netif.options`. Telnet и FTP передают пароли
+открытым текстом. Для стенда используйте доверенную изолированную сеть.
+
+В прежних версиях сравнение с N64 дало один и тот же набор отличий для
 [12281534](../out/ip63/tang11/multi/diff.log),
 [12281614](../out/ip63/tang11/multi/diff2.log) и
 [12281624](../out/ip63/tang11/multi/diff3.log).

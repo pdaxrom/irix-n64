@@ -1,7 +1,10 @@
 /* Pinned release transitions. All addresses are relative to p20.
  * The data and indirect table precede the inode switches.
  * No on-card copies, no writes to existing file contents. */
-#if defined(P20_POWER)
+#if defined(P20_INETD)
+#define VERSION "12292043 inetd"
+#define CHANGED 5u
+#elif defined(P20_POWER)
 #define VERSION "12292043"
 #define CHANGED 3521u
 #elif defined(P20_HXD1)
@@ -12,7 +15,10 @@
 #define CHANGED 3566u
 #endif
 static const struct { unsigned at,n; } changes[] = {
-#if defined(P20_POWER)
+#if defined(P20_INETD)
+    /* Reserve new blocks before publishing the inode, then free old blocks. */
+    {652288,2}, {161,1}, {525,1}, {3,1}
+#elif defined(P20_POWER)
     {648192,3547}, {515,1}, {159,3}, {1,1}
 #elif defined(P20_HXD1)
     {644096,3601}, {339784,1}, {678937,1}, {515,1}, {158,3}, {1,1}
@@ -68,7 +74,12 @@ int main(int argc,char **argv)
         fail("expected --plan or --apply-p20");
     if (BLOCKS*512!=BYTES || ROOT_START!=4196352 || ROOT_END!=6293504 ||
         GROUP!=8 || HG_SD_MAX_CLEAR!=128) fail("card geometry");
-#if defined(P20_POWER)
+#if defined(P20_INETD)
+    const char *path="out/ip63/tang11/power-sd/root.efs";
+    const char *digest="58f8808cc767da828c520be1411b16c4c342bf547e6770307a7bb7070e68d467";
+    const unsigned char *target=image("out/ip63/tang11/inetd-sd/root.efs",
+        "9b8d22d287fd7a3705069480f6432b1353e71d70ed3c695ea9feec9f825ef3e0");
+#elif defined(P20_POWER)
     const char *path="out/ip63/tang11/dma-sd/root.efs";
     const char *digest="711b3dfb096b16d72e2da493653ef02743dd5ce738ab94a87003afb3a01f9cdb";
     const unsigned char *target=image("out/ip63/tang11/power-sd/root.efs",
@@ -95,7 +106,10 @@ int main(int argc,char **argv)
     int tcp=open_transport(port,3000000);
     if (command(HG_INFO,0,NULL,0,5)!=HG_SD_INSTALL_ID) fail("installer identity");
     verify(0,4169,old);
-#if defined(P20_POWER)
+#if defined(P20_INETD)
+    verify(4209,2,old);  /* Original /etc/init.d/network. */
+    verify(648192,3547,old);
+#elif defined(P20_POWER)
     verify(644096,3601,old);
 #elif defined(P20_HXD1)
     verify(640000,3589,old);

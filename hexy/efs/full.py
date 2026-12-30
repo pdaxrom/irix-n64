@@ -87,12 +87,6 @@ def stage(item):
     if args.multi and path == "/etc/config/netif.options":
         check(payload.count(b"if1name=usbn0\n") == 1, path)
         payload = payload.replace(b"if1name=usbn0\n", b"if1name=te0\n")
-    if args.multi and path == "/etc/init.d/network":
-        # Keep the stock loopback and PTY setup. No remote login on the LAN.
-        start = [s for s in payload.splitlines(True) if b"exec /usr/etc/inetd" in s]
-        check(len(start) == 1, path)
-        payload = payload.replace(start[0], b"    exit 0\n")
-        check(b"/usr/etc/inetd" not in payload, path)
     filename = f"file{index:05}"
     (tmp / filename).write_bytes(payload)
     arch = ""

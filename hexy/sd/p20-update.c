@@ -1,6 +1,7 @@
 /* One-card transition from release2 to 12281624, with P20_TE0 to
  * the staged 12290018 image, with P20_HXD1 from 12290018 to 12291505,
- * or with P20_POWER for the /unix-only update to 12292043.
+ * with P20_POWER for the /unix-only update to 12292043, or with
+ * P20_INETD for the stock network script on that same kernel.
  * Read-only dry run unless --apply-p20 was explicitly selected. */
 #define main upstream_main
 #include "uart-boot.c"
@@ -29,9 +30,9 @@ static unsigned char *image(const char *path, const char *sha)
     return p;
 }
 
-#if defined(P20_TE0) + defined(P20_HXD1) + defined(P20_POWER) > 1
+#if defined(P20_TE0) + defined(P20_HXD1) + defined(P20_POWER) + defined(P20_INETD) > 1
 #error Choose only one p20 transition
-#elif defined(P20_TE0) || defined(P20_HXD1) || defined(P20_POWER)
+#elif defined(P20_TE0) || defined(P20_HXD1) || defined(P20_POWER) || defined(P20_INETD)
 #include "p20-te0.inc"
 #else
 static const uint32_t offsets[] = {COPY_OFFSETS};
