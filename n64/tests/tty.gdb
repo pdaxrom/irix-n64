@@ -1,5 +1,6 @@
 # Feed bytes through cart registers only when the target calls
 # read(0). A foreground cat receives the interrupt and EOF tests.
+# Mode 7 injects one IRQ per line. Keep each line within 64 bytes including CR.
 set $line="discard\025echo IP64-X\bY\r" \
     "ls\recho LS-$?\r" \
     "/sbin/cat /sbin/echo > /var/example\r" \
@@ -11,7 +12,7 @@ set $line="discard\025echo IP64-X\bY\r" \
     "/sbin/stty icanon echo eof '^D'\r" \
     "/sbin/cat\r\003echo SIGNAL-$?\r" \
     "/sbin/cat\r\004echo EOF-$?\r" \
-    "/sbin/cat /etc/inittab | /sbin/grep init | /sbin/wc -l\r" \
+    "/sbin/cat /etc/inittab|/sbin/grep :initdefault:|/sbin/wc -l\r" \
     "/sbin/expr 40 + 2\r" \
     "/sbin/uname -a\r" \
     "/sbin/ls -1 /sbin\r" \
