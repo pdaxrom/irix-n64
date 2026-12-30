@@ -31,7 +31,7 @@ use [make rootfs65](n64/dev/README.md#irix-65).
 
 ### IP63
 
-Place PMAX in `../pmax` or set `PMAX` to its source directory. Prepare the
+Place the HexyCore sources in `../pmax` or set `PMAX` to their directory. Prepare the
 [full SDK inputs](n64/dev/USB.md#inputs). Build the SDK once, then rerun
 `ip63-check-multi` after kernel changes.
 
@@ -41,6 +41,8 @@ make -j6 ip63-check-multi
 ```
 
 `out/ip63/multi/root.efs` is the 1 GiB partition image for the Dock.
+Use [RAM rescue](hexy/rescue/README.md) to update an existing EFS over
+Ethernet. [Boot with `rootrw=1`](hexy/TANG.md#загрузка) for a writable root.
 `make ip63` alone produces a small test image with a passwordless root account.
 
 ### Login

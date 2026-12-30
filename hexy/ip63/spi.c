@@ -11,6 +11,9 @@ static struct sd_card card;
 unsigned ip63_capacity(void) { return card.sectors; }
 static struct mysd_table partitions;
 static unsigned start, blocks;
+#ifdef HEXY_SD_INSTALL
+static int writable;
+#endif
 uint32_t sd_ticks(void) { return UART[3]; }
 void sd_select(int selected) { SPI[0] = selected ? 0 : 1; }
 #define SPI_TX(b) (SPI[1] = (b))
@@ -89,6 +92,9 @@ int ip63_disk(unsigned part)
 {
     unsigned char sector[512];
     struct myfpga_sd_partition *p;
+#ifdef HEXY_SD_INSTALL
+    writable = 0;
+#endif
     if (!part || part >= MYSD_MAXPART || SPI[3] != 0x53504931u) return -1;
     SPI[0] = 0x101;
     SPI[2] = MYFPGA_SD_INIT_DIV(HEXY_CPU_HZ);
@@ -107,6 +113,10 @@ int ip63_disk(unsigned part)
         p->sectors > 0x7fffffff) return -5;
     start = p->start;
     blocks = p->sectors;
+#ifdef HEXY_SD_INSTALL
+    writable = card.block_addressed && !(card.csd[14] & 0x30) &&
+               blocks <= ~0u - start;
+#endif
     return blocks;
 }
 int ip63_disk_read(unsigned sector, unsigned char *dst, unsigned len)
@@ -121,3 +131,33 @@ int ip63_disk_read(unsigned sector, unsigned char *dst, unsigned len)
     }
     return 0;
 }
+
+#ifdef HEXY_SD_INSTALL
+int ip63_disk_writable(void) { return writable; }
+
+/* All callers pass partition-relative sectors. Never retry a partially
+ * completed CMD25 as a fresh write or extend it across the next EBR. */
+int ip63_disk_write(unsigned sector, const unsigned char *src, unsigned len)
+{
+    unsigned count = len / 512;
+    if (!writable) return SD_PROTECTED;
+    if (!count || len % 512 || sector >= blocks || count > blocks - sector)
+        return SD_RANGE;
+    while (count) {
+        unsigned n = count > 32 ? 32 : count, written = 0;
+        int e = n > 1 ? sd_write_sectors(&card, start + sector, src, n, &written)
+                      : SD_UNSUPPORTED;
+        if (e == SD_UNSUPPORTED && !written) {
+            for (unsigned i = 0; i < n; ++i) {
+                e = sd_write_sector(&card, start + sector + i, src + i*512);
+                if (e) break;
+            }
+        } else if (!e && written != n) return SD_WRITE_ERROR;
+        if (e) return e;
+        sector += n;
+        src += n * 512;
+        count -= n;
+    }
+    return SD_OK;
+}
+#endif

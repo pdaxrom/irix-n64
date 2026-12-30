@@ -24,15 +24,18 @@ $(D)/obj/diag-early.o: hexy/early.c $(D)/.stage
 $(D)/out/early.elf: $(D)/obj/diagnostic.o $(D)/obj/diag-early.o $(LINK_SCRIPT)
 	$(M)ld -EB -m elf32ebmip -G 8 -s -T $(LINK_SCRIPT) -o $@ $(filter %.o,$^)
 
-BOARD_EXTRA := $(D)/arith.o $(D)/spi.o
+BOARD_EXTRA := $(D)/arith.o $(D)/spi.o $(D)/sd-burst.o
 IP63_CC = $(M)gcc -EB -mips2 -mabi=32 -mfp32 -G0 -fno-pic -mno-abicalls -ffreestanding -O2 -Wall -Werror
 $(D)/arith.o: hexy/ip63/arith.c
 	$(IP63_CC) -c $< -o $@
 $(D)/spi.o: hexy/ip63/spi.c hexy/ip63/spi-byte.h $(PMAX)/firmware/tang-boot/sd.c $(PMAX)/firmware/tang-boot/sd.h $(PMAX)/bios/myfpga_partitions.c $(PMAX)/bios/myfpga_partitions.h hexy/ido/board.mk
-	$(IP63_CC) -ffunction-sections -I$(PMAX)/firmware/tang-boot -I$(PMAX)/bios -c $< -o $@.all
-	# Keep only the read-only SD path from the shared firmware.
+	$(IP63_CC) -DHEXY_SD_INSTALL -ffunction-sections -I$(PMAX)/firmware/tang-boot -I$(PMAX)/bios -c $< -o $@.all
 	$(M)ld -EB -m elf32ebmip -r --gc-sections -u ip63_disk -u ip63_disk_read \
-	    -u ip63_capacity -u ip63_sd_retries -u ip63_sd_late -u sd_ticks -o $@ $@.all
+	    -u ip63_disk_write -u ip63_disk_writable -u ip63_capacity \
+	    -u ip63_sd_retries -u ip63_sd_late -u sd_ticks -o $@ $@.all
+$(D)/sd-burst.o: $(PMAX)/firmware/sd_install_burst.c $(PMAX)/firmware/tang-boot/sd.h
+	$(IP63_CC) -DHEXY_SD_INSTALL -c $< -o $@
+$(D)/obj/sd.o: n64/common/raw-root.h n64/ip64/diskio.h
 
 # The direct Verilator fixture supplies zeroed RAM. The normal BIOS image
 # still executes the full IRIX low-memory initialization.

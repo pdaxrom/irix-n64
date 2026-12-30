@@ -9,7 +9,7 @@
 
 Подготовьте [инструменты сборки ядра](../n64/ido/README.md#inputs)
 и [программ IRIX 6.5](../n64/dev/README.md#irix-65), Python 3.11+
-и исходники PMAX в `../pmax`. Для другого пути задайте `export PMAX=/path/to/pmax`.
+и исходники HexyCore в `../pmax`. Для другого пути задайте `export PMAX=/path/to/HexyCore`.
 Выполняйте команды из корня репозитория.
 
 1. Соберите [полный SDK](../n64/dev/USB.md#inputs) командой `make -j6 usb-rootfs65`.
@@ -19,14 +19,14 @@
 
 ```sh
 make -j6 ip63-check-multi
-(cd out/ip63/multi && shasum -a 256 -c root.sha256)
 ```
 
 Результат — `out/ip63/multi/root.efs`, образ раздела EFS на 1 ГиБ.
 [Сборщик](efs/full.py) берёт из SDK программы, учётные записи и запуск служб,
 подставляет ядро IP63, устройства и `te0`. [Проверка](efs/check-multi.py)
 сверяет также права, ссылки, `/unix` и конфигурацию `inetd`.
-Сборка не обращается к плате.
+Сборка не обращается к плате. Чтобы обновить раздел в самой плате,
+используйте [rescue в ОЗУ](rescue/README.md).
 
 ## Работа с ядром
 
@@ -36,6 +36,8 @@ make -j6 ip63-check-multi
 | `make ip63-kernel` | ELF с символами `out/ip63/out/unix.ip63` и карта `out/ip63/kernel.map` |
 | `make ip63-check` | Минимальная EFS, тесты хоста, проверка ABI, инструкций и содержимого образа |
 | `make ip63-multi` | Полный образ из готового SDK без дополнительного сравнения |
+| `make ip63-rescue` | [Загрузка в ОЗУ и обновление EFS по сети](rescue/README.md) |
+| `make ip63-rescue-test` | Проверка передачи и обратных подтверждений без платы |
 
 `make ip63` собирает **тестовую** `out/ip63/root.efs` на 16 МиБ с `/unix`
 из `out/ip63/out/unix.sd`. В ней у root пустой пароль. Используйте её только
@@ -51,7 +53,7 @@ make -j6 ip63-check-multi
 
 | Интерфейс | Реализация |
 | --- | --- |
-| SD и корень EFS только для чтения | [sd.c](ip63/sd.c), [spi.c](ip63/spi.c) |
+| SD и корень EFS, запись при `rootrw=1` | [sd.c](ip63/sd.c), [spi.c](ip63/spi.c) |
 | UART и экранный терминал | [STREAMS](../n64/common/ipcu.h), [uart.c](ip63/uart.c) |
 | `/dev/fb0`, курсор и Blitter | [hxfb.c](ip63/hxfb.c) |
 | `/dev/kbd0` и `/dev/mouse0`, события PS/2 | [hxinput.c](ip63/hxinput.c) |
@@ -65,19 +67,19 @@ make -j6 ip63-check-multi
 
 `make ip63-bundle-peripherals` создаёт `out/ip63/peripherals.tgz`
 с минимальной EFS. Распакуйте его в пустой каталог на Linux с Verilator,
-g++, GNU Make, mtools и Python. Укажите абсолютные пути к PMAX и сборке RTL.
-Соберите в PMAX `make sim` и `make -C bios both`. По умолчанию тест берёт
+g++, GNU Make, mtools и Python. Укажите абсолютные пути к HexyCore и сборке RTL.
+В каталоге HexyCore выполните `make sim` и `make -C bios both`. По умолчанию тест берёт
 ПЗУ из `$WORKSPACE/build/tang-dock/firmware/monitor.hex` и BE BIOS из
-`$PMAX/build/bios/HEXYBE.BIN`. Если при сборке PMAX задан `OUT`, передайте
+`$PMAX/build/bios/HEXYBE.BIN`. Если при сборке HexyCore задан `OUT`, передайте
 этот каталог через `TANG_OUT`.
 Если заголовки Verilator лежат вне `~/Work/FPGA/toolchains/tang-sim/usr/share/verilator/include`,
 задайте `VERILATOR_INCLUDE`.
 При подготовке карты и перед запуском [проверка](tests/image.py) побайтно
-сравнивает BIOS на карте с текущим `HEXYBE.BIN` из PMAX. После пересборки
+сравнивает BIOS на карте с текущим `HEXYBE.BIN` из HexyCore. После пересборки
 BIOS повторите `bash run.sh prepare`.
 
 ```sh
-export PMAX=/path/to/pmax
+export PMAX=/path/to/HexyCore
 export WORKSPACE=/path/to/rtl
 bash run.sh prepare
 bash run.sh mixed

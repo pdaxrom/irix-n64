@@ -1,11 +1,13 @@
-"""Add a volatile IRIX launch stub to a copy of the test ELF for PMAX HG."""
+"""Add the volatile IRIX launch stub for the HexyCore HG monitor."""
 from pathlib import Path
 import argparse
 import struct
 w = lambda *values: struct.pack(">"+len(values)*"I", *values)
 parser = argparse.ArgumentParser()
 parser.add_argument("elf", type=Path)
-parser.add_argument("--multi", action="store_true")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--multi", action="store_true")
+mode.add_argument("--rescue", action="store_true")
 args = parser.parse_args()
 src = args.elf
 image = bytearray(src.read_bytes())
@@ -15,10 +17,12 @@ if struct.unpack_from('>HH',image,42)!=(32,1) or any(image[84:116]):
     raise ValueError("expected one header with padding")
 # HG sets bootinfo, BEV and clears BSS. The stub supplies the BIOS argv and envp.
 base=0x80f00000
+if 0x80020000 + struct.unpack_from(">I",image,72)[0] > base:
+    raise ValueError("kernel overlaps HG entry stub")
 code = w(0x3c0880f0, 0x25050100, 0x25060108, 0x24040001, 0x00003821,
          0x3c088002, 0x01000008, 0x00000000)
 stub=code.ljust(256,b'\0')+w(base+0x120,0,base+0x130,base+0x140,base+0x150 if args.multi else 0,0)
-stub=stub.ljust(0x120,b'\0')+b'sd0p20:/unix\0'
+stub=stub.ljust(0x120,b'\0')+(b'ram:/unix\0' if args.rescue else b'sd0p20:/unix\0')
 stub=stub.ljust(0x130,b'\0')+b'kernname=/unix\0'
 stub=stub.ljust(0x140,b'\0')+(b'initstate=2\0' if args.multi else b'initstate=s\0')
 if args.multi:

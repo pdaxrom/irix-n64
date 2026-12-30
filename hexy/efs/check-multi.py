@@ -37,9 +37,12 @@ for path in ("/etc/inittab", "/sbin/getty", "/sbin/suattr", "/usr/lib/iaf",
              "/lib/iaf/scheme", "/sbin/login",
              "/dev/ttyd1", "/dev/tport", "/usr/etc/proclaim", "/dev/hdsp",
              "/sbin/mixer", "/usr/lib/libaudio.so.1", "/etc/bcheckrc", "/sbin/fsck_efs",
+             "/sbin/fsck", "/sbin/sgikopt", "/sbin/uadmin",
              "/etc/shadow", "/etc/passwd", "/etc/group"):
     check(path in old and path in new, path)
 check(b"if1name=te0\n" in read(multi, "/etc/config/netif.options"), "DHCP")
+check(b"fs::sysinit:/sbin/sh /etc/bcheckrc " in read(multi, "/etc/inittab"), "root check")
+check(b"/sbin/uadmin 4 0" in read(multi, "/etc/bcheckrc"), "root remount")
 check(any(line.startswith(b"in:23:wait:/sbin/sh /etc/init.d/network start ")
           for line in read(multi, "/etc/inittab").splitlines()), "multi-user network startup")
 check(read(multi, "/etc/init.d/network").count(b"exec /usr/etc/inetd") == 1, "inetd startup")

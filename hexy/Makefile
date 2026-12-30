@@ -60,6 +60,20 @@ IP63_USER_FILES = $(shell awk '$$5 ~ /^out\/(dev\/irix65|ip63\/bin)\// {print $$
 ip63-userland:
 	$(MAKE) -f hexy/ido/user.mk $(IP63_USER_FILES)
 
+# Standalone recovery system. No SDK image, SD access or UART is needed.
+.PHONY: ip63-rescue
+ip63-rescue: ip63-kernel ip63-userland mkfs_efs out/proclaim-src/.stage
+	$(MAKE) -f hexy/ido/user.mk out/ip63/bin/hxupdate $(addprefix out/dev/irix65/bin/,uadmin dd chmod cksum)
+	$(MAKE) -f n64/user/Makefile USER65=out/dev/irix65 route proclaim
+	$(MAKE) -f hexy/rescue/rescue.mk rescue
+
+.PHONY: ip63-rescue-test
+ip63-rescue-test: out/ip63/test-rescue
+	python3 -B hexy/rescue/test.py $<
+out/ip63/test-rescue: hexy/rescue/test-client.c hexy/rescue/update.c hexy/rescue/io.h
+	@mkdir -p $(@D)
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror $< -o $@
+
 ip63-early-efs: ip63-early mkfs_efs
 	@set -e; tmp=$$(mktemp -d out/ip63/efs.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	 SOURCE_DATE_EPOCH=946684800 $(MKFS_EFS) -q "$$tmp/early" 32768 512 1 32 511 1 1 hexy/efs/early.proto; \

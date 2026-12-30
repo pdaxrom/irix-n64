@@ -5,6 +5,9 @@ extern const struct { unsigned count; struct run runs[]; } ram_root;
 extern int __real_ip63_disk_read(unsigned, unsigned char *, unsigned);
 #define RAM 0x80000000u
 #define SECTORS (1u << 21)
+int ip63_disk_writable(void) { return 0; }
+int ip63_disk_write(unsigned block, const unsigned char *src, unsigned bytes) { return -1; }
+
 int __wrap_ip63_disk_read(unsigned block, unsigned char *dst, unsigned bytes)
 {
     unsigned lo = 0, hi = ram_root.count;

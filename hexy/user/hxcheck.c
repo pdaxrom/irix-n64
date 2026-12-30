@@ -5,6 +5,7 @@
 #include <sys/syssgi.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/socket.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -54,12 +55,15 @@ static void filesystem(void)
 {
     int f;
     char data[4];
-    CHECK(open("/hx-test", O_CREAT | O_WRONLY, 0600) < 0 && errno == EROFS);
+    struct statvfs root;
+    CHECK(statvfs("/", &root) == 0);
+    if (root.f_flag & ST_RDONLY)
+        CHECK(open("/hx-test", O_CREAT | O_EXCL | O_WRONLY, 0600) < 0 && errno == EROFS);
     f = device("/var/hx-test", O_RDWR | O_CREAT);
     CHECK(write(f, "IRIX", 4) == 4 && lseek(f, 0, SEEK_SET) == 0);
     CHECK(read(f, data, 4) == 4 && !memcmp(data, "IRIX", 4));
     close(f);
-    puts("HX EROFS RAM PASS");
+    puts((root.f_flag & ST_RDONLY) ? "HX EROFS RAM PASS" : "HX RW RAM PASS");
 }
 static void status(void)
 {

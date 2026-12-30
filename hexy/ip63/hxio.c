@@ -1,5 +1,9 @@
 /* IP63 on-board character devices. Identity comes from hwgraph. */
 #include "hxkern.h"
+#ifdef IP63_RESCUE
+#include "../rescue/io.h"
+extern int rescue_ioctl(int, void *, int, cred_t *);
+#endif
 int hxdevflag;
 unsigned char hx_busy[NPORT];
 static dev_t port[NPORT];
@@ -118,6 +122,10 @@ int hxwrite(dev_t d, uio_t *u, cred_t *c)
 int hxioctl(dev_t d, int cmd, void *a, int flags, cred_t *c, int *rv)
 {
     int i = indexof(d);
+#ifdef IP63_RESCUE
+    if (i == CTL && (cmd == RES_PROBE || cmd == RES_CHECK || cmd == RES_APPLY))
+        return rescue_ioctl(cmd, a, flags, c);
+#endif
     if (i == CTL && cmd == HX_STATS) {
         extern unsigned ip63_uart_irqs, ip63_compare_irqs;
         hx_net_account();

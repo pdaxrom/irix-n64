@@ -1,4 +1,6 @@
 /* IP63 has a single board and no SCSI controller. Report attached objects. */
+#include <sys/statvfs.h>
+
 static int display_item(inventory_t *p, void *arg)
 {
     int t = p->inv_type, v = p->inv_state, unit = p->inv_unit;
@@ -34,8 +36,13 @@ static int display_item(inventory_t *p, void *arg)
     case INV_DISK:
         if (t == HX_SD) {
             printf("SD disk sd%d: %u sectors\n", unit, (unsigned)v);
-            if (verbose)
-                printf("    Root sd%dp%d, EFS read-only\n", unit, p->inv_controller);
+            if (verbose) {
+                struct statvfs root;
+                const char *mode = "";
+                if (statvfs("/", &root) == 0)
+                    mode = root.f_flag & ST_RDONLY ? " read-only" : " read-write";
+                printf("    Root sd%dp%d, EFS%s\n", unit, p->inv_controller, mode);
+            }
         }
         break;
     case INV_GRAPHICS:

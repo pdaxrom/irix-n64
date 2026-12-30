@@ -5,6 +5,13 @@ $(T)/su: $(B)/su/su.o $(B)/libcmd/src/deflt.o $(B)/libiaf/src/ia.o $(LIB)/libcry
 # Keep the IP63 commands separate from the IP64 SDK tools.
 HXBIN := out/ip63/bin
 HXOBJ := out/ip63/user
+$(HXOBJ)/hxupdate.o: hexy/rescue/update.c hexy/rescue/io.h | setup
+	@mkdir -p $(@D)
+	$(ICC) $(filter-out -O1,$(ICCFLAGS)) -O2 -c $< -o $@
+$(HXBIN)/hxupdate: $(HXOBJ)/hxupdate.o $(P)/start.ld $(P)/link.mk $(LIB)/libgen.so $(LIB)/libw.so $(START)/crt1.o $(START)/crtn.o
+	@mkdir -p $(@D)
+	$(call link_o32,$@.elf)
+	$(M)strip -o $@ $@.elf
 $(HXOBJ)/hinv.c: orig/irix/cmd/hinv/hinv.c hexy/user/hinv.sed
 	@mkdir -p $(@D)
 	sed -f hexy/user/hinv.sed $< > $@
