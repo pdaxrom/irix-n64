@@ -33,15 +33,15 @@ $(R)/root.efs: $(R)/root.proto $(D)/bin/hxupdate $(addprefix out/dev/irix65/bin/
 $(R)/root.o: $(R)/root.efs
 	printf '.section .rodata,"a"\n.balign 512\n.globl rescue_efs,rescue_end\nrescue_efs:\n.incbin "$<"\nrescue_end:\n' | $(M)as -EB -mips2 -32 -o $@ -
 
-$(R)/sd.o: hexy/ip63/sd.c
+$(R)/sd.o: hexy/ip63/sd.c hexy/ip63/sd-dma.h
 $(R)/hxio.o: hexy/ip63/hxio.c
 $(R)/driver.o: $(SRC)/driver.c
 $(R)/sd.o $(R)/hxio.o $(R)/driver.o: $(SRC)/io.h $(SRC)/rescue.mk $(D)/.stage hexy/ip63/hxkern.h hexy/ip63/hx.h | $(R)
 	$(ICC) $(CF) -DIP63_RESCUE -c $(filter %.c,$^) -o $@
 
-$(R)/card.o: $(SRC)/card.c $(SRC)/io.h hexy/ip63/spi.c hexy/ip63/spi-byte.h \
+$(R)/card.o: $(SRC)/card.c $(SRC)/io.h $(SRC)/rescue.mk hexy/ip63/spi.c hexy/ip63/spi-byte.h \
     $(FW)/tang-boot/sd.c $(FW)/tang-boot/sd.h $(PMAX)/bios/myfpga_partitions.c $(PMAX)/bios/myfpga_partitions.h | $(R)
-	$(IP63_CC) -DHEXY_SD_INSTALL -I$(FW)/tang-boot -I$(PMAX)/bios -c $< -o $@
+	$(IP63_CC) -DHEXY_SD_INSTALL -DIP63_SD_DMA -I$(FW)/tang-boot -I$(PMAX)/bios -c $< -o $@
 
 rescue_objects = $(subst $(D)/obj/sd.o,$(R)/sd.o,$(subst $(D)/obj/hxio.o,$(R)/hxio.o,$(link_objects)))
 $(R)/unix.sd: $(D)/out/$(IMAGE) $(addprefix $(R)/,sd.o hxio.o driver.o card.o root.o) $(SRC)/rescue.mk

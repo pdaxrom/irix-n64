@@ -9,7 +9,3 @@ struct rescue_range {
     unsigned read_us, write_us, verify_us;
     const unsigned char *payload;
 };
-struct rescue_request {
-    struct rescue_range range;
-    unsigned char data[RES_BYTES];
-};

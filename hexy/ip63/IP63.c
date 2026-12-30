@@ -17,6 +17,7 @@ extern void hx_attach(void), hx_input_irq(int), hx_pcm_irq(void), hx_net_irq(voi
 struct hx_stats hx_stats;
 extern unsigned ip63_write(const char *, unsigned);
 extern void ip63_uart_irq(void);
+extern int ip63_sd_irq(void);
 unsigned ip63_irq_mask = 0x0400;
 #define BOARD_NAME "IP63"
 #define BOARD_CPU CPU_IP63
@@ -82,7 +83,10 @@ int intr(struct eframe_s *ep, uint code, uint sr, uint cause)
 
     if (pending & CAUSE_IP8)
         check_kp = count_interrupt(ep, &ip63_compare_irqs, &ip63_fast_ticks);
-    if (pending & CAUSE_IP3) { ip63_uart_irq(); ++ip63_uart_irqs; }
+    if ((pending & CAUSE_IP3) && !ip63_sd_irq()) {
+        ip63_uart_irq();
+        ++ip63_uart_irqs;
+    }
     if (pending & CAUSE_IP4) { ++hx_stats.irq[3]; hx_pcm_irq(); }
     if (pending & CAUSE_IP5) { ++hx_stats.irq[4]; hx_input_irq(0); }
     if (pending & CAUSE_IP6) { ++hx_stats.irq[5]; hx_input_irq(1); }

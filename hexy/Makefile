@@ -37,15 +37,19 @@ out/ip63/o32: hexy/tests/o32.S hexy/tests/o32.ld hexy/Makefile | ip63-userland
 	    -nostdlib -static -Iout/irix-gcc/65/usr/include -Wl,-T,hexy/tests/o32.ld -o $@ $<
 
 .PHONY: ip63-host-test ip63-userland ip63-early-efs ip63-user-efs ip63-debug
-ip63-host-test: out/ip63/arith-test out/ip63/spi-byte-test out/ip63/kdsp-test out/ip63/kbd-test
+ip63-host-test: out/ip63/arith-test out/ip63/spi-byte-test out/ip63/sd-dma-test out/ip63/kdsp-test out/ip63/kbd-test
 	out/ip63/arith-test
 	out/ip63/spi-byte-test
+	out/ip63/sd-dma-test
 	out/ip63/kdsp-test
 	out/ip63/kbd-test
 out/ip63/kbd-test: hexy/tests/kbd.c hexy/ip63/hxkbd.h n64/common/tty-key.h $(PMAX)/bios/ps2_keyboard.c $(PMAX)/bios/ps2_keyboard.h $(PMAX)/bios/myfpga_input_decode.c $(PMAX)/bios/myfpga_input.h
 	@mkdir -p $(@D)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I$(PMAX)/bios -I$(PMAX)/firmware/tang-boot $(filter %.c,$^) -o $@
 out/ip63/kdsp-test: hexy/tests/kdsp.c hexy/ip63/hxkdsp.h n64/ip64/kdsp.h
+	@mkdir -p $(@D)
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+out/ip63/sd-dma-test: hexy/tests/sd-dma.c hexy/ip63/sd-dma.h
 	@mkdir -p $(@D)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 out/ip63/spi-byte-test: hexy/tests/spi-byte.c hexy/ip63/spi-byte.h
@@ -68,8 +72,14 @@ ip63-rescue: ip63-kernel ip63-userland mkfs_efs out/proclaim-src/.stage
 	$(MAKE) -f hexy/rescue/rescue.mk rescue
 
 .PHONY: ip63-rescue-test
-ip63-rescue-test: out/ip63/test-rescue
+ip63-rescue-test: out/ip63/test-rescue out/ip63/test-rescue-dma
+	out/ip63/test-rescue-dma
 	python3 -B hexy/rescue/test.py $<
+out/ip63/test-rescue-dma: hexy/rescue/test-dma.c hexy/rescue/card.c hexy/rescue/io.h \
+    hexy/ip63/spi.c hexy/ip63/spi-byte.h $(PMAX)/firmware/tang-boot/sd.c $(PMAX)/firmware/tang-boot/sd.h \
+    $(PMAX)/bios/myfpga_partitions.c $(PMAX)/bios/myfpga_partitions.h
+	@mkdir -p $(@D)
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I$(PMAX)/firmware/tang-boot -I$(PMAX)/bios $< -o $@
 out/ip63/test-rescue: hexy/rescue/test-client.c hexy/rescue/update.c hexy/rescue/io.h
 	@mkdir -p $(@D)
 	$(CC) -std=c99 -O2 -Wall -Wextra -Werror $< -o $@

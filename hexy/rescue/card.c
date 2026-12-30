@@ -4,7 +4,17 @@
 #include "../ip63/spi.c"
 
 static unsigned selected;
-static unsigned char current[RES_BYTES] __attribute__((aligned(4)));
+/* Pinned in the kernel's direct map. The ioctl passes only rescue_range. */
+unsigned char rescue_data[RES_BYTES] __attribute__((aligned(512)));
+static unsigned char current[RES_BYTES] __attribute__((aligned(512)));
+extern void flush_cache(void);
+
+static int read_current(unsigned off)
+{
+    int status = ip63_disk_read(off, current, RES_BYTES);
+    flush_cache();
+    return status;
+}
 
 static int efs(const unsigned char *sector)
 {
@@ -35,24 +45,23 @@ static int equal(const unsigned char *a, const unsigned char *b)
     return 1;
 }
 
-int rescue_transfer(struct rescue_request *q, int apply)
+int rescue_transfer(struct rescue_range *r, int apply)
 {
-    struct rescue_range *r = &q->range;
     unsigned off = r->offset;
     if (!selected || r->part != selected || r->start != start || r->sectors != blocks ||
         off % RES_SECTORS || off > blocks - RES_SECTORS ||
-        (!off && !efs(q->data + 512))) return -1;
+        (!off && !efs(rescue_data + 512))) return -1;
     unsigned t = sd_ticks();
-    if (ip63_disk_read(off, current, RES_BYTES)) return -1;
+    if (read_current(off)) return -1;
     r->read_us = (sd_ticks() - t) / 96;
     r->write_us = r->verify_us = 0;
-    r->changed = !equal(q->data, current);
+    r->changed = !equal(rescue_data, current);
     if (!apply || !r->changed) return 0;
     t = sd_ticks();
-    if (ip63_disk_write(off, q->data, RES_BYTES)) return -1;
+    if (ip63_disk_write(off, rescue_data, RES_BYTES)) return -1;
     r->write_us = (sd_ticks() - t) / 96;
     t = sd_ticks();
-    if (ip63_disk_read(off, current, RES_BYTES) || !equal(q->data, current)) return -1;
+    if (read_current(off) || !equal(rescue_data, current)) return -1;
     r->verify_us = (sd_ticks() - t) / 96;
     return 0;
 }

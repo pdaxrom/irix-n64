@@ -15,6 +15,7 @@ extern unsigned ip63_sd_retries(void);
 extern unsigned ip63_sd_late(void);
 #include <sys/systm.h>
 #include <sys/uio.h>
+#include <sys/immu.h>
 extern dev_t rootdev;
 extern dev_t ip63_vardev;
 extern int ip63_var_blocks;
@@ -36,6 +37,15 @@ extern int ip63_disk_write(unsigned, const unsigned char *, unsigned);
 #include "../../n64/common/raw-root.h"
 static unsigned root_blocks(void) { return blocks; }
 
+#define SD_PORT ((volatile unsigned *)0xb0018000u)
+#include "sd-dma.h"
+
+static void init_dma(void)
+{
+    spinlock_init(&dma_lock, "sddma");
+    sv_init(&dma_wait, SV_DEFAULT, "sddma");
+}
+
 #ifdef IP63_RESCUE
 /* The updater must boot even without a working SD controller or partition. */
 extern unsigned char rescue_efs[], rescue_end[];
@@ -50,6 +60,7 @@ void ip63_sd_init(void)
 {
     blocks = (rescue_end - rescue_efs) / 512;
     mutex_init(&bus, MUTEX_DEFAULT, "ramroot");
+    init_dma();
     ip63_register_raw_root();
     printf("IP63 rescue RAM root %d sectors read-only\n", blocks);
 }
@@ -71,6 +82,7 @@ void ip63_sd_init(void)
         if (!writable) printf("IP63 sd0p%d write unavailable\n", part);
     }
     mutex_init(&bus,MUTEX_DEFAULT,"sdspi");
+    init_dma();
     ip63_register_raw_root();
     add_to_inventory(INV_BUS,HX_SPI,0,0,0);
     device_inventory_add(rootdev,INV_DISK,HX_SD,part,0,ip63_capacity());

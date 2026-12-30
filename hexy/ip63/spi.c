@@ -2,8 +2,10 @@
  * the boot firmware. Use the board's sector engine when available. */
 #include "sd.h"
 #include "myfpga_partitions.h"
+#ifndef SPI
 #define UART ((volatile unsigned *)0xb0000000u)
 #define SPI ((volatile unsigned *)0xb0018000u)
+#endif
 #define HEXY_CPU_HZ 96000000u
 #include <sd.c>
 #include "myfpga_partitions.c"
@@ -119,15 +121,32 @@ int ip63_disk(unsigned part)
 #endif
     return blocks;
 }
+/* Only kernels with pinned buffers and a completion handler opt in. */
+static int dma_run(unsigned sector, const void *p, unsigned count, int write)
+{
+#ifdef IP63_SD_DMA
+    extern int ip63_sd_dma(unsigned, const void *, unsigned, int);
+    if (count > 1 && !((unsigned long)p & 511) && card.block_addressed &&
+        SPI[6] == 0x53524231u && (SPI[4] & 32) && blocks - 1 <= ~0u - start)
+        return ip63_sd_dma(start + sector, p, count > 32 ? 32 : count, write);
+#endif
+    return 0;
+}
+
 int ip63_disk_read(unsigned sector, unsigned char *dst, unsigned len)
 {
     if (len % 512 || sector >= blocks || len/512 > blocks-sector) return -1;
     while (len) {
-        int e = read_block(&card, start+sector, dst);
-        if (e) return e;
-        sector++;
-        dst += 512;
-        len -= 512;
+        int n = dma_run(sector, dst, len / 512, 0);
+        if (n < 0) return SD_TRANSPORT;
+        if (!n) {
+            int e = read_block(&card, start+sector, dst);
+            if (e) return e;
+            n = 1;
+        }
+        sector += n;
+        dst += n * 512;
+        len -= n * 512;
     }
     return 0;
 }
@@ -145,6 +164,14 @@ int ip63_disk_write(unsigned sector, const unsigned char *src, unsigned len)
         return SD_RANGE;
     while (count) {
         unsigned n = count > 32 ? 32 : count, written = 0;
+        int transferred = dma_run(sector, src, n, 1);
+        if (transferred < 0) return SD_WRITE_ERROR;
+        if (transferred) {
+            sector += transferred;
+            src += transferred * 512;
+            count -= transferred;
+            continue;
+        }
         int e = n > 1 ? sd_write_sectors(&card, start + sector, src, n, &written)
                       : SD_UNSUPPORTED;
         if (e == SD_UNSUPPORTED && !written) {
