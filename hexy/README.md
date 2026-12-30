@@ -72,8 +72,9 @@ g++, GNU Make, mtools и Python. Укажите абсолютные пути к
 этот каталог через `TANG_OUT`.
 Если заголовки Verilator лежат вне `~/Work/FPGA/toolchains/tang-sim/usr/share/verilator/include`,
 задайте `VERILATOR_INCLUDE`.
-[Сценарий загрузки](tests/rtl.sh) сверяет SHA-256 тестового BE BIOS.
-При несовпадении укажите совместимый файл через `BIOS`.
+При подготовке карты и перед запуском [проверка](tests/image.py) побайтно
+сравнивает BIOS на карте с текущим `HEXYBE.BIN` из PMAX. После пересборки
+BIOS повторите `bash run.sh prepare`.
 
 ```sh
 export PMAX=/path/to/pmax

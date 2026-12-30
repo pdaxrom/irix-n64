@@ -43,6 +43,10 @@ for off in range(start,start+entries*32,32):
         seen.add(cluster)
         result.extend(fat[pos:pos+unit])
         cluster=unpack_from("<H",fat,res*bps+2*cluster)[0]
-    check(result[:size]==files.pop(name), f"wrong file: {name!r}")
+    if name == prefix+b"BIN":
+        check(result[:size] == files.pop(name),
+              f"card BIOS differs from {bios}. Rebuild card.img with bash run.sh prepare")
+    else:
+        check(result[:size]==files.pop(name), f"wrong file: {name!r}")
 check(not files, f"missing FAT files: {list(files)}")
 print("IP63 PASS MBR, FAT16 BIOS/CFG/ENV, byte-identical EFS")

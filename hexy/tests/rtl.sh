@@ -6,8 +6,9 @@ root=$PWD
 : "${WORKSPACE:?Set WORKSPACE to the Verilator workspace}"
 sim=${TANG_OUT:-"$WORKSPACE/build/tang-dock"}
 bios=${BIOS:-"$PMAX/build/bios/HEXYBE.BIN"}
-if [[ -n ${MODEL:-} ]]; then
-    echo "649b696549e60837000f8d3875c65424e1eddc6a9cbb3658ded282ac02c62954  $bios" | sha256sum -c -
+if [[ ! -f $bios || ! -s $bios ]]; then
+    printf 'Missing or empty BIOS: %s\nRun make -C "%s/bios" both\n' "$bios" "$PMAX" >&2
+    exit 1
 fi
 export PATH="$HOME/Work/FPGA/toolchains/tang-sim/usr/bin:$PATH"
 if [[ -z ${MODEL:-} ]]; then
