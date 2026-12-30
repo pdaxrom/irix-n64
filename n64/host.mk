@@ -14,3 +14,8 @@ endif
 export N64_INST
 LIBDRAGON ?= $(HOME)/Work/N64/libdragon
 FONT := $(or $(wildcard $(N64_INST)/mips64-elf/include/font.h),$(LIBDRAGON)/include/font.h)
+
+# Selected sources from pdaxrom/rebsd da32076fc31838d18539367d14789c21c56307f6.
+# Keep the originals here and apply the IRIX patches only under out/.
+IP64_SYS_SRC := n64/vendor/rebsd/sys
+IP64_CMD_SRC := n64/vendor/rebsd/src/cmd

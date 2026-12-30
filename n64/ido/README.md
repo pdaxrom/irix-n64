@@ -23,14 +23,20 @@ Override any of these paths with environment variables.
 | Variable | Default |
 | --- | --- |
 | `N64_INST` | Linux `~/.local/n64_inst`, macOS `~/Library/n64-toolchain` |
-| `LIBDRAGON` | `~/Work/N64/libdragon` (pdaxrom/libdragon) |
-| `REBSD` | `~/Work/N64/retrobsd` (pdaxrom/rebsd) |
+| `LIBDRAGON` | `~/Work/N64/libdragon` (pdaxrom/libdragon, branch `n64cart_support`) |
 | `N64CART` | `~/Work/N64/N64cart` (pdaxrom/N64cart) |
 | `PMAX` | `../pmax` for [IP63](../../hexy/README.md) |
 
-IP64 needs the ReBSD drivers and N64cart ROMFS sources. If the installed
-SDK lacks `font.h` or its ROM rules predate Expansion Pak support, the build
-uses the libdragon checkout and builds any missing ROM tools under `out/`.
+IP64 includes the [driver and disk utility sources](../vendor/rebsd/).
+For N64cart ROMFS and the ROM tools, clone these dependencies once.
+
+```sh
+git clone --branch n64cart_support https://github.com/pdaxrom/libdragon.git ~/Work/N64/libdragon
+git clone https://github.com/pdaxrom/N64cart.git ~/Work/N64/N64cart
+```
+
+If the installed SDK lacks `font.h` or its ROM rules predate Expansion Pak
+support, the build uses the libdragon checkout and builds the ROM tools under `out/`.
 
 Run `make ido-setup` to fetch and build IDO 7.1 and extract the SGI headers,
 or let the kernel build do it. [tools.mk](tools.mk) pins the revisions and

@@ -34,8 +34,7 @@ SHARED = compat.patch lboot.patch sync_o32.s
 NATIVE_HELPERS = compile host-tools patch-tree plan setup
 IP20_HELPERS = build env link relink targets
 NATIVE_MASTER = $(OUT)/native/master.ip64.c
-REBSD ?= $(HOME)/Work/N64/retrobsd
-N64_SRC = $(REBSD)/sys/mips/n64
+N64_SRC = $(IP64_SYS_SRC)/mips/n64
 USB_SRC = $(N64_SRC)/n64cart_usbnet.c
 USBH_STAGE = $(OUT)/usbh/.stage
 INPUT_SRC = $(addprefix $(N64_SRC)/,si.c si.h joybus.c joybus.h)
@@ -129,11 +128,11 @@ ares-hid: rootfs-test65 ares-tools test-hid
 	$(MAKE) -f n64/ares/Makefile hid hid-direct ARES_IMAGE=$(DEV_IMAGE) \
 	    EFS=$(SYSTEM65_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-usbroot: sdk-test-rootfs ares-tools
-	$(MAKE) -f n64/ares/Makefile usbroot REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
+	$(MAKE) -f n64/ares/Makefile usbroot ARES_IMAGE=$(DEV_IMAGE) \
 	    EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 .PHONY: usb-full-test
 usb-full-test: sdk-test-rootfs ares-tools
-	$(MAKE) -f n64/ares/Makefile usb-full REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
+	$(MAKE) -f n64/ares/Makefile usb-full ARES_IMAGE=$(DEV_IMAGE) \
 	    EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-rootfs65: rootfs-test65 ares-tools
 	$(MAKE) -f n64/ares/Makefile commands ARES_IMAGE=$(DEV_IMAGE) \
@@ -256,7 +255,7 @@ inetd syslogd: server-runtime
 process-tools hostname syslogd inetd telnetd monitors netstat:
 	$(MAKE) -f n64/user/Makefile $@
 terminals: $(INPUT_STAGE)
-	$(MAKE) -f n64/user/Makefile terminals REBSD="$(REBSD)"
+	$(MAKE) -f n64/user/Makefile terminals
 user-runtime: ido-setup
 	$(MAKE) -f n64/user/Makefile runtime
 
@@ -271,7 +270,7 @@ route proclaim ntpdate: user-runtime
 $(OUT) $(OUT)/native:
 	mkdir -p $@
 
-$(OUT)/usbecm.c: $(USB_SRC) n64/ip64/usbecm.patch | $(OUT)
+$(OUT)/usbecm.c: $(USB_SRC) n64/ip64/usbecm.patch Makefile | $(OUT)
 	cp $< $(OUT)/n64cart_usbnet.c
 	git apply --directory=$(OUT) -p4 --whitespace=nowarn n64/ip64/usbecm.patch
 	mv $(OUT)/n64cart_usbnet.c $@
@@ -280,14 +279,15 @@ $(OUT)/usbecm.c: $(USB_SRC) n64/ip64/usbecm.patch | $(OUT)
 
 USBH_FILES = usb.h usb_desc.h usb_limits.h usbvar.h usbdi.h usb_hcd.h usb_task.h uhub.h \
              usb_subr.c usb_task.c usb_core.c uhub.c umass.h umassvar.h umass.c umass_bbb.c usbhid.h
-USBH_INPUT = $(addprefix $(REBSD)/sys/input/,kbd.h kbdmap.c)
-DISK_FILES = $(addprefix $(REBSD)/sys/disk/,disk.h disk.c disk_subr.c)
-FAT_FILES = $(addprefix $(REBSD)/sys/fs/fat/,fat.h fat_vfs.c fat_subr.c)
-$(USBH_STAGE): Makefile $(addprefix $(REBSD)/sys/usb/,$(USBH_FILES)) $(USBH_INPUT) $(DISK_FILES) $(FAT_FILES) \
+USBH_SRC = $(addprefix $(IP64_SYS_SRC)/usb/,$(USBH_FILES))
+USBH_INPUT = $(addprefix $(IP64_SYS_SRC)/input/,kbd.h kbdmap.c)
+DISK_FILES = $(addprefix $(IP64_SYS_SRC)/disk/,disk.h disk.c disk_subr.c)
+FAT_FILES = $(addprefix $(IP64_SYS_SRC)/fs/fat/,fat.h fat_vfs.c fat_subr.c)
+$(USBH_STAGE): Makefile $(USBH_SRC) $(USBH_INPUT) $(DISK_FILES) $(FAT_FILES) \
               n64/ip64/usbdesc.patch n64/ip64/umass.patch n64/ip64/partition.patch n64/ip64/fat.patch | $(OUT)
 	mkdir -p $(@D)/usb $(@D)/disk $(@D)/fs/fat $(@D)/input
 	cp $(USBH_INPUT) $(@D)/input/
-	cp $(addprefix $(REBSD)/sys/usb/,$(USBH_FILES)) $(@D)/usb/
+	cp $(USBH_SRC) $(@D)/usb/
 	cp $(DISK_FILES) $(@D)/disk/
 	cp $(FAT_FILES) $(@D)/fs/fat/
 	git apply --directory=$(@D) --whitespace=error n64/ip64/partition.patch n64/ip64/fat.patch
@@ -295,14 +295,14 @@ $(USBH_STAGE): Makefile $(addprefix $(REBSD)/sys/usb/,$(USBH_FILES)) $(USBH_INPU
 	git apply --directory=$(@D) --whitespace=error n64/ip64/umass.patch
 	touch $@
 
-$(INPUT_STAGE): $(INPUT_SRC) n64/ip64/joybus.patch | $(OUT)
+$(INPUT_STAGE): $(INPUT_SRC) n64/ip64/joybus.patch Makefile | $(OUT)
 	mkdir -p $(@D)/machine
 	cp $(filter %.c,$^) $(@D)/
 	cp $(filter %.h,$^) $(@D)/machine/
 	git apply --directory=$(@D) --whitespace=error n64/ip64/joybus.patch
 	touch $@
 
-$(RAMCOMP_STAGE): $(REBSD)/sys/disk/ramcomp.c $(REBSD)/sys/disk/ramcomp.h n64/ip64/ramcomp.patch | $(OUT)
+$(RAMCOMP_STAGE): $(IP64_SYS_SRC)/disk/ramcomp.c $(IP64_SYS_SRC)/disk/ramcomp.h n64/ip64/ramcomp.patch Makefile | $(OUT)
 	mkdir -p $(@D)/disk
 	cp $(filter %.c %.h,$^) $(@D)/disk/
 	git apply --directory=$(@D) --whitespace=error n64/ip64/ramcomp.patch
@@ -472,7 +472,7 @@ N64CART ?= $(HOME)/Work/N64/N64cart
 ROMFS = $(N64CART)/fw/romfs
 
 # Reuse ReBSD's IPL2 register setup and SP DMEM copy for both kernel builds.
-$(OUT)/rom_restart.o: $(N64_SRC)/rom_restart.S | $(OUT)
+$(OUT)/rom_restart.o: $(N64_SRC)/rom_restart.S Makefile | $(OUT)
 	$(PREFIX)gcc -EB -mabi=32 -mips3 -G0 -mno-abicalls -fno-pic -c $< -o $@
 
 # The unmodified N64cart library needs C99. Both kernel linkers consume
@@ -523,7 +523,7 @@ $(KITS):
 IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
 check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(USBH_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(OUT)/usb-test/root.proto $(PROCLAIM_SRC)/.stage
-	$(MAKE) -f n64/dev/irix65/Makefile disk-sources DISKOBJ=$(CHECK)/disk REBSD="$(REBSD)"
+	$(MAKE) -f n64/dev/irix65/Makefile disk-sources DISKOBJ=$(CHECK)/disk
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/mv n64/dev/irix65/mv.patch
 	git apply --check --whitespace=error --directory=orig/eoe/lib/libdisk/src n64/dev/irix65/mountinfo.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch
@@ -679,13 +679,13 @@ ares-uart: ido-rom $(EFS_DIR)/multi-test.efs ares-tools
 	$(MAKE) -f n64/ares/Makefile uart-0 uart-1 uart-2 ARES_IMAGE=$(IDO_IMAGE) \
 	    MULTI_EFS=$(EFS_DIR)/multi-test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-sdk-volumes: sdk-test-rootfs $(EFS_DIR)/probe.efs $(EFSCAT) ares-tools
-	$(MAKE) -f n64/ares/Makefile usbh-shell $(if $(DEV_SUFFIX),usbh-admin) REBSD="$(REBSD)" ARES_IMAGE=$(DEV_IMAGE) \
+	$(MAKE) -f n64/ares/Makefile usbh-shell $(if $(DEV_SUFFIX),usbh-admin) ARES_IMAGE=$(DEV_IMAGE) \
 	    MULTI_EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-usbhost: $(EFS_DIR)/multi-test.efs
 ares-usbhost ares-volumes: $(EFS_DIR)/probe.efs $(EFSCAT)
 ares-usbhost ares-umass ares-volumes: ido-rom ido-rootfs $(USB_TEST_EFS) ares-tools
 	@test "$(CART_USB)" = 1 || { echo 'ares-usbhost requires CART_USB=1'; exit 1; }
-	$(MAKE) -f n64/ares/Makefile $(@:ares-%=%) REBSD="$(REBSD)" \
+	$(MAKE) -f n64/ares/Makefile $(@:ares-%=%) \
 	    ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/irix.efs USB_EFS=$(USB_TEST_EFS) \
 	    MULTI_EFS=$(EFS_DIR)/multi-test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 

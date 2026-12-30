@@ -33,7 +33,6 @@ OBJS := $(addprefix $(D)/,route.o cap_acquire.o cap_posix.o sysctl.o)
 CLIENT := $(addprefix $(D)/,dhclient.o funcs.o dhc0.o ui0.o bitswap.o)
 
 .PHONY: all runtime route proclaim hostname syslogd terminals process-tools mac-runtime
-REBSD ?= $(HOME)/Work/N64/retrobsd
 TERMINALS := $(D)/getty $(D)/login $(D)/su $(D)/suattr $(D)/n64input
 PROCESS := $(D)/ps $(D)/killall $(D)/mount
 MONITORS := $(D)/hinv $(D)/lsusb $(D)/top $(D)/w
@@ -134,7 +133,7 @@ $(D)/ia.o: orig/eoe/lib/libiaf/src/ia.c
 $(D)/deflt.o: orig/eoe/lib/libcmd/src/deflt.c
 $(D)/cap_env.o: $(LIBC)/src/mls/cap_env.c
 $(D)/cap_env.o: EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
-$(D)/n64input.c: $(REBSD)/src/cmd/n64input/n64input.c n64/user/n64input.patch | $(D)
+$(D)/n64input.c: $(IP64_CMD_SRC)/n64input/n64input.c n64/user/n64input.patch n64/user/Makefile | $(D)
 	install -m 644 $< $@
 	git apply --directory=$(D) --whitespace=error n64/user/n64input.patch
 $(D)/n64input.o: $(D)/n64input.c out/input/.stage

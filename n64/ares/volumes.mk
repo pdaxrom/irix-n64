@@ -1,21 +1,19 @@
 # Disposable file-backed inputs for a virtual flash drive. Both tables use
 # the same four volumes, including the existing SGI mkfs_efs probe.
-REBSD ?= $(HOME)/Work/N64/retrobsd
-RBC = $(REBSD)/src/cmd
 VOL = $(B)/volumes
 PROBE_EFS ?= out/macos-efs/probe.efs
 EFSCAT ?= out/macos-efs/efscat
 
 $(VOL):
 	mkdir -p $@
-$(VOL)/gpt: $(RBC)/gpt/gpt.c | $(VOL)
-	$(CC) -std=c99 -DGPT_HOST $< -o $@
-$(VOL)/mkfs.fat: $(RBC)/mkfs.fat/main.c | $(VOL)
-	$(CC) -std=c99 -DMKFS_FAT_HOST $< -o $@
-$(VOL)/fsck.fat: $(RBC)/fsck.fat/main.c $(REBSD)/sys/fs/fat/fat_subr.c | $(VOL)
-	$(CC) -std=c99 -I$(REBSD)/sys $^ -o $@
-$(VOL)/mbr: n64/ares/mbr.c n64/ares/volumes.h $(RBC)/fdisk/fdisk_mbr.c $(RBC)/fdisk/fdisk.h | $(VOL)
-	$(CC) -std=c99 -I$(RBC)/fdisk $(filter %.c,$^) -o $@
+$(VOL)/gpt: $(IP64_CMD_SRC)/gpt/gpt.c | $(VOL)
+	$(CC) -std=gnu99 -DGPT_HOST $< -o $@
+$(VOL)/mkfs.fat: $(IP64_CMD_SRC)/mkfs.fat/main.c | $(VOL)
+	$(CC) -std=gnu99 -DMKFS_FAT_HOST $< -o $@
+$(VOL)/fsck.fat: $(IP64_CMD_SRC)/fsck.fat/main.c $(IP64_SYS_SRC)/fs/fat/fat_subr.c $(IP64_SYS_SRC)/fs/fat/fat.h | $(VOL)
+	$(CC) -std=gnu99 -I$(IP64_SYS_SRC) $(filter %.c,$^) -o $@
+$(VOL)/mbr: n64/ares/mbr.c n64/ares/volumes.h $(IP64_CMD_SRC)/fdisk/fdisk_mbr.c $(IP64_CMD_SRC)/fdisk/fdisk.h | $(VOL)
+	$(CC) -std=c99 -I$(IP64_CMD_SRC)/fdisk $(filter %.c,$^) -o $@
 $(VOL)/fat16 $(VOL)/fat32: $(VOL)/mkfs.fat
 	dd if=/dev/zero of=$@ bs=1048576 count=$(if $(filter %16,$@),4,36) 2>/dev/null
 	$< -F $(@:$(VOL)/fat%=%) -n IRIX $@

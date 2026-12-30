@@ -1,12 +1,10 @@
 # Native o32 disk administration for the source-built IRIX images.
-REBSD ?= $(HOME)/Work/N64/retrobsd
 DISKSRC := $(P)/disk
 DISKOBJ := $(B)/disk
-RBC := $(REBSD)/src/cmd
-FATSRC := $(REBSD)/sys/fs/fat
+FATSRC := $(IP64_SYS_SRC)/fs/fat
 SGIEFS := $(C)/efs
 DISK_PATCH := $(DISKSRC)/tools.patch
-DISK_INPUT := $(addprefix $(RBC)/,fdisk/fdisk.c fdisk/fdisk.h fdisk/fdisk_mbr.c \
+DISK_INPUT := $(addprefix $(IP64_CMD_SRC)/,fdisk/fdisk.c fdisk/fdisk.h fdisk/fdisk_mbr.c \
     gpt/gpt.c mkfs.fat/main.c fsck.fat/main.c) $(FATSRC)/fat.h $(FATSRC)/fat_subr.c \
     $(SGIEFS)/mkfs/mkfs.c $(SGIEFS)/fsck/fsck.c
 DISK_FLAGS := -common -DEFS -I$(DISKSRC) -In64/ip64 -I$(DISKOBJ) -I$(SGIEFS)/lib -I$(SGIEFS)/fsck
@@ -15,10 +13,10 @@ DISK_FLAGS := -common -DEFS -I$(DISKSRC) -In64/ip64 -I$(DISKOBJ) -I$(SGIEFS)/lib
 disk-sources: $(DISKOBJ)/.source
 $(DISKOBJ)/.source: $(DISK_INPUT) $(DISK_PATCH) $(DISKSRC)/tools.mk
 	mkdir -p $(@D)/fs/fat
-	install -m 644 $(RBC)/fdisk/fdisk.h $(RBC)/fdisk/fdisk.c $(RBC)/fdisk/fdisk_mbr.c $(RBC)/gpt/gpt.c $(FATSRC)/fat_subr.c $(@D)
+	install -m 644 $(IP64_CMD_SRC)/fdisk/fdisk.h $(IP64_CMD_SRC)/fdisk/fdisk.c $(IP64_CMD_SRC)/fdisk/fdisk_mbr.c $(IP64_CMD_SRC)/gpt/gpt.c $(FATSRC)/fat_subr.c $(@D)
 	install -m 644 $(FATSRC)/fat.h $(@D)/fs/fat/
-	install -m 644 $(RBC)/mkfs.fat/main.c $(@D)/mkfs.fat.c
-	install -m 644 $(RBC)/fsck.fat/main.c $(@D)/fsck.fat.c
+	install -m 644 $(IP64_CMD_SRC)/mkfs.fat/main.c $(@D)/mkfs.fat.c
+	install -m 644 $(IP64_CMD_SRC)/fsck.fat/main.c $(@D)/fsck.fat.c
 	install -m 644 $(SGIEFS)/mkfs/mkfs.c $(@D)/mkfs_efs.c
 	install -m 644 $(SGIEFS)/fsck/fsck.c $(@D)/fsck_efs.c
 	git apply --whitespace=error --directory=$(@D) $(DISK_PATCH)
