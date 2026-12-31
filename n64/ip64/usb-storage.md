@@ -96,9 +96,11 @@ TMPDIR=/var cc -32 -mips2 -old_ld -O0 -D_BSD_TIME -o usbbench usbbench.c
 ```
 
 The numbers are MiB per pass and pass count. Each dot is 1 MiB in 32 KiB
-blocks. `file` and `direct` use a temporary file under `/root`, include
-`fsync` in write time and verify every block while reading. `direct` uses
-`O_DIRECT` to bypass the file cache. `raw` only reads the USB root partition.
+blocks. `file` and `direct` use a temporary file under `/root`. The write
+total includes `fsync`. The `verified` rate includes comparing every block.
+Use the `read` rate in parentheses to compare time in `read(2)` across
+modes. `check` is the time spent verifying the data. `direct` bypasses
+the file cache with `O_DIRECT`. `raw` only reads the USB root partition.
 
 If a transfer fails, save the UART output and the pass, block and byte
 offset from `usbbench`. The offset is relative to the test file. In the

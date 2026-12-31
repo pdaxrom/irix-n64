@@ -19,11 +19,11 @@ fail(const char *op)
 }
 
 static unsigned
-ms(void)
+usec(void)
 {
     struct timeval t;
     if (gettimeofday(&t, 0) < 0) fail("gettimeofday");
-    return (unsigned)t.tv_sec * 1000 + t.tv_usec / 1000;
+    return (unsigned)t.tv_sec * 1000000U + t.tv_usec;
 }
 
 static int
@@ -52,6 +52,7 @@ main(int argc, char **argv)
     unsigned *a = (unsigned *)(((unsigned long)buf + ALIGN - 1) & ~(ALIGN - 1UL));
     unsigned *b = a + BLOCK / sizeof(*a);
     unsigned seed = 17, start, written, elapsed;
+    unsigned tick, reading, checking;
     int i, j, pass, fd, mib, passes, direct, raw;
     struct dioattr d;
     char name[64], root[256];
@@ -96,37 +97,48 @@ main(int argc, char **argv)
                 a[j] = seed = seed * 1664525 + 1013904223;
             if (lseek(fd, 0, SEEK_SET) != 0) fail("seek");
             printf("W%d ", pass);
-            start = ms();
+            start = usec();
             for (i = 0; i < mib * 32; i++) {
                 a[0] = i;
                 transfer(fd, a, 1, pass, i);
                 if ((i & 31) == 31) putchar('.');
             }
-            written = ms() - start;
+            written = (usec() - start) / 1000;
             if (fsync(fd) < 0) fail("fsync");
-            elapsed = ms() - start;
+            elapsed = (usec() - start) / 1000;
             printf(" total %u ms (fsync %u ms)", elapsed, elapsed - written);
             if (elapsed) printf(" %u KiB/s", mib * 1024000U / elapsed);
             putchar('\n');
         }
         if (lseek(fd, 0, SEEK_SET) != 0) fail("seek");
+        reading = checking = 0;
         printf("R%d ", pass);
-        start = ms();
+        start = usec();
         for (i = 0; i < mib * 32; i++) {
+            tick = usec();
             transfer(fd, b, 0, pass, i);
+            reading += usec() - tick;
             if (!raw) {
+                tick = usec();
                 a[0] = i;
                 if (memcmp(a, b, BLOCK)) {
                     fprintf(stderr, "Mismatch at block %d\n", i);
                     return 3;
                 }
+                checking += usec() - tick;
             }
             if ((i & 31) == 31) putchar('.');
         }
-        elapsed = ms() - start;
+        elapsed = (usec() - start) / 1000;
         printf(" %s %u ms", raw ? "raw" : "verified", elapsed);
         if (elapsed) printf(" %u KiB/s", mib * 1024000U / elapsed);
-        putchar('\n');
+        /* The raw pass has no memcmp. Keep the verified rate and report
+         * time inside read(2) separately for comparisons across modes. */
+        reading /= 1000;
+        printf(" (read %u ms", reading);
+        if (reading) printf(" %u KiB/s", mib * 1024000U / reading);
+        if (!raw) printf(", check %u ms", checking / 1000);
+        puts(")");
     }
     if (close(fd) < 0) fail("close");
     return 0;

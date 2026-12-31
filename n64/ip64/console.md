@@ -24,6 +24,11 @@ The [login profile](../efs/multi/profile) sets Ctrl+C for interrupt.
 Use `stty intr '^C' erase '^?'` to make DEL act as Backspace.
 For maintenance without gettys, set [initstate=s](bootenv.md#options).
 
+Randnet and usb2n64 use the same US key positions as N64cart-manager.
+Home, End and the arrow keys send terminal escape sequences. Use Ctrl+Up
+and Ctrl+Down for Page Up and Page Down. F1 through F12 send VT-style
+sequences. Left Alt and the GUI key alone produce no text.
+
 ## Service startup
 
 On multiuser N64 and HexyCore images, run `chkconfig` to list the flags.

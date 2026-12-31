@@ -131,60 +131,155 @@
  
  #define JOYBUS_CMD_END                  0xfe
  #define JOYBUS_CMD_IDENTIFY             0x00
-@@ -51,6 +53,8 @@
+@@ -28,7 +30,11 @@
+ #define N64_RANDNET_KEY_LEFT_SHIFT      0x0e01
+ #define N64_RANDNET_KEY_RIGHT_SHIFT     0x0e06
+ #define N64_RANDNET_KEY_BACKSPACE       0x0d06
+-#define N64_RANDNET_KEY_DELETE          0x1008
++#define N64_RANDNET_KEY_LEFT_ALT        0x1008
++#define N64_RANDNET_KEY_LEFT_GUI        0x0f07
++#define N64_RANDNET_KEY_END             0x0206
++#define N64_RANDNET_FLAG_HOME           0x01
++#define N64_RANDNET_FLAG_ERROR          0x10
+ #define N64_RANDNET_KEY_RIGHT           0x0405
+ #define N64_RANDNET_KEY_LEFT            0x0205
+ #define N64_RANDNET_KEY_DOWN            0x0305
+@@ -51,6 +57,9 @@
  static unsigned n64keyboard_console_tail;
  static unsigned n64keyboard_console_prev[N64_JOYBUS_PORT_COUNT][3];
  static int n64keyboard_console_port = -1;
 +static struct n64keyboard_state n64keyboard_latest;
 +static struct ip64_repeat n64keyboard_repeat;
++static unsigned n64keyboard_home;
  static unsigned n64keyboard_console_last_poll;
  static unsigned n64keyboard_console_last_scan;
  
-@@ -169,8 +173,9 @@
-         n64keyboard_led[port] ^= N64_KBD_LED_NUM_LOCK;
+@@ -76,6 +85,8 @@
+     { 0x0d04, '\r', '\r' }, { 0x0a08, '\033', '\033' },
+     { 0x0d01, '\t', '\t' },
+     { 0x0602, ' ', ' ' }, { 0x1004, '-', '_' },
++    { 0x0703, '=', '+' }, { 0x0503, '\\', '|' },
++    { 0x0d05, '`', '~' },
+     { 0x0c04, '[', '{' }, { 0x0406, ']', '}' },
+     { 0x1105, ';', ':' }, { 0x0504, '\'', '"' },
+     { 0x0902, ',', '<' }, { 0x0802, '.', '>' },
+@@ -119,7 +130,11 @@
+ static int
+ n64keyboard_key_is_modifier(unsigned code)
+ {
+-    return code == N64_RANDNET_KEY_LEFT_CTRL ||
++    return code == N64_RANDNET_KEY_CAPS_LOCK ||
++        code == N64_RANDNET_KEY_NUM_LOCK ||
++        code == N64_RANDNET_KEY_LEFT_CTRL ||
++        code == N64_RANDNET_KEY_LEFT_ALT ||
++        code == N64_RANDNET_KEY_LEFT_GUI ||
+         code == N64_RANDNET_KEY_LEFT_SHIFT ||
+         code == N64_RANDNET_KEY_RIGHT_SHIFT;
+ }
+@@ -147,7 +162,7 @@
+         } else if (shift) {
+             ch = map[i].shifted;
+         }
+-        if (ctrl && letter)
++        if (ctrl && (letter || (ch >= '@' && ch <= '_')))
+             ch = (ch & 0x1f);
+         return ch;
+     }
+@@ -162,15 +177,11 @@
+     switch (code) {
+     case 0:
          return;
+-    case N64_RANDNET_KEY_CAPS_LOCK:
+-        n64keyboard_led[port] ^= N64_KBD_LED_CAPS_LOCK;
+-        return;
+-    case N64_RANDNET_KEY_NUM_LOCK:
+-        n64keyboard_led[port] ^= N64_KBD_LED_NUM_LOCK;
+-        return;
      case N64_RANDNET_KEY_BACKSPACE:
 -    case N64_RANDNET_KEY_DELETE:
 -        n64keyboard_console_put('\177');
 +        n64keyboard_console_put('\b');  /* IRIX getty and VERASE */
 +        return;
-+    case N64_RANDNET_KEY_DELETE:       /* Left Alt on usb2n64 */
++    case N64_RANDNET_KEY_END:
++        n64keyboard_console_puts("\033[F");
          return;
      case N64_RANDNET_KEY_RIGHT:
          n64keyboard_console_puts("\033[C");
-@@ -199,13 +204,15 @@
+@@ -179,10 +190,10 @@
+         n64keyboard_console_puts("\033[D");
+         return;
+     case N64_RANDNET_KEY_DOWN:
+-        n64keyboard_console_puts("\033[B");
++        n64keyboard_console_puts(ctrl ? "\033[6~" : "\033[B");
+         return;
+     case N64_RANDNET_KEY_UP:
+-        n64keyboard_console_puts("\033[A");
++        n64keyboard_console_puts(ctrl ? "\033[5~" : "\033[A");
+         return;
+     default:
+         break;
+@@ -199,13 +210,37 @@
  static void
  n64keyboard_console_state(unsigned port, struct n64keyboard_state *state)
  {
 -    unsigned i;
-+    unsigned i, head;
++    /* RND-001 / usb2n64 codes in F1..F12 order, as in N64cart-manager. */
++    static const struct { unsigned short code; char seq[6]; } fn[] = {
++        { 0x0b01, "\033OP" }, { 0x0a01, "\033OQ" },
++        { 0x0b08, "\033OR" }, { 0x0a07, "\033OS" },
++        { 0x0b07, "\033[15~" }, { 0x0a02, "\033[17~" },
++        { 0x0b02, "\033[18~" }, { 0x0a03, "\033[19~" },
++        { 0x0b03, "\033[20~" }, { 0x0a04, "\033[21~" },
++        { 0x0203, "\033[23~" }, { 0x0b06, "\033[24~" }
++    };
++    unsigned i, j, head;
      int shift;
      int ctrl;
++
++    /* A rollover report contains no reliable key or release information. */
++    if (state->status & N64_RANDNET_FLAG_ERROR) return;
++    if ((state->status & N64_RANDNET_FLAG_HOME) && !n64keyboard_home)
++        n64keyboard_console_puts("\033[H");
++    n64keyboard_home = state->status & N64_RANDNET_FLAG_HOME;
  
      shift = n64keyboard_code_down(N64_RANDNET_KEY_LEFT_SHIFT, state->key) ||
          n64keyboard_code_down(N64_RANDNET_KEY_RIGHT_SHIFT, state->key);
      ctrl = n64keyboard_code_down(N64_RANDNET_KEY_LEFT_CTRL, state->key);
++    /* A lock and a letter can arrive together, in either slot order. */
++    if (n64keyboard_code_down(N64_RANDNET_KEY_CAPS_LOCK, state->key) &&
++        !n64keyboard_code_down(N64_RANDNET_KEY_CAPS_LOCK, n64keyboard_console_prev[port]))
++        n64keyboard_led[port] ^= N64_KBD_LED_CAPS_LOCK;
++    if (n64keyboard_code_down(N64_RANDNET_KEY_NUM_LOCK, state->key) &&
++        !n64keyboard_code_down(N64_RANDNET_KEY_NUM_LOCK, n64keyboard_console_prev[port]))
++        n64keyboard_led[port] ^= N64_KBD_LED_NUM_LOCK;
 +    if (!n64keyboard_code_down(n64keyboard_repeat.key, state->key))
 +        n64keyboard_repeat.key = 0;
  
      for (i = 0; i < 3; ++i) {
          if (state->key[i] == 0)
-@@ -213,8 +220,14 @@
+@@ -213,8 +248,20 @@
          if (n64keyboard_code_down(state->key[i],
              n64keyboard_console_prev[port]))
              continue;
++        for (j = 0; j < sizeof(fn)/sizeof(fn[0]); ++j)
++            if (state->key[i] == fn[j].code) break;
++        if (j < sizeof(fn)/sizeof(fn[0])) {
++            n64keyboard_console_puts(fn[j].seq);
++            continue;
++        }
 +        head = n64keyboard_console_head;
          n64keyboard_console_key(port, state->key[i], shift, ctrl);
+-    }
 +        if (head != n64keyboard_console_head)
 +            ip64_repeat_start(&n64keyboard_repeat, state->key[i], lbolt);
-     }
++    }
 +    if (n64keyboard_console_head == n64keyboard_console_tail &&
 +        ip64_repeat_due(&n64keyboard_repeat, lbolt))
 +        n64keyboard_console_key(port, n64keyboard_repeat.key, shift, ctrl);
      bcopy(state->key, n64keyboard_console_prev[port],
          sizeof(n64keyboard_console_prev[port]));
  }
-@@ -277,6 +290,10 @@
+@@ -277,6 +324,10 @@
      error = n64_si_exec(input, output);
      if (error)
          return error;
@@ -195,7 +290,7 @@
      bcopy(output + recv_offset, recv, recv_len);
      return 0;
  }
-@@ -296,7 +313,9 @@
+@@ -296,7 +347,9 @@
      send[0] = JOYBUS_CMD_IDENTIFY;
      error = n64joybus_read_command(port, JOYBUS_SEND_IDENTIFY,
          JOYBUS_RECV_IDENTIFY, send, recv);
@@ -206,7 +301,7 @@
          return error;
  
      info->port = port;
-@@ -416,7 +435,7 @@
+@@ -416,7 +469,7 @@
      int port;
      int error;
  
@@ -215,14 +310,24 @@
      if (n64keyboard_console_port < 0) {
          if ((unsigned)(ticks - n64keyboard_console_last_scan) <
              N64_KEYBOARD_SCAN_TICKS)
-@@ -443,44 +462,66 @@
+@@ -426,6 +479,7 @@
+         if (port < 0)
+             return;
+         n64keyboard_console_port = port;
++        n64keyboard_home = 0;
+         bzero(n64keyboard_console_prev[port],
+             sizeof(n64keyboard_console_prev[port]));
+     } else {
+@@ -443,44 +497,66 @@
          bzero(n64keyboard_console_prev[port],
              sizeof(n64keyboard_console_prev[port]));
          n64keyboard_console_port = -1;
+-        return;
+-    }
 +        n64keyboard_latest.present = 0;
 +        n64keyboard_repeat.key = 0;
-         return;
-     }
++        return;
++    }
 +    n64keyboard_latest = state;
      n64keyboard_console_state(port, &state);
  }
@@ -246,7 +351,7 @@
  {
      int ch;
 -    int s;
- 
+-
 -    for (;;) {
 -        s = spltty();
 -        if (n64keyboard_console_head != n64keyboard_console_tail) {
@@ -259,6 +364,10 @@
 -        }
 -        splx(s);
 -        n64keyboard_console_intr();
+-    }
+-}
+-
++
 +    if (!n64keyboard_console_poll())
 +        return -1;
 +    ch = n64keyboard_console_q[n64keyboard_console_tail];
@@ -287,7 +396,7 @@
 +        state->led = n64keyboard_led[port];
 +        n64_pi_unlock(sr);
 +        return state->present ? 0 : EBUSY;
-     }
++    }
 +    n64_pi_unlock(sr);
 +    return n64keyboard_get_state(port, state);
 +}
@@ -296,13 +405,13 @@
 +n64keyboard_set_led(unsigned port, unsigned led)
 +{
 +    n64keyboard_led[port] = led & 0xff;
- }
- 
++}
++
 +#ifndef _KERNEL /* BSD cdevsw entry points */
  static int
  n64joybus_ident_ioctl(dev_t dev, caddr_t data)
  {
-@@ -638,3 +679,4 @@
+@@ -638,3 +714,4 @@
          return ENOTTY;
      }
  }

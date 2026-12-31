@@ -5,7 +5,7 @@
 #include "../ip64/video.h"
 
 struct Randnet : n::Controller {
-  struct Report { unsigned first, second; };
+  struct Report { unsigned first, second, flags = 0; };
   std::deque<Report> keys;
   unsigned scans = 0, leds = 0;
 
@@ -29,6 +29,18 @@ struct Randnet : n::Controller {
     keys.push_back({});
   }
 
+  void symbols() {
+    for (unsigned code : {0x0703, 0x0503, 0x0d05}) {
+      keys.push_back({code, 0});
+      keys.push_back({0, 0, 0x10}); // rollover, not a key release
+      keys.push_back({code, 0});
+      keys.push_back({});
+      keys.push_back({code, 0x0e06}); // right Shift in the second slot
+      keys.push_back({});
+    }
+    type("\r");
+  }
+
   auto comm(n8 send, n8 recv, n8 input[], n8 output[]) -> n2 override {
     if (send == 1 && recv == 3 && (input[0] == 0 || input[0] == 0xff)) {
       output[0] = 0; output[1] = 2; output[2] = 0;
@@ -43,7 +55,8 @@ struct Randnet : n::Controller {
     output[1] = key.first;
     output[2] = key.second >> 8;
     output[3] = key.second;
-    for (int i = 4; i < 7; ++i) output[i] = 0;
+    output[4] = output[5] = 0;
+    output[6] = key.flags;
     return 1;
   }
 };
@@ -195,11 +208,12 @@ struct Consoles {
         tvDone = true;
         return;
       }
-      kbd->type("cat\rtvcat\r");
+      kbd->type("cat\r");
+      kbd->symbols();
       break;
     case 8:
       // Wait for both the tty echo and cat's output before interrupting.
-      if (!screen.ends_with("\ntvcat\ntvcat\n")) return;
+      if (!screen.ends_with("\n=+\\|\x60~\n=+\\|\x60~\n")) return;
       kbd->interrupt();
       break;
     case 9:
