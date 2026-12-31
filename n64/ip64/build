@@ -7,7 +7,7 @@ mkdir -p "$base" "$logs" "$TMPDIR"
 cp out/usbecm.c n64/
 # Board objects always use the latest sources. Rebuild the common kernel if
 # its ABI, product, patches, or module list changes. Preserve the old area.
-cksum "$cfg"/{configure,IP64.h,IP64_O32defs,targets,objects,env} "$cfg/platform.patch" patch-tree compat.patch host-tools lboot.patch setup plan compile > "$logs/inputs"
+cksum "$cfg"/{configure,IP64.h,IP64_O32defs,targets,objects,env} "$cfg/platform.patch" patch-tree compat.patch chunk-color.patch host-tools lboot.patch setup plan compile > "$logs/inputs"
 if ! cmp -s "$logs/inputs" "$base/inputs"; then
     if [ -d "$b" ]; then
         mv "$b" "$base/previous-$$"
@@ -22,6 +22,7 @@ if ! cmp -s "$logs/inputs" "$base/inputs"; then
     cp -r irix/cmd/lboot "$base/irix/cmd/"
     (cd irix/kern && cp -r bsd btool fs io ksys master.d ml mtune os sgi stubs sys kcommondefs kcommonrules Makefile "$k/")
     bash patch-tree
+    (cd "$base" && git apply ../chunk-color.patch)
     bash "$cfg/configure"
     bash setup
     bash host-tools > "$logs/lboot-build" 2>&1

@@ -30,7 +30,7 @@ OUT = out
 TREE = irix657m-o32
 REMOTE = $(TREE)/ip64/irix/kern/IP64O32bootarea
 INPUTS = irix/kern irix/include irix/cmd/lboot eoe/include
-SHARED = compat.patch lboot.patch sync_o32.s
+SHARED = compat.patch chunk-color.patch lboot.patch sync_o32.s
 NATIVE_HELPERS = compile host-tools patch-tree plan setup
 IP20_HELPERS = build env link relink targets
 NATIVE_MASTER = $(OUT)/native/master.ip64.c
@@ -532,7 +532,7 @@ $(KITS):
 
 .PHONY: test-cart check-patches
 # Rehearse the Indy patch order on private copies of only the touched files.
-IRIX_PATCHES = n64/common/compat.patch n64/common/lboot.patch n64/ip64/platform.patch n64/ip64/board.patch
+IRIX_PATCHES = $(addprefix n64/common/,$(filter %.patch,$(SHARED))) n64/ip64/platform.patch n64/ip64/board.patch
 CHECK = $(OUT)/patch-check
 check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(USBH_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(OUT)/usb-test/root.proto $(PROCLAIM_SRC)/.stage
 	$(MAKE) -f n64/dev/irix65/Makefile disk-sources DISKOBJ=$(CHECK)/disk

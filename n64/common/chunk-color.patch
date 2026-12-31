@@ -5,8 +5,8 @@
  
  /*
 + * color_validation() and page_mapin_pfn() use the file page offset.
-+ * With VCE avoidance an odd vnode number would invert both IP63 colors
-+ * and force temporary K2 mappings for the entire file.
++ * With VCE avoidance, adding an odd vnode number swaps the two cache
++ * colors and forces temporary K2 mappings for the entire file.
 + */
 +static uint
 +chunk_pagekey_base(vnode_t *vp)

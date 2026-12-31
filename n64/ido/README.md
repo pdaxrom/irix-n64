@@ -66,7 +66,8 @@ so Make copies the new sources.
 
 ## Changing the port
 
-The [build rules](Makefile) apply [common fixes](../common/compat.patch),
+The [build rules](Makefile) apply [compatibility fixes](../common/compat.patch),
+the [page coloring fix shared by IP63 and IP64](../common/chunk-color.patch),
 the [platform](../ip64/platform.patch) and [board](../ip64/board.patch) patches,
 then [IDO assembly fixes](asm.patch) to a private copy. Run `make check-patches`
 to check the shared patches and staged driver inputs.

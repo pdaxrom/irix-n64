@@ -44,6 +44,9 @@ include n64/lboot/host.mk
 I := $(D)/include
 RULES := n64/ido/Makefile n64/ido/tools.mk
 PATCHES := n64/common/compat.patch
+ifneq ($(filter IP63 IP64,$(IDO_TARGET)),)
+PATCHES += n64/common/chunk-color.patch
+endif
 ifeq ($(IDO_TARGET),IP63)
 include hexy/ido/board.mk
 else ifeq ($(IDO_TARGET),IP64)
