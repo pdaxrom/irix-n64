@@ -1045,7 +1045,15 @@
  	} else {
  		bcopy(fs, mtoefs(mp), sizeof(struct efs) - sizeof(struct cg));
  	}
-@@ -575,7 +611,10 @@
+@@ -502,4 +538,7 @@
+ 			goto bad;
+ 		}
++	} else if (ipum_is_block(dev)) {
++		/* Logical I/O size only. Keep the on-disk geometry intact. */
++		lbsize = 32 * 1024;
+ 	} else {
+ 		lbsize = BBTOB(fs->fs_sectors+1);
+@@ -575,7 +614,10 @@
  		}
  	}
  
@@ -1057,7 +1065,7 @@
  
  	return 0;
  
-@@ -628,13 +667,13 @@
+@@ -628,13 +670,13 @@
   * for approximately 50 GB.
   */
  static int
@@ -1196,10 +1204,17 @@
  			bp->b_relse = done;
 --- a/irix/kern/fs/efs/efs_inode.h
 +++ b/irix/kern/fs/efs/efs_inode.h
-@@ -122,3 +122,5 @@
+@@ -80,3 +80,5 @@
+ 	time_t		i_mod;		/* time inode last changed */
+ 	__int32_t	i_umtime;	/* nsecs of time last modified */
++	unsigned	i_usb_first, i_usb_end;	/* sequential range [first, end) */
++	volatile int	i_usb_error;	/* first pending async write error */
+ };
+@@ -122,3 +124,6 @@
  #define	irele(ip)	vn_rele(itov(ip))
  #define	itovfs(ip)	(itov(ip)->v_vfsp)
 +extern int ip64_efs_atime(dev_t);
++extern int ipum_is_block(dev_t);
 +#define EFS_AUTO_ATIME(ip) ip64_efs_atime((ip)->i_dev)
  #define	itoefs(ip)	mtoefs(itom(ip))
 --- a/irix/kern/fs/efs/efs_dir.c
@@ -1210,15 +1225,47 @@
 +		if (EFS_AUTO_ATIME(dp))
 +			dp->i_flags |= IACC;
  	}
+--- a/irix/kern/fs/efs/efs_inode.c
++++ b/irix/kern/fs/efs/efs_inode.c
+@@ -941,4 +941,5 @@
+ 	ASSERT(mutex_mine(&ip->i_lock));
+ 
++	ip->i_usb_end = 0;
+ 	/*
+ 	 * There are three reasons to not truncate a file:
 --- a/irix/kern/fs/efs/efs_vnodeops.c
 +++ b/irix/kern/fs/efs/efs_vnodeops.c
-@@ -445,4 +445,4 @@
+@@ -63,4 +63,5 @@
+ #include "efs_dir.h"
+ #include "efs_sb.h"
++#include "efs-write.h"
+ 
+ #ifdef DATAPIPE
+@@ -170,4 +171,6 @@
+ 		}
+ 	}
++	if (ioflag & (IO_DIRECT | IO_SYNC | IO_DSYNC))
++		ip->i_usb_end = 0;
+ 	error = efs_writei(ip, uiop, ioflag, cr, fl);
+ 
+@@ -445,4 +448,4 @@
  	 */
 -	if (!(itovfs(ip)->vfs_flag & VFS_RDONLY)) {
 +	if (!(itovfs(ip)->vfs_flag & VFS_RDONLY) && EFS_AUTO_ATIME(ip)) {
  		nanotime_syscall(&tv);
  		ip->i_flags |= IMOD;
-@@ -908,4 +908,8 @@
+@@ -715,6 +718,9 @@
+ 			if ((ioflag & IO_SYNC) || (ioflag & IO_DSYNC))
+ 				bwrite(bp);
+-			else
++			else {
+ 				bdwrite(bp);
++				ip64_writebehind(ip, uio->uio_offset, n,
++						 bmv.pboff, bmv.bsize);
++			}
+ 
+ 		} while (uio->uio_resid != 0 && n != 0);
+@@ -908,4 +914,8 @@
  		ASSERT((mask & ~AT_UPDTIMES) == 0);
 +		if ((mask & AT_UPDATIME) && !EFS_AUTO_ATIME(ip)) {
 +			mask &= ~AT_UPDATIME;
@@ -1227,3 +1274,21 @@
  		nanotime_syscall(&tv);
  		if (mask & AT_UPDATIME)
  			ip->i_atime = tv.tv_sec;
+@@ -1219,5 +1229,10 @@
+ 		VOP_FLUSH_PAGES(vp, (off_t)0, ip->i_size - 1,
+ 			(flag & FSYNC_WAIT) ? 0 : B_ASYNC, FI_NONE, error);
+-		error = 0;
++	}
++	ip->i_usb_end = 0;
++	error = ip64_sync_error(ip, error, flag & FSYNC_WAIT);
++	if (error) {
++		iunlock(ip);
++		return error;
+ 	}
+ 	if (!(flag & FSYNC_DATA) ||
+@@ -2167,4 +2182,5 @@
+ 	}
+ 
++	ip64_track_write(ip, bp);
+ 	VOP_STRATEGY(ip->i_mount->m_devvp, bp);
+ }

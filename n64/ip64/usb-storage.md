@@ -34,14 +34,22 @@ df -k /var/data
 ```
 
 For EFS use `-t efs`. Omit `-r` for writes after checking the volume.
+On USB, EFS defaults to 32 KiB logical blocks and submits sequential
+buffered writes asynchronously in 64 KiB ranges. The on-disk format is
+unchanged. Call `fsync` and check its result to wait for outstanding
+writes and catch errors. Cartridge EFS and the RAM disk keep their
+existing settings.
+
 Writable FAT is shared by default. Use `-o uid=100,gid=100,umask=077`
 to restrict the mount to `user`. FAT has no per-file Unix permissions.
 
 ## Booting from USB
 
-Keep the ROM on N64cart. For a ready [full USB image](../dev/USB.md),
-skip to the boot settings below. To copy an existing SDK installation,
-boot `root=romfs://irix-sdk.efs` with `rootrw=0` and `usbmode=host`.
+The same IRIX 6.5 ROM on N64cart boots either root. Select it in the
+[boot settings](bootenv.md) and set `kernname` to the matching kernel
+file on that root. For a ready [full USB image](../dev/USB.md), skip
+to the USB settings below. To copy an existing SDK installation, boot
+`root=romfs://irix-sdk.efs` with `rootrw=0` and `usbmode=host`.
 
 Use a separate, **empty, unmounted EFS** partition. This example uses slot 2.
 `efscopy` keeps the destination geometry and preserves source inode numbers.

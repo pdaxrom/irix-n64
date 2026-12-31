@@ -593,6 +593,8 @@ test-cart: test-hid $(OUT)/usb-host.c $(USBH_STAGE) $(OUT)/test-root $(FONT) | $
 	$(OUT)/test-bootenv
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/cart.c -o $(OUT)/test-cart
 	$(OUT)/test-cart
+	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/efs-write.c -o $(OUT)/test-efs-write
+	$(OUT)/test-efs-write
 	$(CC) -std=c99 -Wall -Wextra -Werror -In64/ip64 n64/tests/flash.c -o $(OUT)/test-flash
 	$(OUT)/test-flash
 	$(OUT)/test-root

@@ -242,6 +242,15 @@ region(dev_t dev)
     return NULL;
 }
 
+/* EFS can also be mounted on cartridge NOR or the RAM-backed /var.
+ * Use the block vertex, including non-root USB partitions. */
+int
+ipum_is_block(dev_t dev)
+{
+    struct slice *p = region(dev);
+    return p && p->block == dev;
+}
+
 static unsigned
 blocks(dev_t dev)
 {

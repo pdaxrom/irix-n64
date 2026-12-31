@@ -135,17 +135,20 @@ vardisk.o: $(SRC)/common/board-names.h $(CFG)/../common/vardisk.h $(CFG)/var-ext
 ram.o: overlay/io/ram.c $(RULES)
 	/usr/bin/cc $(KCFLAGS) -c overlay/io/ram.c -o $@
 
-efs_vfsops.o: overlay/fs/efs/efs_vfsops.c $(RULES)
+efs_inode.o: overlay/fs/efs/efs_inode.c overlay/fs/efs/efs_inode.h $(RULES)
+	/usr/bin/cc $(KCFLAGS) -I../fs/efs -c overlay/fs/efs/efs_inode.c -o $@
+
+efs_vfsops.o: overlay/fs/efs/efs_vfsops.c overlay/fs/efs/efs_inode.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -I../fs/efs -c overlay/fs/efs/efs_vfsops.c -o $@
 
-efs_vnodeops.o: overlay/fs/efs/efs_vnodeops.c overlay/fs/efs/efs_inode.h $(RULES)
+efs_vnodeops.o: $(CFG)/efs-write.h overlay/fs/efs/efs_vnodeops.c overlay/fs/efs/efs_inode.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -I../fs/efs -c overlay/fs/efs/efs_vnodeops.c -o $@
 
 efs_dir.o: overlay/fs/efs/efs_dir.c overlay/fs/efs/efs_inode.h $(RULES)
 	/usr/bin/cc $(KCFLAGS) -I../fs/efs -c overlay/fs/efs/efs_dir.c -o $@
 
-efs.a: efs_vfsops.o efs_vnodeops.o efs_dir.o
-	ar cr $@ efs_vfsops.o efs_vnodeops.o efs_dir.o
+efs.a: efs_inode.o efs_vfsops.o efs_vnodeops.o efs_dir.o
+	ar cr $@ efs_inode.o efs_vfsops.o efs_vnodeops.o efs_dir.o
 
 kernel.o: $(BOARD) $(VAROBJS) ml.a btool_lib.o prsgi.o
 	/usr/bin/ld -G 8 -woff 84,47,39,17 -mips3 -o32 -nostdlib -r -o $@ $(BOARD) $(VAROBJS) $(VECTORS) $(CPU) ml.a btool_lib.o prsgi.o
