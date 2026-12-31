@@ -60,7 +60,7 @@ make -j6 ip63-check-multi
 
 | Интерфейс | Реализация |
 | --- | --- |
-| SD и корень EFS, запись при `rootrw=1` | [sd.c](ip63/sd.c), [spi.c](ip63/spi.c), [sd-dma.h](ip63/sd-dma.h) |
+| SD и корень EFS, запись при `rootrw=1` | [sd.c](ip63/sd.c), [spi.c](ip63/spi.c), [DMA](ip63/sd-dma.h), [очередь](ip63/sd-queue.h) |
 | UART и экранный терминал | [STREAMS](../n64/common/ipcu.h), [uart.c](ip63/uart.c) |
 | `/dev/fb0`, курсор и Blitter | [hxfb.c](ip63/hxfb.c) |
 | `/dev/kbd0` и `/dev/mouse0`, события PS/2 | [hxinput.c](ip63/hxinput.c) |

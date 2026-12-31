@@ -32,10 +32,10 @@ $(D)/spi.o: hexy/ip63/spi.c hexy/ip63/spi-byte.h $(PMAX)/firmware/tang-boot/sd.c
 	$(IP63_CC) -DHEXY_SD_INSTALL -DIP63_SD_DMA -ffunction-sections -I$(PMAX)/firmware/tang-boot -I$(PMAX)/bios -c $< -o $@.all
 	$(M)ld -EB -m elf32ebmip -r --gc-sections -u ip63_disk -u ip63_disk_read \
 	    -u ip63_disk_write -u ip63_disk_writable -u ip63_capacity \
-	    -u ip63_sd_retries -u ip63_sd_late -u sd_ticks -o $@ $@.all
+	    -u ip63_sd_retries -u ip63_sd_late -u ip63_disk_dma_base -u sd_ticks -o $@ $@.all
 $(D)/sd-burst.o: $(PMAX)/firmware/sd_install_burst.c $(PMAX)/firmware/tang-boot/sd.h
 	$(IP63_CC) -DHEXY_SD_INSTALL -c $< -o $@
-$(D)/obj/sd.o: n64/common/raw-root.h n64/ip64/diskio.h hexy/ip63/sd-dma.h
+$(D)/obj/sd.o: n64/common/raw-root.h n64/ip64/diskio.h hexy/ip63/sd-dma.h hexy/ip63/sd-queue.h
 
 # The direct Verilator fixture supplies zeroed RAM. The normal BIOS image
 # still executes the full IRIX low-memory initialization.

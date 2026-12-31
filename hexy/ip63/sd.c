@@ -40,6 +40,16 @@ static unsigned root_blocks(void) { return blocks; }
 #define SD_PORT ((volatile unsigned *)0xb0018000u)
 #include "sd-dma.h"
 
+#ifdef IP63_SD_WRITE
+extern int ip63_disk_dma_base(unsigned *);
+static void sd_invalidate_data(void)
+{
+    *(volatile unsigned *)0xb0030024u = 2;
+    __synchronize();
+}
+#include "sd-queue.h"
+#endif
+
 static void init_dma(void)
 {
     spinlock_init(&dma_lock, "sddma");
@@ -83,6 +93,8 @@ void ip63_sd_init(void)
     }
     mutex_init(&bus,MUTEX_DEFAULT,"sdspi");
     init_dma();
+    sd_stats.enabled = ip63_disk_dma_base(&sd_base);
+    if (sd_stats.enabled) printf("IP63 SD DMA queue enabled\n");
     ip63_register_raw_root();
     add_to_inventory(INV_BUS,HX_SPI,0,0,0);
     device_inventory_add(rootdev,INV_DISK,HX_SD,part,0,ip63_capacity());
@@ -148,6 +160,14 @@ int iprdstrategy(buf_t *bp)
             int status;
             unsigned before, late;
             mutex_lock(&bus, PZERO);
+#ifdef IP63_SD_WRITE
+            if (sd_can_queue(p, bp->b_bcount)) {
+                sd_enqueue(bp, mapped);
+                mutex_unlock(&bus);
+                return 0;
+            }
+            sd_drain();
+#endif
             before = ip63_sd_retries();
             late = ip63_sd_late();
 #ifdef IP63_SD_WRITE

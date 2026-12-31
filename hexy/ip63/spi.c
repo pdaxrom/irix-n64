@@ -121,14 +121,24 @@ int ip63_disk(unsigned part)
 #endif
     return blocks;
 }
+#ifdef IP63_SD_DMA
+int ip63_disk_dma_base(unsigned *base)
+{
+    if (!blocks || !card.block_addressed || blocks - 1 > ~0u - start ||
+        SPI[6] != 0x53524231u || !(SPI[4] & 32)) return 0;
+    *base = start;
+    return 1;
+}
+#endif
+
 /* Only kernels with pinned buffers and a completion handler opt in. */
 static int dma_run(unsigned sector, const void *p, unsigned count, int write)
 {
 #ifdef IP63_SD_DMA
     extern int ip63_sd_dma(unsigned, const void *, unsigned, int);
-    if (count > 1 && !((unsigned long)p & 511) && card.block_addressed &&
-        SPI[6] == 0x53524231u && (SPI[4] & 32) && blocks - 1 <= ~0u - start)
-        return ip63_sd_dma(start + sector, p, count > 32 ? 32 : count, write);
+    unsigned base;
+    if (count > 1 && !((unsigned long)p & 511) && ip63_disk_dma_base(&base))
+        return ip63_sd_dma(base + sector, p, count > 32 ? 32 : count, write);
 #endif
     return 0;
 }

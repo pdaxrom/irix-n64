@@ -17,7 +17,8 @@ enum {
     HX_STATS,
     HX_NET_DIAG,
     HX_NET_RING,
-    HX_NET_DMA
+    HX_NET_DMA,
+    HX_SD_DMA
 };
 struct hx_rect {
     unsigned x, y, w, h, sx, sy, copy, pixel;
@@ -61,5 +62,9 @@ struct hx_net_ring {
 struct hx_net_dma {
     unsigned active, status, published, returned, peak, blocked, cancelled, faults;
     unsigned wakes, batches, budget, max_ticks, max_irq;
+};
+struct hx_sd_dma {
+    unsigned enabled, depth, peak, irqs, recovered, cancelled, errors, fallback;
+    unsigned reads, writes, sectors_in, sectors_out;
 };
 #endif

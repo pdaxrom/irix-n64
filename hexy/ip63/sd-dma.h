@@ -12,6 +12,9 @@ static lock_t dma_lock;
 static sv_t dma_wait;
 static volatile int waiting;
 static volatile unsigned result;
+#ifdef IP63_SD_WRITE
+static int sd_queue_irq(void);
+#endif
 
 /* IP2 is shared with the console. Do not probe the extended window on
  * older bitstreams. Serialize acknowledgement with the timeout path. */
@@ -19,7 +22,13 @@ int ip63_sd_irq(void)
 {
     int s;
     unsigned status;
-    if (!waiting) return 0;
+    if (!waiting) {
+#ifdef IP63_SD_WRITE
+        return sd_queue_irq();
+#else
+        return 0;
+#endif
+    }
     s = mutex_spinlock(&dma_lock);
     status = DMA_CTL;
     if (waiting && (status & DMA_IRQ)) {
@@ -32,31 +41,46 @@ int ip63_sd_irq(void)
     return (status & DMA_IRQ) != 0;
 }
 
-/* The caller owns the SD bus throughout DMA. Split at physical page gaps.
- * Zero means no DMA was issued. A negative result is
- * final even if the card accepted only part of a CMD25. */
-int ip63_sd_dma(unsigned lba, const void *buffer, unsigned count, int write)
+/* Limit a command to one physically contiguous span of the mapped buffer. */
+static unsigned dma_span(const void *buffer, unsigned count, paddr_t *address)
 {
     unsigned char *p = (unsigned char *)buffer;
     paddr_t pa;
     unsigned bytes = NBPP - ((unsigned long)p & (NBPP - 1));
-    unsigned status, start, ctl, elapsed;
-    int s, sleepable;
-    timespec_t ts;
-    if (!count || count > 32 || ((unsigned long)p & 511)) return 0;
+    if (!count || ((unsigned long)p & 511)) return 0;
+    if (count > 32) count = 32;
     pa = kvtophys(p);
     while (bytes < count * 512 && kvtophys(p + bytes) == pa + bytes)
         bytes += NBPP;
     if (bytes / 512 < count) count = bytes / 512;
-    if (count < 2 || pa < 0x20000 || pa > IP63_RAM_BYTES - count * 512 ||
+    if (pa < 0x20000 || pa > IP63_RAM_BYTES - count * 512 ||
         (pa & 511)) return 0;
-    sleepable = ip63_init_pid && isspl0(getsr());
-    ctl = 1 | (write ? 2 : 0) | (sleepable ? 4 : 0);
-    if (DMA_CTL & DMA_BUSY) return -1;
+    *address = pa;
+    return count;
+}
+
+static void dma_program(paddr_t pa, unsigned lba, unsigned count)
+{
     __synchronize();
     SD_PORT[9] = (unsigned)pa;
     SD_PORT[10] = lba;
     SD_PORT[11] = count;
+}
+
+/* The caller owns the SD bus throughout DMA. Zero means no DMA was issued.
+ * A negative result is final even after a partially completed CMD25. */
+int ip63_sd_dma(unsigned lba, const void *buffer, unsigned count, int write)
+{
+    paddr_t pa;
+    unsigned status, start, ctl, elapsed;
+    int s, sleepable;
+    timespec_t ts;
+    count = dma_span(buffer, count, &pa);
+    if (count < 2) return 0;
+    sleepable = ip63_init_pid && isspl0(getsr());
+    ctl = 1 | (write ? 2 : 0) | (sleepable ? 4 : 0);
+    if (DMA_CTL & DMA_BUSY) return -1;
+    dma_program(pa, lba, count);
     start = sd_ticks();
     s = 0;
     if (sleepable) {

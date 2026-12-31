@@ -49,7 +49,7 @@ out/ip63/kbd-test: hexy/tests/kbd.c hexy/ip63/hxkbd.h n64/common/tty-key.h $(PMA
 out/ip63/kdsp-test: hexy/tests/kdsp.c hexy/ip63/hxkdsp.h n64/ip64/kdsp.h
 	@mkdir -p $(@D)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
-out/ip63/sd-dma-test: hexy/tests/sd-dma.c hexy/ip63/sd-dma.h
+out/ip63/sd-dma-test: hexy/tests/sd-dma.c hexy/ip63/sd-dma.h hexy/ip63/sd-queue.h hexy/ip63/hx.h
 	@mkdir -p $(@D)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 out/ip63/spi-byte-test: hexy/tests/spi-byte.c hexy/ip63/spi-byte.h
