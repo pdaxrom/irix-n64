@@ -134,6 +134,12 @@ int hxioctl(dev_t d, int cmd, void *a, int flags, cred_t *c, int *rv)
         return copyout(&hx_stats, a, sizeof(hx_stats)) ? EFAULT : 0;
     }
 #ifndef IP63_RESCUE
+    if (i == CTL && cmd == HX_EFS_WRITE) {
+        extern void ip63_efs_snapshot(struct hx_efs_write *);
+        struct hx_efs_write info;
+        ip63_efs_snapshot(&info);
+        return copyout(&info, a, sizeof(info)) ? EFAULT : 0;
+    }
     if (i == CTL && cmd == HX_SD_DMA) {
         extern void ip63_sd_snapshot(struct hx_sd_dma *);
         struct hx_sd_dma info;

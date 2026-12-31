@@ -102,6 +102,19 @@ void ip63_sd_init(void)
            writable ? "read-only until root check" : "read-only");
 }
 #endif
+/* Negative for RAM filesystems, early boot and controllers without DMA. */
+int ip63_efs_depth(dev_t dev)
+{
+#ifdef IP63_SD_WRITE
+    if (dev == rootdev && remount && sd_stats.enabled) {
+        int s = spl7();
+        int depth = sd_stats.depth;
+        splx(s);
+        return depth;
+    }
+#endif
+    return -1;
+}
 int ip63_efs_atime(dev_t dev)
 {
     extern char arg_rootatime[];

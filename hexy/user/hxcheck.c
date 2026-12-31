@@ -69,12 +69,16 @@ static void status(void)
 {
     int d = device("/dev/hxctl", O_RDONLY);
     struct hx_sd_dma sd;
+    struct hx_efs_write efs;
     ctl(d, HX_STATS, &stats);
     if (ioctl(d, HX_SD_DMA, &sd) == 0)
         printf("HX SD DMA active=%u queue=%u peak=%u irq=%u read=%u/%u write=%u/%u "
                "fallback=%u recovered=%u cancel=%u errors=%u\n",
                sd.enabled, sd.depth, sd.peak, sd.irqs, sd.sectors_in, sd.reads,
                sd.sectors_out, sd.writes, sd.fallback, sd.recovered, sd.cancelled, sd.errors);
+    if (ioctl(d, HX_EFS_WRITE, &efs) == 0)
+        printf("HX EFS pushes=%u deferred=%u clusters=%u sectors=%u errors=%u\n",
+               efs.pushes, efs.deferred, efs.clusters, efs.sectors, efs.errors);
     close(d);
     printf(
         "HX IRQ %u %u %u %u %u %u RX %u TX %u drop %u speed %u under %u/%u bad %u/%u lost %u/%u\n",

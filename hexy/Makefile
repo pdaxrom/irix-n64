@@ -37,16 +37,20 @@ out/ip63/o32: hexy/tests/o32.S hexy/tests/o32.ld hexy/Makefile | ip63-userland
 	    -nostdlib -static -Iout/irix-gcc/65/usr/include -Wl,-T,hexy/tests/o32.ld -o $@ $<
 
 .PHONY: ip63-host-test ip63-userland ip63-early-efs ip63-user-efs ip63-debug
-ip63-host-test: out/ip63/arith-test out/ip63/spi-byte-test out/ip63/sd-dma-test out/ip63/kdsp-test out/ip63/kbd-test
+ip63-host-test: out/ip63/arith-test out/ip63/spi-byte-test out/ip63/sd-dma-test out/ip63/efs-write-test out/ip63/kdsp-test out/ip63/kbd-test
 	out/ip63/arith-test
 	out/ip63/spi-byte-test
 	out/ip63/sd-dma-test
+	out/ip63/efs-write-test
 	out/ip63/kdsp-test
 	out/ip63/kbd-test
 out/ip63/kbd-test: hexy/tests/kbd.c hexy/ip63/hxkbd.h n64/common/tty-key.h $(PMAX)/bios/ps2_keyboard.c $(PMAX)/bios/ps2_keyboard.h $(PMAX)/bios/myfpga_input_decode.c $(PMAX)/bios/myfpga_input.h
 	@mkdir -p $(@D)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I$(PMAX)/bios -I$(PMAX)/firmware/tang-boot $(filter %.c,$^) -o $@
 out/ip63/kdsp-test: hexy/tests/kdsp.c hexy/ip63/hxkdsp.h n64/ip64/kdsp.h
+	@mkdir -p $(@D)
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+out/ip63/efs-write-test: hexy/tests/efs-write.c hexy/ip63/efs-write.h hexy/ip63/hx.h
 	@mkdir -p $(@D)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 out/ip63/sd-dma-test: hexy/tests/sd-dma.c hexy/ip63/sd-dma.h hexy/ip63/sd-queue.h hexy/ip63/hx.h
