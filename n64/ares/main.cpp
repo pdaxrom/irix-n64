@@ -128,6 +128,9 @@ struct Cart : n::PIDevice {
   unsigned replayed = 0;
   CartUSB usb;
   USBStick stick;
+  const char *dmaFault = std::getenv("IP64_USB_DMA_FAULT");
+  bool dmaFailed = false;
+  unsigned dmaIn = 0, dmaOut = 0;
   std::string usbMode;
   Consoles consoles;
   CommandTest commands;
@@ -710,6 +713,9 @@ struct Cart : n::PIDevice {
         ++usbStops;
       }
       ++usbWrites;
+      // The physical N64 can reach the probe with PI_ERROR already set.
+      if (stick.scenario == "hubrw" && reg == CartUSB::regBase + CartUSB::main && data == 3)
+        n::pi.io.error = 1;
       if (!stick.scenario.empty()) stick.write(usb, reg, data);
       else usb.write(reg, data);
       irq();
@@ -754,18 +760,56 @@ struct Cart : n::PIDevice {
     half = 0;
     return true;
   }
+  // N64cart advances the USB DPRAM address after each pair of PI
+  // halfwords. A single PI DMA burst transfers a complete EPX packet.
+  void nextWord() {
+    if (half != 2) return;
+    if (reg < CartUSB::ramBase || reg + 4 >= CartUSB::ramBase + sizeof usb.ram)
+      fail("PI burst outside USB DPRAM");
+    reg += 4;
+    half = 0;
+  }
+
+  // Corrupt one halfword as well as faulting PI. The current packet
+  // must be recopied by PIO without another USB transaction.
+  bool corruptBurst(bool in) {
+    if (!n::pi.io.dmaBusy || reg != CartUSB::ramBase + 0x180) return false;
+    if (dmaFailed) fail("PI DMA repeated after fallback");
+    bool bulk = usb.ram[0x100/4] == 0xa8000180;
+    if (bulk) ++(in ? dmaIn : dmaOut);
+    if (!dmaFault) return false;
+    if (!bulk) {
+      // The probe gets a silent data mismatch without a PI error.
+      if (!in || std::strcmp(dmaFault, "probe")) return false;
+    } else if (in && !std::strcmp(dmaFault, "read")) {
+      n::queue.remove(n::Queue::PI_DMA_Write);  // BUSY until PI reset
+    } else if (!in && !std::strcmp(dmaFault, "write")) {
+      n::pi.io.error = 1;
+    } else return false;
+    dmaFailed = true;
+    return true;
+  }
+
   maybe<u16> piReadHalf(n::PIDeviceTiming) override {
     if (reg >= IP64_ENV_PI && reg < IP64_ENV_PI + IP64_ENV_BYTES) {
       auto offset = reg - IP64_ENV_PI + 2 * half++;
       if (offset + 2 > IP64_ENV_BYTES) fail("SRAM read out of range");
       return u16(consoles.sram[offset] << 8 | consoles.sram[offset+1]);
     }
-    if (!half++) { word = read(); return u16(word >> 16); }
+    nextWord();
+    if (!half++) {
+      word = read();
+      if (corruptBurst(true)) word ^= 0x10000;
+      return u16(word >> 16);
+    }
     return u16(word);
   }
   void piWriteHalf(u16 data, n::PIDeviceTiming) override {
-    if (!half++) word = unsigned(data) << 16;
-    else write(word | data);
+    nextWord();
+    if (!half++) {
+      if (corruptBurst(false)) data ^= 1;
+      word = unsigned(data) << 16;
+    } else write(word | data);
   }
 };
 
@@ -1155,6 +1199,9 @@ int main(int argc, char** argv) {
     if (cart.stick.medium.rootDisk && !cart.stick.medium.readOnly && !cart.halted)
       fail("USB root test did not halt");
     cart.stick.check();
+    if (cart.dmaFault && !cart.dmaFailed) fail("Missing PI DMA fault");
+    if (cart.stick.scenario == "hubrw" && !cart.dmaFault && (!cart.dmaIn || !cart.dmaOut))
+      fail("Missing disk DMA read or write");
     if (cart.stick.scenario == "empty" && std::getenv("IP64_ROOT"))
       return cart.halted && !cart.panic && !cart.prompts ? 0 : 1;
     if (cart.stick.nic.enabled) cart.stick.nic.check(cart.usb.peer);

@@ -1,11 +1,12 @@
 /*
  * IP64 host controller for the ReBSD USB core and hub driver. A single
  * IRIX service thread owns all pipes and handles exploration, HID,
- * disk and network I/O. Only short register sequences run with PI masked.
+ * disk and network I/O. Release PI between packets and status polls.
  */
 #include <sys/types.h>
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/immu.h>
 #include <sys/kmem.h>
 #include <sys/hwgraph.h>
 #include <sys/invent.h>
@@ -35,7 +36,19 @@
 #define EPX_BUFFER      (DPRAM + 0x80)
 #define EPX_CTRL        (DPRAM + 0x100)
 #define EPX_DATA        0x180u
+#define EPX_BYTES       64u
 #define EPX_TYPE(t)     (0xa0000000u | ((t) << 26) | EPX_DATA)
+
+#define PI_REGS         ((volatile unsigned *)0xa4600000u)
+#define PI_DRAM_ADDR    PI_REGS[0]
+#define PI_CART_ADDR    PI_REGS[1]
+#define PI_RD_LEN       PI_REGS[2]  /* RDRAM to cartridge */
+#define PI_WR_LEN       PI_REGS[3]  /* cartridge to RDRAM */
+#define PI_STATUS       PI_REGS[4]
+#define PI_BUSY         3u          /* DMA or programmed I/O */
+#define PI_ERROR        4u
+#define PI_RESET        1u
+#define PI_ACK          2u
 
 #define SIE_BASE        0x20008000u /* EP0_INT_1BUF and pull-downs */
 #define KEEP_ALIVE      0x0400u
@@ -97,9 +110,13 @@ static struct {
     struct usb_bus bus;
     struct usb_root_hub root;
     unsigned speed, change, notify, sie;
+    volatile unsigned *dma;
+    unsigned dma_timeout;
     struct periodic intr[PERIODIC_SLOTS + 1]; /* hardware slots start at 1 */
     unsigned bulk_pid[USB_MAX_PIPES];
 } host;
+
+static void probe_disk_dma(void);
 
 static void
 lock_pi(void)
@@ -126,11 +143,13 @@ controller_start(struct usb_hcd *hc)
     WR(EPX_BUFFER, 0);
     WR(MAIN_CTRL, 3);               /* HOST_NDEVICE | CONTROLLER_EN */
     WR(INT_EP_CTRL, 0);
+    probe_disk_dma();
     /* Start framing before polling SPEED. With pull-downs alone the
      * RP2040 on N64cart reported no device even with a drive attached. */
     host.sie = SIE_DETECT;
     WR(SIE_CTRL, host.sie);
     n64pi_bus_leave(&owner);
+    printf("usb0: disk transfers using %s\n", host.dma ? "PI DMA" : "PIO");
     return USB_STATUS_NORMAL_COMPLETION;
 }
 
@@ -390,6 +409,90 @@ write_packet(const uByte *src, unsigned len)
     }
 }
 
+static unsigned
+swap_word(unsigned v)
+{
+    v = (v << 16) | (v >> 16);
+    return ((v & 0xff00ff00u) >> 8) | ((v & 0x00ff00ffu) << 8);
+}
+
+/* PI locked, EPX owned by the CPU. Use a private uncached buffer so
+ * neither the physical layout nor the cache state of the caller's
+ * buffer matters. Keep USBCFG.BSWAP32 clear for register accesses. */
+static int
+disk_dma(int in, unsigned *data)
+{
+    volatile unsigned *buf = host.dma;
+    unsigned i, start, status;
+
+    if (!in)
+        for (i = 0; i < EPX_BYTES / 4; ++i) buf[i] = swap_word(data[i]);
+    n64_pi_sync();
+    start = get_r4k_counter();
+    while ((status = PI_STATUS) & PI_BUSY)
+        if (get_r4k_counter() - start >= host.dma_timeout) goto fail;
+    /* Programmed I/O can leave a sticky error even before the first
+     * DMA. Clear it only on an idle bus, before starting this packet. */
+    if (status & PI_ERROR) {
+        PI_STATUS = PI_RESET | PI_ACK;
+        n64_pi_sync();
+    }
+    PI_DRAM_ADDR = KDM_TO_PHYS(buf);
+    PI_CART_ADDR = DPRAM + EPX_DATA;
+    n64_pi_sync();
+    if (PI_STATUS & (PI_BUSY | PI_ERROR)) goto fail;
+    if (in) PI_WR_LEN = EPX_BYTES - 1;
+    else PI_RD_LEN = EPX_BYTES - 1;
+    n64_pi_sync();
+    while ((status = PI_STATUS) & PI_BUSY)
+        if (get_r4k_counter() - start >= host.dma_timeout) goto fail;
+    if (status & PI_ERROR) goto fail;
+    PI_STATUS = PI_ACK;
+    n64_pi_sync();
+    if (in)
+        for (i = 0; i < EPX_BYTES / 4; ++i) data[i] = swap_word(buf[i]);
+    return 1;
+fail:
+    PI_STATUS = PI_RESET | PI_ACK;
+    n64_pi_sync();
+    host.dma = 0;
+    return 0;
+}
+
+/* Before enumeration, check each direction against independent PIO
+ * accesses. Different patterns catch a missing write or a stuck address. */
+static void
+probe_disk_dma(void)
+{
+    /* Startup flushes BSS. Keep complete 16-byte D-cache lines private
+     * and use only their KSEG1 alias afterwards, as for Joybus DMA. */
+    static uByte storage[EPX_BYTES + 15];
+    unsigned a[EPX_BYTES / 4], b[EPX_BYTES / 4], i;
+    host.dma = (volatile unsigned *)((K0_TO_K1(storage) + 15) & ~15u);
+    host.dma_timeout = findcpufreq_raw() / 1000;  /* 1 ms per PI burst */
+    for (i = 0; i < EPX_BYTES / 4; ++i) a[i] = 0x01234567u + i * 0x04040404u;
+    write_packet((uByte *)a, EPX_BYTES);
+    if (!disk_dma(1, b) || bcmp(a, b, EPX_BYTES)) {
+        host.dma = 0;
+        return;
+    }
+    for (i = 0; i < EPX_BYTES / 4; ++i) a[i] = ~a[i];
+    if (!disk_dma(0, a)) return;
+    read_packet(EPX_DATA, (uByte *)b, EPX_BYTES);
+    if (bcmp(a, b, EPX_BYTES)) host.dma = 0;
+}
+
+/* On failure redo the local copy only. OUT has not yet been submitted
+ * to the SIE and IN is already acknowledged, with its bytes still in EPX. */
+static void
+bulk_copy(enum packet_mode mode, int in, uByte *p, unsigned len)
+{
+    if (mode == DISK_DATA && host.dma && len == EPX_BYTES &&
+        !((unsigned)p & 3) && disk_dma(in, (unsigned *)p)) return;
+    if (in) read_packet(EPX_DATA, p, len);
+    else write_packet(p, len);
+}
+
 /* EPX is shared with control transfers. Keep DATA0/1 on the pipe across
  * CBW, data and CSW phases, including transfers to the opposite endpoint. */
 static usb_error_t
@@ -400,6 +503,7 @@ bulk(struct usb_xfer *x)
     unsigned addr = ep->bEndpointAddress, in = UE_GET_DIR(addr);
     unsigned packet = UGETW(ep->wMaxPacketSize), n, want, have = 0;
     int nic = x->ux_pipe == ipnet_tx_pipe || x->ux_pipe == ipnet_rx_pipe;
+    int had_dma = host.dma != 0;
     unsigned cmd = in ? RECEIVE_DATA : SEND_DATA;
     enum packet_mode mode = nic ? NIC_DATA : NORMAL_PACKET;
     unsigned tries, status = 0, buffer = 0, pos = 0, faults = 0, ctrl = 0;
@@ -434,7 +538,7 @@ bulk(struct usb_xfer *x)
         if (nic && in && have) deadline = packet_start + timeout;
         for (tries = 1; ; ++tries) {
             int duplicate = 0;
-            if (!in && want) write_packet(p + have, want);
+            if (!in && want) bulk_copy(mode, 0, p + have, want);
             error = transaction(host.sie, cmd,
                 *pid | want | (in ? 0 : BUF_FULL), deadline, &n,
                 nic && in && !have ? NIC_POLL_IN : mode);
@@ -482,7 +586,7 @@ bulk(struct usb_xfer *x)
             error = USB_STATUS_IO_ERROR;
             break;
         }
-        if (in) read_packet(EPX_DATA, p + have, n);
+        if (in) bulk_copy(mode, 1, p + have, n);
         have += n;
         if (n < packet || have == x->ux_length) break;
         n64pi_bus_leave(&owner);
@@ -493,6 +597,8 @@ bulk(struct usb_xfer *x)
     WR(SIE_STATUS, TRANS_CLEAR);
     WR(EPX_CTRL, EPX_TYPE(UE_CONTROL));
     n64pi_bus_leave(&owner);
+    if (had_dma && !host.dma)
+        printf("usb0: disk PI DMA failed, using PIO\n");
     if (faults && error != USB_STATUS_CANCELLED) {
         unsigned count = ++reports[in != 0][error != 0];
         if (count <= 4 || !(count & (count - 1)))

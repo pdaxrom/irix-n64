@@ -246,17 +246,18 @@ audio: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 USB_EFS ?= out/macos-efs/usb-test.efs
 USB_NIC_CASES = rtl8150 rtlfault rtlrx rtlseq rtlpace rtldrop ecm
 USB_CASES = flash hub hubplug hubcycle hubrw hubfail replug empty timeout stall invalid other off device $(USB_NIC_CASES)
-USB_RUNS = $(addprefix usbh-,$(USB_CASES))
+USB_DMA_RUNS = usbh-dma-probe usbh-dma-read usbh-dma-write
+USB_RUNS = $(addprefix usbh-,$(USB_CASES)) $(USB_DMA_RUNS)
 .PHONY: usbhost umass $(USB_RUNS)
 usbhost: $(USB_RUNS) volumes
 include n64/ares/volumes.mk
-umass: usbh-hubrw usbh-hubfail
+umass: usbh-hubrw usbh-hubfail $(USB_DMA_RUNS)
 $(B)/$(ARES_IMAGE)-host-multi.bin: $(MULTI_EFS)
 $(B)/$(ARES_IMAGE)-host-umass.bin: $(USB_EFS)
 $(B)/$(ARES_IMAGE)-host-multi.bin $(B)/$(ARES_IMAGE)-host-umass.bin: $(B)/pack
 	umask 077; tmp=$@.$$$$; $(B)/pack $(filter-out $(B)/pack,$^) $$tmp && mv $$tmp $@
 usbh-replug usbh-hubplug $(addprefix usbh-,$(USB_NIC_CASES)): $(B)/$(ARES_IMAGE)-host-multi.bin
-usbh-hubrw usbh-hubfail: $(B)/$(ARES_IMAGE)-host-umass.bin
+usbh-hubrw usbh-hubfail $(USB_DMA_RUNS): $(B)/$(ARES_IMAGE)-host-umass.bin
 .PHONY: uart-0 uart-1 uart-2
 uart-0 uart-1 uart-2: $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin
 	@set -eu; log=$(B)/$(ARES_IMAGE)-$@; \
@@ -267,6 +268,8 @@ uart-0 uart-1 uart-2: $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin
 $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	@set -eu; testname=$(@:usbh-%=%); log=$(B)/$(ARES_IMAGE)-$@; \
 	role=host; cart=$(FLASH); \
+	unset IP64_USB_DMA_FAULT; \
+	case $$testname in dma-*) export IP64_USB_DMA_FAULT=$${testname#dma-}; testname=hubrw;; esac; \
 	case $$testname in \
 	    off|device) role=$$testname;; \
 	    hubrw|hubfail) cart=$(B)/$(ARES_IMAGE)-host-umass.bin;; \
@@ -276,6 +279,11 @@ $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	    $$cart U $(PI_CYCLES) >$$log.log 2>$$log.trace || \
 	    { tail -20 $$log.log; tail -10 $$log.trace; exit 1; }; \
 	grep -q "^IP64 SRAM usbmode=$$role" $$log.log; grep -q '^ARES-DONE' $$log.log; \
+	case $@ in \
+	    usbh-dma-probe) grep -q '^usb0: disk transfers using PIO' $$log.log;; \
+	    usbh-dma-*) grep -q '^usb0: disk PI DMA failed, using PIO' $$log.log;; \
+	    usbh-hubrw) grep -q '^usb0: disk transfers using PI DMA' $$log.log;; \
+	esac; \
 	if test "$$cart" = "$(B)/$(ARES_IMAGE)-host-multi.bin"; then \
 	    grep -q '^IRIS console login: root' $$log.log; \
 	    case $$testname in \
@@ -321,7 +329,7 @@ $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	        grep -q '^umass: /hw/disk/usb0 /hw/rdisk/usb0 sectors=8192 bytes=512' $$log.log;; \
 	    *) if grep -Eq 'usb0: mass storage|^umass' $$log.log; then exit 1; fi;; \
 	esac; \
-	echo "PASS ares usbmode=$$role $$testname"
+	echo "PASS ares usbmode=$$role $(@:usbh-%=%)"
 
 # Transfer a binary over loopback on both read-only and writable EFS.
 .PHONY: ftp

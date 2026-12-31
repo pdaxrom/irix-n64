@@ -34,7 +34,7 @@ own images and prerequisites.
 | `ares-net` | DHCP, DNS, routes and ping on the simulated ECM link |
 | `ares-io`, `ares-uart` | Cartridge I/O faults and UART input during reads |
 | `ares-romfs`, `ares-power` | Root selection, writes, warm reboot, shutdown and RESET |
-| `ares-usbhost`, `ares-umass`, `ares-volumes` | Hubs, reconnects, block I/O, FAT, EFS and swap |
+| `ares-usbhost`, `ares-umass`, `ares-volumes` | Hubs, reconnects, block I/O, PI DMA and PIO fallback, FAT, EFS and swap |
 | `ares-hid`, `ares-audio` | USB input and [audio playback](../ip64/audio.md) |
 | `ares-rootfs65` | Standalone 6.5 shell and login after a read-only restart |
 | `ares-dev65`, `ares-libm65` | Installed headers, C compiler, math library and object tools |

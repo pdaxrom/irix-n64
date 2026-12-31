@@ -77,6 +77,13 @@ USB partition. There is no automatic fallback.
 
 ## Measure sequential I/O
 
+At boot, `usb0: disk transfers using PI DMA` confirms that the driver
+verified both directions against programmed I/O (PIO). PI DMA copies
+aligned 64-byte disk data packets between RDRAM and the cartridge's USB
+buffer. Short or unaligned packets use PIO. If a PI transfer times out
+or reports an error, the driver copies that packet again using PIO and
+stays in PIO mode until reboot. No cartridge firmware change is required.
+
 On the writable [USB SDK](../dev/USB.md), copy [usbbench.c](../tests/usbbench.c)
 to `/var` and run as root. Leave at least 8 MiB free on the root partition.
 
