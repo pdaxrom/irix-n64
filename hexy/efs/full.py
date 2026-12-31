@@ -42,6 +42,7 @@ remove = {"/sbin/n64input", "/sbin/lsusb", "/usr/bin/lsusb"}
 if args.multi:
     # Keep IP64's init, SGI userland, PTYs, log devices and account database
     # together. Only the hardware-specific part comes from the IP63 fixture.
+    check("/sbin/chkconfig" in sdk, "rebuild the SDK with make usb-rootfs65")
     remove.update(p for p in sdk if p.startswith(("/dev/joypad", "/dev/kbd", "/dev/mouse")))
     core = {p: v for p, v in core.items()
             if p in ("/unix", "/sbin/hinv", "/sbin/hxcheck")

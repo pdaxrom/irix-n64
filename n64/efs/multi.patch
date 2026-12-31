@@ -45,10 +45,11 @@
          console l--777 0 0 ../hw/console
          syscon l--777 0 0 console
          systty l--777 0 0 console
-@@ -12,6 +46,35 @@
+@@ -13,12 +47,46 @@
          zero l--777 0 0 ../hw/zero
      $
      etc d--755 0 0
++        chkconfig l--777 0 0 ../sbin/chkconfig
 +        capability ---644 0 0 capability
 +        syslog.conf ---644 0 0 syslog.conf
 +        inetd.conf ---644 0 3 inetd.conf
@@ -81,7 +82,17 @@
          protocols ---644 0 0 /etc/protocols
          resolv.conf l--777 0 0 ../var/resolv.conf
          resolv.static ---644 0 0 resolv.static
-@@ -27,10 +90,60 @@
+         netstart ---755 0 0 netstart
+         config d--755 0 0
+             netif.options ---644 0 0 netif.options
++            network ---644 0 0 network.flag
++            autoconfig_ipaddress ---644 0 0 autoconfig_ipaddress.flag
++            inetd ---644 0 0 inetd.flag
++            syslogd ---644 0 0 syslogd.flag
+         $
+         init l--777 0 0 ../sbin/init
+         inittab ---644 0 0 inittab
+@@ -32,10 +100,60 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
@@ -142,11 +153,12 @@
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -40,6 +153,73 @@
+@@ -45,6 +163,74 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
 +        basename ---755 0 0 cmd/basename
++        chkconfig ---755 0 0 cmd/chkconfig
 +        chmod ---755 0 0 cmd/chmod
 +        chown ---755 0 0 cmd/chown
 +        csh ---755 0 0 cmd/csh
@@ -216,7 +228,7 @@
          init ---755 0 0 init
          sh ---755 0 0 /sbin/sh
          sulogin ---755 0 0 /sbin/sulogin
-@@ -63,8 +243,7 @@
+@@ -68,8 +254,7 @@
      bin l--777 0 0 sbin
      romfs d--755 0 0
      $

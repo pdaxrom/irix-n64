@@ -3,6 +3,7 @@
 struct CommandTest {
   unsigned step = 0;
   bool admin = false;
+  bool checkedFlags = false;
   bool finishing = false;
 
   std::string next(const std::string& line, const Consoles& c, bool writable) {
@@ -21,6 +22,17 @@ struct CommandTest {
     if (line == "Old password:") return c.user + "\r";
     if (line == "New password:" || line == "Re-enter new password:") return changed + "\r";
     if (admin && line == "# ") {
+      if (!checkedFlags) {
+        checkedFlags = true;
+        // Only the disposable cartridge is modified. The next boot must
+        // still start syslogd and DHCP but skip inetd.
+        // SGI returns the new state (1 for off), or 2 on a write error.
+        if (writable)
+          return "chkconfig && ps -e && /etc/chkconfig inetd || echo COMMAND-FAILED; "
+                 "chkconfig inetd off; echo FLAGS-OFF-$?\r";
+        return "chkconfig -s; chkconfig inetd; echo FLAGS-RESTORED-$?; "
+               "chkconfig inetd on 2>/tmp/flag.err; echo FLAGS-READONLY-$?\r";
+      }
       if (finishing) fail("Console test did not complete");
       finishing = true;
       if (writable) return "echo READONLY-OK >/rw-test && sync && /sbin/halt\r";

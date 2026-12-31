@@ -41,6 +41,12 @@ for path in ("/etc/inittab", "/sbin/getty", "/sbin/suattr", "/usr/lib/iaf",
              "/etc/shadow", "/etc/passwd", "/etc/group"):
     check(path in old and path in new, path)
 check(b"if1name=te0\n" in read(multi, "/etc/config/netif.options"), "DHCP")
+check(new["/sbin/chkconfig"][:2] == ("---755", "0"), "chkconfig")
+check(read(multi, "/etc/chkconfig") == b"../sbin/chkconfig", "chkconfig link")
+check(b"/sbin/ln -s /etc/config /var/config" in read(multi, "/etc/inittab"), "flag directory")
+for flag in ("network", "autoconfig_ipaddress", "inetd", "syslogd"):
+    path = "/etc/config/" + flag
+    check(new[path][:2] == ("---644", "0") and read(multi, path) in (b"on\n", b"off\n"), path)
 check(b"fs::sysinit:/sbin/sh /etc/bcheckrc " in read(multi, "/etc/inittab"), "root check")
 check(b"/sbin/uadmin 4 0" in read(multi, "/etc/bcheckrc"), "root remount")
 check(any(line.startswith(b"in:23:wait:/sbin/sh /etc/init.d/network start ")

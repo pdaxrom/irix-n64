@@ -536,6 +536,7 @@ IRIX_PATCHES = $(addprefix n64/common/,$(filter %.patch,$(SHARED))) n64/ip64/pla
 CHECK = $(OUT)/patch-check
 check-patches: $(POWER_STAGE) $(INPUT_STAGE) $(USBH_STAGE) $(RAMCOMP_STAGE) $(IRIX_PATCHES) $(OUT)/usb-host.c $(OUT)/multi-root/root.proto $(OUT)/usb-test/root.proto $(PROCLAIM_SRC)/.stage
 	$(MAKE) -f n64/dev/irix65/Makefile disk-sources DISKOBJ=$(CHECK)/disk
+	git apply --check --whitespace=error --directory=orig/eoe/cmd/initpkg/init.d n64/efs/sysetup.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/mv n64/dev/irix65/mv.patch
 	git apply --check --whitespace=error --directory=orig/eoe/lib/libdisk/src n64/dev/irix65/mountinfo.patch
 	git apply --check --whitespace=error --directory=orig/eoe/cmd/login n64/user/login.patch

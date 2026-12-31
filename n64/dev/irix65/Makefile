@@ -25,7 +25,7 @@ $(D)/include/msgs/%.h: $(C)/messages/%/msgs.src $(D)/mkinclmsg
 
 ICCFLAGS := -mips2 -o32 -KPIC -O1 -nostdinc -I$(D)/include -I$(K)/bsd -I$(K) \
             -Iorig/eoe/include -I$(SYSROOT)
-SIMPLE := basename cat chmod chown cmp cut date dd df diff du echo egrep env expr \
+SIMPLE := basename cat chkconfig chmod chown cmp cut date dd df diff du echo egrep env expr \
           fgrep find grep head id logname ls mkdir mv od pfmt printf pwd rm rmdir \
           sleep sort stty sulogin swap sync tail tar tee test touch tr tty uadmin \
           uname uniq wc who whoami xargs
@@ -166,6 +166,7 @@ verify:
 	    test "$$("$(EFSCAT)" "$(EFS)" "$$1")" = "$$2" || { echo "Bad link at $$1" >&2; exit 1; }; \
 	}; \
 	check_file /unix "$(KERNEL)"; \
+	check_link /etc/chkconfig ../sbin/chkconfig; \
 	check_link /usr/sbin/smake pmake; \
 	check_file /usr/include/make/releasedefs $(D)/rules/releasedefs; \
 	for f in $(PMAKE)/lib/mk/*.mk; do check_file /usr/include/make/$${f##*/} "$$f"; done; \

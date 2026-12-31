@@ -1,7 +1,7 @@
 # Unmodified IRIX 6.2 commands and their o32 shared libraries. The compact
 # root aliases /usr/bin to /sbin and /usr/lib to /lib. Development images
 # also need the corresponding entries in their real /usr directories.
-CMD_SBIN = basename chmod chown csh dd env find ln mkdir pwd rm tar test touch who xargs
+CMD_SBIN = basename chkconfig chmod chown csh dd env find ln mkdir pwd rm tar test touch who xargs
 CMD_BIN = cksum cmp cut diff dirname egrep ex false fgrep id logname more nawk od \
           passwd pfmt printf rmdir sort tail tee tput tr true tty uniq whoami
 CMD_BSD = clear ftp head which

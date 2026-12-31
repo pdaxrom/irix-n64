@@ -78,6 +78,8 @@ uploaded EFS with the host copy. For login or DHCP problems see
 
 * [Cartridge files](ip64/romfs.md) are accessible under `/romfs`.
   The EFS root starts read-only. `/var` and `/tmp` are volatile.
+* [Service startup](ip64/console.md#service-startup) uses IRIX `chkconfig`
+  for networking, DHCP, `inetd` and `syslogd`.
 * [USB host mode](ip64/usb-storage.md) supports disks, hubs, HID and Ethernet
   adapters. The default USB role connects to a computer for Ethernet.
 * [Audio](ip64/audio.md) uses the IRIX Audio Library on the 6.5 images.

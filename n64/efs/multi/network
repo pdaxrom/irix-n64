@@ -2,8 +2,13 @@
 # _getpty opens the master for writing and login changes slave ownership.
 # Both operations need writable EFS. Only inetd's telnetd opens the clone.
 case "$1" in
+dhcp)
+    /sbin/chkconfig network && /sbin/chkconfig autoconfig_ipaddress || exit 0
+    exec /sbin/sh /etc/netstart dhcp
+    ;;
 start)
     /sbin/suattr -C CAP_DEVICE_MGT,CAP_NETWORK_MGT+ip -c "/usr/etc/ifconfig lo0 127.0.0.1"
+    /sbin/chkconfig network && /sbin/chkconfig inetd || exit 0
     umask 077
     test -c /var/ptc || /sbin/mknod /var/ptc c 10 14 || exit 1
     for i in 0 1 2 3

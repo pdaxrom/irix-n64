@@ -372,14 +372,20 @@ commands: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	        grep -q '^1 A' $$log.log; grep -q '^2 B' $$log.log; grep -q '^1 C' $$log.log; \
 	        grep -q '^\./sorted' $$log.log; grep '^VI-OK' $$log.log; \
 	        grep '^PASSWORD-CHANGED' $$log.log; grep '^COMMANDS-OK' $$log.log; \
+	        grep -Eq '^[[:space:]]*inetd[[:space:]]+on[[:space:]]*$$' $$log.log; \
+	        grep -Eq '^[[:space:]]*[0-9]+ .*inetd[[:space:]]*$$' $$log.log; \
+	        grep '^FLAGS-OFF-1' $$log.log; \
 	        grep '^IP64 halted' $$log.log; \
 	    else \
 	        grep -q '^READONLY-OK' $$log.log; \
-	        grep -q 'syslogd' $$log.log; \
+	        grep -Eq '^[[:space:]]*inetd[[:space:]]+off[[:space:]]*$$' $$log.log; \
+	        if grep -Eq '^[[:space:]]*[0-9]+ .*inetd[[:space:]]*$$' $$log.log; then exit 1; fi; \
+	        grep -Eq '^[[:space:]]*[0-9]+ .*syslogd[[:space:]]*$$' $$log.log; \
+	        grep '^FLAGS-RESTORED-1' $$log.log; grep '^FLAGS-READONLY-2' $$log.log; \
 	        if test "$(CART_USB)" = 1; then grep -q '^DHCPACK ' $$log.log; fi; \
 	        grep '^ARES-DONE' $$log.log; grep -qx 'NOR erase=0 program=0' $$log.trace; \
 	    fi; \
-	done; echo 'PASS $(EFS) console commands, passwd and login after restart'
+	done; echo 'PASS $(EFS) console commands, passwd, login and chkconfig after restart'
 
 # The first boot also moves the pad, mouse and keyboard to different
 # connectors and unplugs them. Compare the complete list to catch stale IDs.

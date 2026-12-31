@@ -24,6 +24,36 @@ The [login profile](../efs/multi/profile) sets Ctrl+C for interrupt.
 Use `stty intr '^C' erase '^?'` to make DEL act as Backspace.
 For maintenance without gettys, set [initstate=s](bootenv.md#options).
 
+## Service startup
+
+On multiuser N64 and HexyCore images, run `chkconfig` to list the flags.
+All four default to `on`. The [startup scripts](../efs/multi/inittab)
+check them at run levels 2 and 3.
+
+| Flag | Effect when off |
+| --- | --- |
+| `network` | Skip DHCP and `inetd`. Loopback and local logins still work. |
+| `autoconfig_ipaddress` | Skip Proclaim (DHCP). You can still configure the interface manually. |
+| `inetd` | Disable incoming Telnet and FTP together. DHCP still works. |
+| `syslogd` | Skip system logging. The hostname is still set. |
+
+To keep DHCP and disable incoming logins, run as root on the local console.
+
+```sh
+chkconfig inetd off
+chkconfig -s
+```
+
+Use `chkconfig inetd on` to enable it again. Changes apply at the next
+boot. Running services keep their current state. In scripts, IRIX returns
+the flag state even after a change (`0` for on, `1` for off). A failed
+write returns `2`.
+
+`/var/config` links to `/etc/config` on the root EFS. To save changes,
+boot with [`rootrw=1`](romfs.md#checking-the-root-at-boot) and check that
+the root was remounted read-write. On a read-only root you can inspect
+the flags or [set defaults at build time](../efs/README.md#service-defaults).
+
 ## Networking
 
 Use an isolated link. Telnet and FTP transmit credentials in clear text.
@@ -34,6 +64,7 @@ Both USB modes use `usbn0`.
 * In [host mode](bootenv.md#usb-mode) connect an RTL8150 or CDC ECM adapter
   before boot. The [driver](usbnet.c) does not support RNDIS or NCM.
 
+With `network` and `autoconfig_ipaddress` on,
 [netstart](../efs/netstart) reads [netif.options](../efs/netif.options)
 and starts Proclaim if the interface exists. Check the address, lease,
 name servers, routing table and clock from IRIX.

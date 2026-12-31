@@ -74,11 +74,27 @@ $(OUT)/multi-root/hosts: orig/eoe/cmd/bsd/hosts n64/efs/host.mk
 	mkdir -p $(@D)
 	grep '^127\.0\.0\.1[[:space:]]' $< > $@
 
+# /var/config points at these persistent EFS files. A read-only root
+# uses the build defaults until it is booted writable.
+CHKCONFIG_FLAGS := network autoconfig_ipaddress inetd syslogd
+CHKCONFIG_FILES := $(addprefix $(OUT)/multi-root/,$(addsuffix .flag,$(CHKCONFIG_FLAGS)))
+ifneq ($(filter-out $(CHKCONFIG_FLAGS),$(CHKCONFIG_OFF)),)
+$(error Unknown CHKCONFIG_OFF flag. Choose from $(CHKCONFIG_FLAGS))
+endif
+$(CHKCONFIG_FILES): $(OUT)/multi-root/%.flag: efs-force
+	@mkdir -p $(@D)
+	@echo $(if $(filter $*,$(CHKCONFIG_OFF)),off,on) > $@
+
+$(OUT)/multi-root/sysetup: orig/eoe/cmd/initpkg/init.d/sysetup n64/efs/sysetup.patch
+	mkdir -p $(@D)
+	install -m 755 $< $@
+	git apply --directory=$(@D) --whitespace=error n64/efs/sysetup.patch
+
 MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.conf network) $(INET_CONFIG) \
-    $(OUT)/multi-root/hosts \
+    $(OUT)/multi-root/hosts $(OUT)/multi-root/sysetup $(CHKCONFIG_FILES) \
     orig/eoe/cmd/bsd/ftpd/ftpusers \
     $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
-    orig/eoe/cmd/login/login.dfl orig/eoe/cmd/initpkg/init.d/sysetup
+    orig/eoe/cmd/login/login.dfl
 include n64/efs/commands.mk
 MONITOR_TERMS = $(addprefix usr/share/lib/terminfo/,v/vt100 x/xterm a/ansi d/dumb)
 EOE_FILES = sbin/df usr/bin/du $(MONITOR_TERMS) $(CMD_FILES)
@@ -250,6 +266,7 @@ check-multi: multi-rootfs $(EFSCAT)
 	$(EFSCAT) "$$disk" /unix | cmp - $(IDO_OUT)/unix.n64; \
 	$(EFSCAT) "$$disk" /etc/shadow | cmp - $(EFS_DIR)/accounts/shadow; \
 	test "$$($(EFSCAT) "$$disk" /etc/rc2.d/S20sysetup)" = ../init.d/sysetup; \
+	test "$$($(EFSCAT) "$$disk" /etc/chkconfig)" = ../sbin/chkconfig; \
 	test "$$($(EFSCAT) "$$disk" /dev/log)" = ../var/adm/conslog; \
 	test "$$($(EFSCAT) "$$disk" /dev/conslog)" = log; \
 	test "$$($(EFSCAT) "$$disk" /etc/mtab)" = ../var/mtab; \
@@ -270,7 +287,9 @@ check-multi: multi-rootfs $(EFSCAT)
 	$(check_power); \
 	test "$$($(EFSCAT) "$$disk" /etc/inittab)" = "$$(cat n64/efs/multi/inittab n64/efs/inittab.power)"; \
 	for file in $(filter-out %/inittab,$(MULTI_CONFIG) $(NET_CONFIG)); do \
-	    case "$$file" in */netif.options) path=config/netif.options;; */login.dfl) path=default/login;; */sysetup|*/network) path=init.d/$${file##*/};; *) path=$${file##*/};; esac; \
+	    case "$$file" in *.flag) flag=$${file##*/}; path=config/$${flag%.flag};; \
+	        */netif.options) path=config/netif.options;; */login.dfl) path=default/login;; \
+	        */sysetup|*/network) path=init.d/$${file##*/};; *) path=$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/etc/$$path" | cmp - "$$file"; \
 	done; \
 	for file in $(MULTI_TOOLS); do \

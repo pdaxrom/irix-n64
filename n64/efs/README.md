@@ -56,3 +56,17 @@ following symlinks. Run `make check-efs` to test the host formatter or
 `make check-rootfs` to check the single-user images. To change the default
 filesystem layout, edit [multi.patch](multi.patch) and the corresponding
 [staging rules](host.mk).
+
+## Service defaults
+
+Multiuser images enable all four [`chkconfig` flags](../ip64/console.md#service-startup)
+by default. For a read-only cartridge, pass a space-separated list of
+flags to disable when building the image. For example, keep DHCP and
+omit Telnet and FTP at boot.
+
+```sh
+make -j6 sdk-cart-kit65 CHKCONFIG_OFF=inetd
+```
+
+The same option works with `make`, `rootfs65` and `usb-rootfs65`.
+HexyCore inherits the flags from the [full SDK image](../../hexy/README.md#сборка-на-linux-и-macos).
