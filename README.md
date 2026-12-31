@@ -70,5 +70,5 @@ again if you use `out/ares/`.
 
 * [Build and check the kernel](n64/ido/README.md) or [build on an Indy](n64/native/README.md).
 * Test IP64 in [QEMU](n64/README.md#code-and-tests) or [ares](n64/ares/README.md). Test [IP63 in Verilator](hexy/README.md#проверка-в-verilator).
-* [Compile a program in IRIX](n64/dev/README.md#compile-in-irix) or [build an N64 ROM](n64/sdk/README.md).
+* [Compile a program in IRIX](n64/dev/README.md#compile-in-irix) or [build and run the SDK demo `onetri` on the N64](n64/sdk/README.md).
 * [Configure N64cart](n64/ip64/bootenv.md), [use USB storage](n64/ip64/usb-storage.md) or [diagnose the Dock](hexy/tang/README.md).

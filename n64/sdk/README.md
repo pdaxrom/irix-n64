@@ -1,9 +1,14 @@
-# Build an N64 ROM inside IRIX
+# Build and run an N64 ROM on the console
+
+The IRIX 6.5 SDK kit includes IDO 7.1 and Nintendo 64 SDK 2.0L. With an
+Expansion Pak (8 MiB) and N64cart, you can compile the SDK's `onetri` demo
+on the N64 and save it directly to the cartridge. If the kit is already
+installed, [start in IRIX](#build-onetri-in-irix).
 
 ## Prepare the cartridge
 
-Supply the [6.5 SDK inputs](../dev/README.md#inputs). Run from
-the repository root.
+On Linux or macOS, supply the [6.5 SDK inputs](../dev/README.md#inputs)
+and run from the repository root.
 
 ```sh
 make -j6 sdk-cart-kit65
@@ -12,20 +17,29 @@ name=irix-sdk
 ```
 
 Follow [Install on N64cart](../README.md#install-on-n64cart) with these
-variables. In ROM Manager select **SRAM 1 Mbit** for `irix-sdk.z64` and set
-the [boot environment](../ip64/bootenv.md).
+variables. Allow 50 MiB for the pair and leave space for the demo.
+If using USB peripherals, disconnect the cartridge USB port from the
+computer while the N64 is off. Use a [powered hub with isolated VBUS](../ip64/bootenv.md#usb-mode).
+UART is separate.
+
+In ROM Manager highlight `irix-sdk.z64` and press **Start → ROM Options**.
+Set **Save Type** to **SRAM 1M** and **IP64 Boot Env** to **Override (.env)**.
+In the editor, save the following variables to `/saves/irix-sdk.env`.
+Add `usbmode=host` if using USB peripherals.
 
 ```text
 root=romfs://irix-sdk.efs
 rootrw=0
+kernname=/unix
 initstate=2
 ```
 
-## Build a demo
+## Build onetri in IRIX
 
-Launch `irix-sdk.z64` and log in as root. Use a fresh directory.
-The [guest makefile](Makefile) shares `codesegment.o` between targets,
-so build one at a time.
+Launch `irix-sdk.z64` and log in as `root` on [UART or TV](../ip64/console.md#login).
+Run the following commands **on the N64**. The [makefile](Makefile) reads
+the sources from `/usr/src/PR/demos/onetri`. Build in RAM under `/var` so
+the SDK can stay read-only.
 
 ```sh
 PATH=/usr/bin:/usr/sbin:/usr/bsd:/sbin:/usr/lib
@@ -33,25 +47,39 @@ ROOT=
 TOOLROOT=
 TMPDIR=/var
 export PATH ROOT TOOLROOT TMPDIR
-mkdir /var/n64
-cd /var/n64
 df -k /var /romfs
-make -f /sdk/N64.mk bars.z64
+mkdir /var/tri$$ && cd /var/tri$$ && make -f /sdk/N64.mk onetri.z64
 ```
 
-`makerom` can print `Operating system not recognized.  Trying 6.x ...`.
-Wait for the final `dd` to install IPL3. Save the result to an unused name
-in [ROMFS](../ip64/romfs.md) before cleaning or powering off.
+The build takes several minutes. `makerom` may print
+`Operating system not recognized.  Trying 6.x ...` and continue.
+Wait for the final `dd` to install IPL3 (`63+0 records out`) and the shell
+prompt to return. If linking fails, see [memory limits](#if-the-linker-runs-out-of-memory).
+
+## Save and run onetri
+
+In the same shell, copy the ROM to [cartridge flash](../ip64/romfs.md)
+and compare it byte for byte. If the name is taken, choose another
+`.z64` name for `dst`. Files in `/var` disappear at power-off.
 
 ```sh
-test ! -f /romfs/bars.z64 && cat bars.z64 > /romfs/bars.z64
-cmp bars.z64 /romfs/bars.z64 && sync
+dst=/romfs/onetri.z64
+test -s onetri.z64 && test ! -f "$dst" &&
+    cat onetri.z64 > "$dst" &&
+    sync && cmp onetri.z64 "$dst" && cksum "$dst" && echo VERIFIED
 ```
 
-Run `halt`, wait for `IP64 halted`, power cycle and select `bars.z64`
-in ROM Manager. Expect eight vertical color bars. For a checkerboard
-or the SDK triangle, run `make -f /sdk/N64.mk clean` in the demo directory
-and rebuild with `tiles.z64` or `onetri.z64`.
+1. Run `halt` only after you see `VERIFIED`. If it is missing, check the
+   build output, destination name and free space while the ROM is still in RAM.
+2. Wait for **`IP64 halted`**, then switch the N64 off and back on.
+   `reboot` reloads IRIX.
+3. In ROM Manager select `onetri.z64` in the cartridge root and press **A**.
+   On the TV, a **multicolored square rotates on a blue background**.
+   The demo has no UART output.
+
+For color bars or a checkerboard, substitute `bars.z64` or `tiles.z64`
+in the build and copy commands. Use a fresh directory for each demo or
+run `make -f /sdk/N64.mk clean` between builds. They share `codesegment.o`.
 
 ## Build your own ROM
 

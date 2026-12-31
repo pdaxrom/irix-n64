@@ -3,7 +3,8 @@
 Use an Expansion Pak for **8 MiB of RDRAM**, an initialized N64cart
 and a separate UART connection. The default image boots IRIX 6.5.7m
 with a compact IRIX 6.2 userland. The [development images](dev/README.md)
-also offer a source-built 6.5 userland.
+also offer a source-built 6.5 userland. To [build and run `onetri` on the
+N64](sdk/README.md), start with the IRIX 6.5 SDK kit.
 
 ## Build
 
