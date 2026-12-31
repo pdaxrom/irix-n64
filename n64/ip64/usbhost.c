@@ -172,16 +172,25 @@ port_power(struct usb_hcd *hc, unsigned port, int on)
     return USB_STATUS_NORMAL_COMPLETION;
 }
 
-static void
-sample_port(unsigned status)
+static unsigned
+sample_port(void)
 {
+    unsigned status = RD(SIE_STATUS);
     unsigned speed = (status & SPEED_BITS) >> 8;
+    if (speed == host.speed && !(RD(USB_INTR) & 1)) return status;
+
+    /* A single bad PI sample must not detach the root. HOST_CONN_DIS
+     * stays latched until we acknowledge SPEED, so even a fast replug
+     * at the original speed survives this confirmation. */
+    status = RD(SIE_STATUS);
+    speed = (status & SPEED_BITS) >> 8;
     if (speed != USB_SPEED_LOW && speed != USB_SPEED_FULL) speed = 0;
-    if ((RD(USB_INTR) & 1) || speed != host.speed) {
+    if (speed != host.speed || (RD(USB_INTR) & 1)) {
         WR(SIE_STATUS, SPEED_BITS);
         host.speed = speed;
         host.change |= UPS_C_CONNECT_STATUS;
     }
+    return status;
 }
 
 static usb_error_t
@@ -189,7 +198,7 @@ port_status(struct usb_hcd *hc, unsigned port, usb_port_status_t *ps)
 {
     unsigned flags = UPS_PORT_POWER;
     lock_pi();
-    sample_port(RD(SIE_STATUS));
+    sample_port();
     /* The next device may use a different speed. Re-arm both modes
      * here, outside any control or bulk transfer that saw a detach. */
     if (!host.speed && host.sie != SIE_DETECT) {
@@ -297,8 +306,7 @@ transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
     WR(SIE_CTRL, sie | cmd | START_TRANS);
     start = get_r4k_counter();
     for (;;) {
-        status = RD(SIE_STATUS);
-        sample_port(status);
+        status = sample_port();
         if (host.change || !host.speed) return USB_STATUS_DISCONNECTED;
         if (status & STALL_REC) return USB_STATUS_STALLED;
         if (status & RX_TIMEOUT) return USB_STATUS_TIMEOUT;
@@ -507,7 +515,7 @@ bulk(struct usb_xfer *x)
     unsigned cmd = in ? RECEIVE_DATA : SEND_DATA;
     enum packet_mode mode = nic ? NIC_DATA : NORMAL_PACKET;
     unsigned tries, status = 0, buffer = 0, pos = 0, faults = 0, ctrl = 0;
-    static unsigned reports[2][2], slow;
+    static unsigned reports[2][2][2], slow;
     unsigned started = (unsigned)lbolt, elapsed = 0;
     unsigned timeout = TICKS(x->ux_timeout_ms ? x->ux_timeout_ms : USB_DEFAULT_TIMEOUT_MS);
     unsigned deadline = started + timeout, packet_start, age = 0;
@@ -542,7 +550,7 @@ bulk(struct usb_xfer *x)
             error = transaction(host.sie, cmd,
                 *pid | want | (in ? 0 : BUF_FULL), deadline, &n,
                 nic && in && !have ? NIC_POLL_IN : mode);
-            if (!error || !nic || error == USB_STATUS_CANCELLED) break;
+            if (!error || error == USB_STATUS_CANCELLED) break;
             status = RD(SIE_STATUS);
             buffer = RD(EPX_BUFFER);
             ctrl = RD(SIE_CTRL);
@@ -550,6 +558,8 @@ bulk(struct usb_xfer *x)
             age = (unsigned)lbolt - packet_start;
             pos = have;
             ++faults;
+            if (!nic && error != USB_STATUS_TIMEOUT && error != USB_STATUS_IO_ERROR)
+                break;
             if (!stop_transaction(host.sie)) break;
             /* DATA_SEQ_ERROR is sticky. A subsequent IN can already
              * have filled EPX before STOP takes effect. Accept only
@@ -567,8 +577,8 @@ bulk(struct usb_xfer *x)
                 }
                 status = final;
             }
-            /* Keep the accepted prefix and the failed packet's PID.
-             * Never extend the deadline for a persistently NAKing NIC. */
+            /* Retry only the unacknowledged packet with its original
+             * PID. Do not restart the disk command or renew its deadline. */
             if (tries >= 3 ||
                 (error != USB_STATUS_TIMEOUT && error != USB_STATUS_IO_ERROR) ||
                 (status & ACK_REC) ||
@@ -581,11 +591,16 @@ bulk(struct usb_xfer *x)
          * Further packets of this frame use normal hardware retries. */
         if (nic && in && !have) WR(NAK_POLL, saved_poll);
         if (error) break;
-        *pid ^= BUF_DATA1;
         if (n > want || (!in && n != want)) {
+            status = RD(SIE_STATUS);
+            buffer = RD(EPX_BUFFER);
+            ctrl = RD(SIE_CTRL);
+            pos = have;
+            ++faults;
             error = USB_STATUS_IO_ERROR;
             break;
         }
+        *pid ^= BUF_DATA1;
         if (in) bulk_copy(mode, 1, p + have, n);
         have += n;
         if (n < packet || have == x->ux_length) break;
@@ -600,10 +615,10 @@ bulk(struct usb_xfer *x)
     if (had_dma && !host.dma)
         printf("usb0: disk PI DMA failed, using PIO\n");
     if (faults && error != USB_STATUS_CANCELLED) {
-        unsigned count = ++reports[in != 0][error != 0];
+        unsigned count = ++reports[nic][in != 0][error != 0];
         if (count <= 4 || !(count & (count - 1)))
-            printf("usbn0: bulk %s #%u at %u/%u sie=%x buf=%x ctrl=%x ticks=%u packet=%u %s\n",
-                   in ? "IN" : "OUT", count, pos, (unsigned)x->ux_length,
+            printf("%s: bulk %s #%u at %u/%u sie=%x buf=%x ctrl=%x ticks=%u packet=%u %s\n",
+                   nic ? "usbn0" : "umass0", in ? "IN" : "OUT", count, pos, (unsigned)x->ux_length,
                    status, buffer, ctrl, elapsed, age,
                    error ? usb_status_string(error) : "recovered");
     }
@@ -719,12 +734,11 @@ abort_transfer(struct usb_xfer *x)
 static void
 poll_bus(struct usb_hcd *hc)
 {
-    unsigned i, buf, ready, len, status;
+    unsigned i, buf, ready, len;
     struct usb_xfer *x;
     usb_error_t error;
     lock_pi();
-    status = RD(SIE_STATUS);
-    sample_port(status);
+    sample_port();
     ready = RD(BUFF_STATUS);
     n64pi_bus_leave(&owner);
     if (host.change) {

@@ -100,6 +100,17 @@ blocks. `file` and `direct` use a temporary file under `/root`, include
 `fsync` in write time and verify every block while reading. `direct` uses
 `O_DIRECT` to bypass the file cache. `raw` only reads the USB root partition.
 
+If a transfer fails, save the UART output and the pass, block and byte
+offset from `usbbench`. The offset is relative to the test file. In the
+kernel log, `lba` counts 512-byte sectors from the start of the USB drive.
+
+* `umass0: bulk` reports the packet offset and RP2040 registers. A line
+  ending in `recovered` means the transfer continued.
+* `sense`, `asc` and `ascq` are hexadecimal codes returned by the drive
+  after a failed SCSI command.
+* `usb0: disk PI DMA failed, using PIO` reports a failure copying the
+  packet between the console and the cartridge.
+
 ## Swap and removal
 
 Only use a **dedicated unused partition** for swap. IRIX may overwrite

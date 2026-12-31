@@ -35,12 +35,13 @@ number(char *arg, int limit)
 }
 
 static void
-transfer(int fd, void *data, int writing)
+transfer(int fd, void *data, int writing, int pass, int block)
 {
     int n = writing ? write(fd, data, BLOCK) : read(fd, data, BLOCK);
-    if (n < 0) fail(writing ? "write" : "read");
     if (n != BLOCK) {
-        fprintf(stderr, "Short %s: %d bytes\n", writing ? "write" : "read", n);
+        if (n < 0) perror(writing ? "write" : "read");
+        else fprintf(stderr, "Short %s: %d bytes\n", writing ? "write" : "read", n);
+        fprintf(stderr, "Pass %d block %d offset %d bytes\n", pass, block, block * BLOCK);
         exit(1);
     }
 }
@@ -98,7 +99,7 @@ main(int argc, char **argv)
             start = ms();
             for (i = 0; i < mib * 32; i++) {
                 a[0] = i;
-                transfer(fd, a, 1);
+                transfer(fd, a, 1, pass, i);
                 if ((i & 31) == 31) putchar('.');
             }
             written = ms() - start;
@@ -112,7 +113,7 @@ main(int argc, char **argv)
         printf("R%d ", pass);
         start = ms();
         for (i = 0; i < mib * 32; i++) {
-            transfer(fd, b, 0);
+            transfer(fd, b, 0, pass, i);
             if (!raw) {
                 a[0] = i;
                 if (memcmp(a, b, BLOCK)) {

@@ -125,11 +125,12 @@ struct Cart : n::PIDevice {
   unsigned pairBase = 0, pairCommands = 0, pairComplete = 0;
   unsigned ctrlLimit = 0, ctrlFaults = 0;
   bool replay = false;
-  unsigned replayed = 0;
+  unsigned replayed = 0, replaySector = 0;
   CartUSB usb;
   USBStick stick;
   const char *dmaFault = std::getenv("IP64_USB_DMA_FAULT");
   bool dmaFailed = false;
+  bool badSpeed = false, badConnect = false;
   unsigned dmaIn = 0, dmaOut = 0;
   std::string usbMode;
   Consoles consoles;
@@ -629,6 +630,18 @@ struct Cart : n::PIDevice {
           (stick.bulkAt && reg == CartUSB::regBase + CartUSB::buffers)))
         stick.sample(usb);
       auto result = usb.read(reg);
+      // One bad PI sample of each port register during disk I/O. The
+      // separate replug scenarios exercise real, latched changes.
+      if (stick.scenario == "hubrw" && stick.bulkAt && stick.medium.op == 0x28) {
+        if (!badSpeed && reg == CartUSB::regBase + CartUSB::status) {
+          badSpeed = true;
+          result &= ~0x300u;
+        } else if (!badConnect && reg == CartUSB::regBase + 0x8c &&
+                   stick.medium.pos >= 192) {
+          badConnect = true;
+          result |= 1;
+        }
+      }
       // Replay the first bad USB_INTS sample seen on physical N64cart.
       // Keep the buffer completion pending in the controller.
       bool ints = reg == CartUSB::regBase + CartUSB::ints;
@@ -660,17 +673,15 @@ struct Cart : n::PIDevice {
       return c;
     }
     case 0x0c:
-      if (replay) {
-        // In the test ROMFS, the gap after the first sector moves the
-        // remaining EFS data to base 0x23000. The previous SPI command
-        // leaves addr at the start of the next 256-byte chunk.
-        static constexpr unsigned blocks[] = {0x125e, 0x1009, 0x178};
-        static constexpr unsigned offsets[] = {0xb00, 0x300, 0x300};
-        for (unsigned k = 0; k < 3; ++k) {
-          if (addr != 0x23000 + blocks[k] * 512 + offsets[k] || (replayed & (1u << k))) continue;
-          replayed |= 1u << k;
-          unsigned sample = k == 1 ? 0x100c0000 : 4;
-          std::fprintf(stderr, "P18 block=%04x SYS_CTRL=%08x actual=%08x\n", blocks[k], sample, sys);
+      if (replay && replayed < 3 && addr >= 0x24000 && (addr >> 12) != replaySector) {
+        // Replay the P18 samples between chunks of three EFS sectors.
+        // Keep the offsets within a sector, but follow the actual boot
+        // reads: rebuilding the root can move files to different blocks.
+        static constexpr unsigned offsets[] = {0x700, 0x500, 0x300};
+        if ((addr & 4095) == offsets[replayed]) {
+          replaySector = addr >> 12;
+          unsigned sample = replayed++ == 1 ? 0x100c0000 : 4;
+          std::fprintf(stderr, "P18 addr=%08x SYS_CTRL=%08x actual=%08x\n", addr, sample, sys);
           return sample;
         }
       }
@@ -1200,6 +1211,8 @@ int main(int argc, char** argv) {
       fail("USB root test did not halt");
     cart.stick.check();
     if (cart.dmaFault && !cart.dmaFailed) fail("Missing PI DMA fault");
+    if (cart.stick.scenario == "hubrw" && (!cart.badSpeed || !cart.badConnect))
+      fail("Missing USB port register faults");
     if (cart.stick.scenario == "hubrw" && !cart.dmaFault && (!cart.dmaIn || !cart.dmaOut))
       fail("Missing disk DMA read or write");
     if (cart.stick.scenario == "empty" && std::getenv("IP64_ROOT"))
@@ -1239,7 +1252,7 @@ int main(int argc, char** argv) {
         cart.ready || cart.stall || cart.sys != 17)
       fail("Missing SSI retry or readback");
   }
-  if (cart.replay && cart.replayed != 7) fail("Missed P18 EFS reads");
+  if (cart.replay && cart.replayed != 3) fail("Missed P18 EFS reads");
   if (cart.watchPage) {
     if (!cart.faultArmed || cart.sys != 17 || cart.ready || cart.stall ||
         !(cart.usb.ctl & CartUSB::irqEnable))

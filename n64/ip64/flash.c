@@ -338,6 +338,8 @@ static int
 change(unsigned addr, const unsigned char *page)
 {
     unsigned ctrl, rejected = 0, op, sr = 0, tries = 0;
+    unsigned pending = 0, confirmations = 0;
+    static int reported_wel;
     int usb = n64_usb_active, ok = 0;
     if (n64pi_bus_enter(&flash_owner)) return 0;
     if (usb && !usb_irq(0)) goto leave;
@@ -356,10 +358,17 @@ change(unsigned addr, const unsigned char *page)
             n64_uart_drain();
         }
         if (!flash_status(ctrl, &sr)) break;
-        if (!(sr & 1)) {
-            ok = !(sr & 2);
+        if (sr & 1) continue;
+        if (!(sr & 2)) {
+            ok = 1;
             break;
         }
+        /* MX66L1G45G can report WIP clear with WEL still set at the
+         * end of a page program. Confirm WEL with a fresh RDSR, never
+         * reissue the mutation. A rejected command can leave WEL set
+         * indefinitely. Limit these extra idle samples independently. */
+        if (!confirmations) pending = sr;
+        if (++confirmations > 3) break;
     }
 restore:
     if (!pi_ready()) { ok = 0; goto leave; }
@@ -373,6 +382,10 @@ leave:
     n64pi_bus_leave(&flash_owner);
     if (!ok) ip64_io_report(page ? "program failed" : "erase failed",
                             addr, tries, sr);
+    else if (confirmations && !reported_wel) {
+        reported_wel = 1;
+        ip64_io_report("WEL cleared after resample", addr, confirmations, pending);
+    }
     return ok;
 }
 

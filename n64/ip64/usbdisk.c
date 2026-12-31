@@ -446,6 +446,7 @@ ipum_service(int ticks)
         }
         flush_cache();
         if (!mapped) bp_mapout(bp);
-    }
+    } else
+        printf("umass: bp_mapin failed lba=%u blocks=%u\n", lba, count);
     complete(bp, error);
 }

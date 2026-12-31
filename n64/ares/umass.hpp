@@ -22,7 +22,7 @@ struct USBMedium {
   unsigned inPID = 0, outPID = 0, pos = 0, tag = 0, lba = 0, op = 0;
   unsigned luns = 0, inquiries = 0, capacities = 0, modes = 0;
   unsigned reads = 0, writes = 0, flushes = 0, rereads = 0, failures = 0;
-  unsigned tailReads = 0;
+  unsigned tailReads = 0, senses = 0;
   bool dirty = false, reject = false, changed = false;
   u8 lun = 0, status = 0;
 
@@ -180,6 +180,15 @@ struct USBMedium {
     status = 0;
     pos = 0;
     switch (op) {
+    case 0x03: // REQUEST SENSE after an injected WRITE(10) failure
+      if (senses >= failures || length != 18 || cdb[4] != length)
+        fail("Unexpected REQUEST SENSE");
+      ++senses;
+      data[0] = 0x70;
+      data[2] = 3;  // MEDIUM ERROR
+      data[7] = 10;
+      data[12] = 0x0c;  // WRITE ERROR
+      break;
     case 0x12: // INQUIRY
       if (length != 36 || cdb[4] != length) fail("Bad INQUIRY");
       data[1] = 0x80; data[2] = 4; data[3] = 2; data[4] = 31;
@@ -324,7 +333,7 @@ struct USBMedium {
     std::fprintf(stderr, "umass reads=%u writes=%u flushes=%u rereads=%u failed=%u\n",
                  reads, writes, flushes, rereads, failures);
     if (!changed || !rereads || tailReads != 2 || writes != 2 || flushes != 2 ||
-        failures != unsigned(reject))
+        failures != unsigned(reject) || failures != senses)
       fail("Missing SCSI write, flush or post-reattach read");
     for (unsigned i = 0; i < saved.size(); ++i) {
       u8 expected = initial(i);

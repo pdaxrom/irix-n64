@@ -9,6 +9,7 @@ struct USBStick {
   USBMedium medium;
   bool rw = false, cycle = false;
   bool polledRead = false, polledWrite = false;
+  bool diskOutTimeout = false, diskInSeq = false;
   std::string scenario;
   unsigned transactions = 0, resets = 0, complete = 0, polls = 0, aborts = 0;
   unsigned packet = 8, pid = 1, offset = 0, length = 0;
@@ -487,7 +488,17 @@ struct USBStick {
             retryAt = now + ((poll >> 16) & 1023)*ms/1000;
           return;
         }
-      } else medium.packet(usb, cmd, r[0] >> 16, ram[0x80/4]);
+      } else {
+        // Replay NAK_REC | RX_TIMEOUT mid-WRITE(10), as seen on the
+        // cartridge. Preserve the already accepted prefix and PID.
+        if (scenario == "hubrw" && medium.phase == USBMedium::DataOut &&
+            medium.pos == 128 && !diskOutTimeout) {
+          diskOutTimeout = true;
+          r[0x50/4] |= 0x18000000;
+          return;
+        }
+        medium.packet(usb, cmd, r[0] >> 16, ram[0x80/4]);
+      }
     } else if (phase == Setup) {
       if (cmd != 2) fail("Expected SETUP");
       setup(usb, now);
@@ -534,6 +545,15 @@ struct USBStick {
       auto& select = r[0x5c/4];
       select ^= 1;
       unsigned result = (buf & ~0x8400u) | (in ? 0x8000 : 0);
+      if (bulk && in && scenario == "hubrw" && !diskInSeq &&
+          medium.op == 0x28 && medium.pos == 128) {
+        // EPX has the expected IN despite a sticky sequence error.
+        // STOP exposes the completed high half of the control word.
+        diskInSeq = true;
+        r[0x50/4] |= 0x80000000u;
+        lateBuffer = result;
+        return;
+      }
       if (bulk && in && nic.sequence && usb.peer.reply.size() == 132) {
         // Replay TRANS_COMPLETE and DATA_SEQ_ERROR together. For
         // the next matching PID, publish BUF1 only when STOP arrives.
@@ -609,7 +629,9 @@ struct USBStick {
         fail("Host stopped polling during a short USB disk NAK");
       unsigned events = (rw && !medium.rootDisk) || nic.enabled || hid.enabled ? 2 : scenario == "hubplug" ? 3 : 0;
       unsigned boots = scenario == "hubcycle" ? 2 : 1;
-      if (resets != boots || aborts != unsigned(hid.stalled) ||
+      if (scenario == "hubrw" && (!diskOutTimeout || !diskInSeq))
+        fail("Missing disk packet recovery");
+      if (resets != boots || aborts != unsigned(hid.stalled) + diskOutTimeout + diskInSeq ||
           root.step != 6 || !described || !enabled || change ||
           complete != (events ? 2u : boots) || portResets != complete || !armed ||
           notifications != events || scans != events + boots)

@@ -282,7 +282,10 @@ $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	case $@ in \
 	    usbh-dma-probe) grep -q '^usb0: disk transfers using PIO' $$log.log;; \
 	    usbh-dma-*) grep -q '^usb0: disk PI DMA failed, using PIO' $$log.log;; \
-	    usbh-hubrw) grep -q '^usb0: disk transfers using PI DMA' $$log.log;; \
+	    usbh-hubrw) \
+	        grep -q '^usb0: disk transfers using PI DMA' $$log.log; \
+	        grep -q '^umass0: bulk OUT .*sie=18000200 .*recovered' $$log.log; \
+	        grep -q '^umass0: bulk IN .*sie=80000200 .*recovered' $$log.log;; \
 	esac; \
 	if test "$$cart" = "$(B)/$(ARES_IMAGE)-host-multi.bin"; then \
 	    grep -q '^IRIS console login: root' $$log.log; \
@@ -308,7 +311,10 @@ $(USB_RUNS): $(B)/ip64 $(ROM).z64 $(FLASH)
 	        grep -q '^uhub0: 4 ports, full-speed hub addr=1, powered' $$log.log; \
 	        if test $$testname = hubrw || test $$testname = hubfail; then \
 	            grep -q '^UMASS-PASS' $$log.log; grep -q '^umass0: detached' $$log.log; \
-	            if test $$testname = hubfail; then grep -q '^UMASS-EIO' $$log.log; fi; \
+	            if test $$testname = hubfail; then \
+	                grep -q '^UMASS-EIO' $$log.log; \
+	                grep -q '^umass0: write lba=273 blocks=3 sense=3 asc=c ascq=0' $$log.log; \
+	            fi; \
 	        fi; \
 	        n=1; case $$testname in hubplug|hubrw|hubfail) n=2; grep -q '^uhub0: port3 device disconnected' $$log.log;; esac; \
 	        if test $$testname = hubcycle; then n=2; grep -q '^uhub0: detached' $$log.log; fi; \

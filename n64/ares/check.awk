@@ -101,8 +101,8 @@ first && /^# / { first = 0 }
 /^PANIC: KERNEL FAULT/ { panic = 1 }
 /^ECM OUT during SPI .* gated=1$/ { overlap++ }
 /^SYS_CTRL sample=.* actual=00000011$/ { samples++ }
-/^P18 block=.* actual=00000011$/ { replayed++ }
-/^IP64 I\/O SYS_CTRL resampled addr=0026f700 count=00000011 status=00000004 / { boot++ }
+/^P18 addr=.* actual=00000011$/ { if (!replayed++) firstFault = $2 }
+/^IP64 I\/O SYS_CTRL resampled .* count=00000011 status=00000004 / { boot++; firstReport = $5 }
 /^IP64 I\/O SYS_CTRL resampled .* count=00000011 status=00000411 / { stable++ }
 /^IP64 I\/O SYS_CTRL invalid .* status=00000004 / { invalid++ }
 /^IP64 I\/O / { reports++ }
@@ -114,8 +114,9 @@ first && /^# / { first = 0 }
 /^IP64 I\/O recovered / { recovered++ }
 /^IP64 I\/O EFS block .*status=00000005 / { eio++ }
 /^PANIC: init died \(why = 2, what = 0xa\) image=init code=5$/ && (io == "persistent" || io == "stuck") { bus = 1; next }
-# The CP0 Compare timer (IP7) can also be pending on the injected TLB miss.
-/^IP64 PID 1 epc=43956c exact=43956c badva=43956c cause=(8|8008) sr=9933$/ { miss = 1 }
+# IP64 enables the RCP interrupt mask (IP2) at boot. The CP0 Compare
+# timer (IP7) can also be pending on the injected TLB miss.
+/^IP64 PID 1 epc=43956c exact=43956c badva=43956c cause=(8|8008) sr=9d33$/ { miss = 1 }
 /^IP64 PID 1 ra=405630 sp=7fff2fd0 gp=10013290 t9=0 a0=1 v0=4$/ { start = 1 }
 /^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
 END {
@@ -161,7 +162,7 @@ END {
         exit 0
     }
     if (io == "replay") {
-        if (replayed != 3 || boot != 1 || reports != 1) exit 1
+        if (replayed != 3 || boot != 1 || firstReport != firstFault || reports != 1) exit 1
     } else if (io == "ctrl") {
         if (samples != 3 || stable != 1 || reports != 1) exit 1
     } else if (io == "once") {

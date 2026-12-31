@@ -30,6 +30,11 @@ With a USB root, no cartridge image is protected. Close host ROMFS tools
 before starting IRIX. ROMFS has no Unix permissions or timestamps. Keep
 executables and private files on EFS.
 
+`WEL cleared after resample` means the flash needed another status read
+at the end of a write. The driver still verifies the sector. If it reports
+`flash write disabled`, stop writing and check the affected file after
+a clean restart. Never launch a partial ROM.
+
 ## Checking the root at boot
 
 Back up the image before enabling writes. The kernel first mounts the

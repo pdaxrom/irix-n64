@@ -20,6 +20,7 @@ static unsigned faults[4], lose_byte, failures, recovered, reports;
 static unsigned stale, stale_reports, corrupt_command, mismatches, snapshots;
 static unsigned since_rx, wel, busy;
 static unsigned bad_status, status_pos, programs, erases, status_failures;
+static unsigned late_wel, pending_wel, wel_recovered, wel_failures;
 static const unsigned base = 0x0561f700;
 
 void n64_uart_drain(void)
@@ -54,6 +55,16 @@ void ip64_ssi_report(unsigned a, unsigned pi, unsigned sr, unsigned ctrl)
 void ip64_io_report(const char *reason, unsigned a, unsigned count, unsigned state)
 {
     assert(!owned);
+    if (!strcmp(reason, "WEL cleared after resample")) {
+        assert(a == base && count == 1 && state == 0x42);
+        wel_recovered++;
+        return;
+    }
+    if (!strcmp(reason, "program failed")) {
+        assert(a == base && count && state == 0x42);
+        wel_failures++;
+        return;
+    }
     if (!strcmp(reason, "erase failed")) {
         assert(a == (base & ~4095u) && count && state == 0x10140000);
         status_failures++;
@@ -105,8 +116,9 @@ static unsigned read_reg(unsigned reg)
         return 0x10140000;
     }
     if (cmd == 5 && pos == 2) {
-        if (busy) { --busy; return 1; }
-        return wel;
+        if (busy) { --busy; return 0x43; }
+        if (pending_wel) { --pending_wel; return 0x42; }
+        return 0x40 | wel;
     }
     if (cmd == 0x12 || cmd == 0x21) return 0;
     if (cmd == 0x9f) return id[pos - 1];
@@ -140,13 +152,14 @@ static void write_reg(unsigned reg, unsigned value)
     ready = 1;
     if (!pos) {
         cmd = value;
-        if (cmd == 4) wel = 0;
+        if (cmd == 4) wel = pending_wel = 0;
         else if (cmd == 6) wel = 2;
         else if (cmd == 0x12 || cmd == 0x21) {
             assert(wel && !busy);
             if (cmd == 0x21) erases++;
             else programs++;
             wel = 0;
+            pending_wel = late_wel;
             busy = cmd == 0x21 ? 200 : 2;
         } else assert(cmd == 0x0c || cmd == 0x9f || cmd == 5);
         addr = 0;
@@ -218,9 +231,17 @@ int main(void)
         assert(change(base & ~4095u, NULL) && !busy && !wel && !bad_status);
         assert(erases == status_pos + 1);
     }
+    late_wel = 1;
+    assert(change(base, buf) && wel_recovered == 1 && !pending_wel && programs == 4);
+    late_wel = 2;
+    assert(change(base & ~4095u, NULL) && !pending_wel && erases == 4);
+    late_wel = 5;
+    assert(!change(base, buf) && wel_failures == 1 && !pending_wel && programs == 5);
+    late_wel = 0;
+    puts("PASS transient and persistent WEL after WIP clears without command replay");
     status_pos = bad_status = 2;
     assert(!change(base & ~4095u, NULL));
-    assert(erases == 4 && !bad_status && status_failures == 1);
+    assert(erases == 5 && !bad_status && status_failures == 1);
     assert(masks == rearms);
     puts("PASS transient and persistent SSI status faults without replaying flash commands");
     puts("PASS flash control, save settings, USB IRQ, read restart and UART during read/program/erase");
