@@ -1,0 +1,52 @@
+--- a/irix/kern/sgi/chunkio.c
++++ b/irix/kern/sgi/chunkio.c
+@@ -4633,6 +4633,21 @@
+ }
+ 
+ /*
++ * color_validation() and page_mapin_pfn() use the file page offset.
++ * With VCE avoidance an odd vnode number would invert both IP63 colors
++ * and force temporary K2 mappings for the entire file.
++ */
++static uint
++chunk_pagekey_base(vnode_t *vp)
++{
++#ifdef _VCE_AVOIDANCE
++	if (vce_avoidance)
++		return 0;
++#endif
++	return (uint)VKEY(vp);
++}
++
++/*
+  * To be used on a buffer allocated BMAP_DONTALLOC and for which
+  * gather_chunk() actually decided not to allocate pages. Alloc them
+  * now. Also works for a buffer that has some pages in b_pages, but
+@@ -4662,7 +4677,7 @@
+ 		pfdp = &(*pfdp)->pf_pchain;
+ 	}
+ 	while (pages-- > 0) {
+-		pagekey = VKEY(vp) + lpn;
++		pagekey = chunk_pagekey_base(vp) + lpn;
+ 		pfd = pagealloc_rr(pagekey, VM_MVOK);
+ 		if (pfd	== NULL) {
+ 			/*
+@@ -4959,17 +4974,8 @@
+ 
+ 	do {
+ 		if (!(pfd = (*pfdp = pfind((void *)vp, lpn, VM_ATTACH)))) {
+-			int pagekey_base;
++			uint pagekey_base = chunk_pagekey_base(vp);
+ 
+-#if VCE_AVOIDANCE
+-			
+-			if (vce_avoidance)
+-				pagekey_base = 0;
+-			else
+-				pagekey_base = VKEY(vp);
+-#else
+-			pagekey_base = VKEY(vp);
+-#endif
+ 			/*
+ 			 * Allocate a page since it's not already there.
+ 			 */
