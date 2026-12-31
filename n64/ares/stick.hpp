@@ -8,6 +8,7 @@ struct USBStick {
   USBHID hid;
   USBMedium medium;
   bool rw = false, cycle = false;
+  bool polledRead = false, polledWrite = false;
   std::string scenario;
   unsigned transactions = 0, resets = 0, complete = 0, polls = 0, aborts = 0;
   unsigned packet = 8, pid = 1, offset = 0, length = 0;
@@ -364,6 +365,11 @@ struct USBStick {
       r[0x58/4] |= 1;
       r[0x50/4] |= 0x40000;
       bulkAt = 0;
+    } else if (bulkAt && (r[0x50/4] & 0x10000000) && scenario == "hubrw" &&
+               bulkAt - n::cpu.profile.cpuCycles < ms/2) {
+      // A one-frame poll followed by delay(1) misses this window.
+      if (medium.op == 0x28) polledRead = true;
+      if (medium.op == 0x2a) polledWrite = true;
     }
     ++polls;
     if (hub && present) interrupt(usb);
@@ -573,6 +579,12 @@ struct USBStick {
       // a flash cache flush in the failure/recovery case.
       if (bulk && rw) {
         bulkAt = now + (medium.reject && medium.op == 0x35 ? 3*ms : 60*ms/1000);
+        // NAK the first data packet of READ(10) and WRITE(10) for two frames.
+        if (medium.pos == 64 && scenario == "hubrw" &&
+            (medium.op == 0x28 || medium.op == 0x2a)) {
+          r[0x50/4] |= 0x10000000;
+          bulkAt = now + 2*ms;
+        }
         return;
       }
       r[0x58/4] |= 1;
@@ -593,6 +605,8 @@ struct USBStick {
           root.step != 4 || aborts : transactions != 1 || aborts != 1))
         fail("USB error recovery failed");
     } else if (hub) {
+      if (scenario == "hubrw" && (!polledRead || !polledWrite))
+        fail("Host stopped polling during a short USB disk NAK");
       unsigned events = (rw && !medium.rootDisk) || nic.enabled || hid.enabled ? 2 : scenario == "hubplug" ? 3 : 0;
       unsigned boots = scenario == "hubcycle" ? 2 : 1;
       if (resets != boots || aborts != unsigned(hid.stalled) ||

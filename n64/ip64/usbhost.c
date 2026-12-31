@@ -254,17 +254,20 @@ packet_result(unsigned cmd, unsigned buf, unsigned *result)
     return USB_STATUS_NORMAL_COMPLETION;
 }
 
-enum packet_mode { NORMAL_PACKET, NIC_POLL_IN, NIC_DATA };
+enum packet_mode { NORMAL_PACKET, DISK_DATA, NIC_POLL_IN, NIC_DATA };
 
 /* One packet per SIE transaction. Called with PI locked, returns locked.
- * Poll for up to one full-speed frame, releasing PI between samples.
- * Sleeping a whole IRIX tick per 64 bytes would exceed the ReBSD read
- * deadline on large transfers. Back off for persistent controller NAKs. */
+ * A short pause between disk packets can span several full-speed frames.
+ * Poll for four frames during sector I/O before paying a full IRIX tick
+ * (10 ms) for a persistent NAK. Release PI between samples. */
 static usb_error_t
 transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
             unsigned *result, enum packet_mode mode)
 {
     unsigned status, start, frame = findcpufreq_raw() / 1000;
+    unsigned poll = mode == DISK_DATA ? 4 * frame : frame;
+    int nic = mode == NIC_POLL_IN || mode == NIC_DATA;
+    int backoff;
     WR(SIE_STATUS, TRANS_CLEAR);
     WR(BUFF_STATUS, 1);
     if (cmd != SEND_SETUP) {
@@ -304,14 +307,17 @@ transaction(unsigned sie, unsigned cmd, unsigned buf, unsigned deadline,
         /* On both NIC pipes EPX can retain an untouched buffer across
          * SOF. Allow two full-speed frames for a response. A NAK is
          * flow control and must not trigger the silent packet retry. */
-        if (mode != NORMAL_PACKET && !(status & TRANS_CLEAR) &&
+        if (nic && !(status & TRANS_CLEAR) &&
             get_r4k_counter() - start >= 2 * frame &&
             (RD(EPX_BUFFER) & BUF_AVAIL) && !(RD(BUFF_STATUS) & 1))
             return USB_STATUS_TIMEOUT;
         if ((int)((unsigned)lbolt - deadline) >= 0) return USB_STATUS_TIMEOUT;
+        /* Unlocking PI can run pending interrupts. Decide from the age
+         * of this sample so a preemption alone cannot trigger a sleep. */
+        backoff = (!nic || (status & TRANS_CLEAR)) &&
+            get_r4k_counter() - start >= poll;
         n64pi_bus_leave(&owner);
-        if (get_r4k_counter() - start >= frame &&
-            (mode == NORMAL_PACKET || (status & TRANS_CLEAR))) delay(1);
+        if (backoff) delay(1);
         lock_pi();
     }
     return packet_result(cmd, completed_buffer(), result);
@@ -405,6 +411,9 @@ bulk(struct usb_xfer *x)
     uByte *p = x->ux_buffer;
     usb_error_t error;
 
+    if (!nic && x->ux_length >= UMASS_SECTOR_SIZE &&
+        x->ux_pipe->up_interface->ui_desc.bInterfaceClass == UICLASS_MASS)
+        mode = DISK_DATA;
     lock_pi();
     WR(ADDR_ENDP, (UE_GET_ADDR(addr) << 16) | x->ux_device->ud_address);
     WR(EPX_CTRL, EPX_TYPE(UE_BULK));
