@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 import subprocess
 import sys
-from proto import check, tree
+from proto import check, check_mount_order, tree
 
 base, target = map(Path, sys.argv[1:])
 old = tree(base / "root.proto")
@@ -43,14 +43,16 @@ for path in ("/etc/inittab", "/sbin/getty", "/sbin/suattr", "/usr/lib/iaf",
 check(b"if1name=te0\n" in read(multi, "/etc/config/netif.options"), "DHCP")
 check(new["/sbin/chkconfig"][:2] == ("---755", "0"), "chkconfig")
 check(read(multi, "/etc/chkconfig") == b"../sbin/chkconfig", "chkconfig link")
-check(b"/sbin/ln -s /etc/config /var/config" in read(multi, "/etc/inittab"), "flag directory")
+inittab = read(multi, "/etc/inittab")
+check(b"/sbin/ln -s /etc/config /var/config" in inittab, "flag directory")
 for flag in ("network", "autoconfig_ipaddress", "inetd", "syslogd"):
     path = "/etc/config/" + flag
     check(new[path][:2] == ("---644", "0") and read(multi, path) in (b"on\n", b"off\n"), path)
-check(b"fs::sysinit:/sbin/sh /etc/bcheckrc " in read(multi, "/etc/inittab"), "root check")
+check_mount_order(inittab)
+check(read(multi, "/etc/mtab") == b"../var/mtab", "mount table link")
 check(b"/sbin/uadmin 4 0" in read(multi, "/etc/bcheckrc"), "root remount")
 check(any(line.startswith(b"in:23:wait:/sbin/sh /etc/init.d/network start ")
-          for line in read(multi, "/etc/inittab").splitlines()), "multi-user network startup")
+          for line in inittab.splitlines()), "multi-user network startup")
 check(read(multi, "/etc/init.d/network").count(b"exec /usr/etc/inetd") == 1, "inetd startup")
 services = [line.split() for line in read(multi, "/etc/inetd.conf").splitlines()]
 for name in (b"telnet", b"ftp"):

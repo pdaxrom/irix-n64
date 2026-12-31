@@ -8,7 +8,7 @@ import struct
 import subprocess
 import tempfile
 
-from proto import check, tree
+from proto import check, check_mount_order, tree
 
 arg = argparse.ArgumentParser()
 arg.add_argument("--sdk", type=Path, default=Path("out/dev/usb-irix65"))
@@ -47,10 +47,12 @@ if args.multi:
     core = {p: v for p, v in core.items()
             if p in ("/unix", "/sbin/hinv", "/sbin/hxcheck")
             or (p.startswith("/dev/") and (p not in sdk or p in remove))}
+    inittab = read(base, "/etc/inittab")
+    check_mount_order(inittab)
     for tty in ("ttyd1", "tport"):
         check(sdk["/dev/" + tty][3] == "../hw/" + tty, tty)
-        check(("/sbin/getty " + tty + " ").encode() in read(base, "/etc/inittab"), tty)
-    check(b"is:2:initdefault:" in read(base, "/etc/inittab"), "expected N64 multi-user EFS")
+        check(("/sbin/getty " + tty + " ").encode() in inittab, tty)
+    check(b"is:2:initdefault:" in inittab, "expected N64 multi-user EFS")
 else:
     remove.update(("/sbin/mixer", "/usr/bin/mixer"))
     remove.update(p for p in sdk if p.startswith("/dev/"))

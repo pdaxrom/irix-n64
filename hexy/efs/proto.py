@@ -4,6 +4,14 @@ def check(ok, message):
     if not ok:
         raise ValueError(str(message))
 
+def check_mount_order(inittab):
+    # IRIX init runs sysinit entries synchronously in file order.
+    root = b"fs::sysinit:/sbin/sh /etc/bcheckrc "
+    proc = b"pr::sysinit:/sbin/sh /etc/mntproc "
+    check(inittab.count(root) == inittab.count(proc) == 1 and
+          inittab.index(root) < inittab.index(proc),
+          "bcheckrc must precede mntproc for /etc/mtab. Rebuild with make usb-rootfs65")
+
 def tree(proto):
     lines = iter(proto.read_text().splitlines())
     check(next(lines) == "none", proto)

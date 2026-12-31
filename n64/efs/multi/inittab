@@ -1,7 +1,6 @@
 is:2:initdefault:
 tm::sysinit:/sbin/mkdir -p -m 1777 /var/tmp
 cf::sysinit:/sbin/ln -s /etc/config /var/config
-pr::sysinit:/sbin/sh /etc/mntproc </dev/null >/dev/console 2>&1
 lg::sysinit:/sbin/sh -c "umask 0; exec /sbin/mknod /var/adm/conslog c 10 80" </dev/null >/dev/console 2>&1
 sy:23:wait:/sbin/sh /etc/rc2.d/S20sysetup start </dev/null >/dev/console 2>&1
 nt:23:wait:/sbin/sh /etc/init.d/network dhcp </dev/null >/dev/console 2>&1

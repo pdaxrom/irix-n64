@@ -4,6 +4,7 @@
 D := out/dev
 include n64/host.mk
 include n64/dev/profile.mk
+include n64/efs/power.mk
 MEDIA := $(D)/media
 DEV_MEDIA := $(MEDIA)/$(COMPILER)
 INST_ROOT ?= /Volumes/Distr/IRIX/inst
@@ -14,7 +15,7 @@ DISK ?= irix
 MKFS_EFS ?= out/macos-efs/mkfs_efs
 EPOCH := $(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),946684800)
 GEOMETRY := 40960 512 1 32 511 1 1
-INIT_FILES := n64/efs/inittab.power
+INIT_FILES := $(if $(MULTI_PROTO),$(MULTI_INIT),$(POWER_INIT))
 BASE_FILES := $(addprefix $(MEDIA)/base/eoe.,idb sw hdr)
 DEV_FILES := $(addprefix $(DEV_MEDIA)/,c_dev.idb c_dev.sw compiler_dev.idb compiler_dev.sw \
     dev.idb dev.sw compiler_eoe.idb compiler_eoe.sw compiler_eoe.sw32)
@@ -134,7 +135,6 @@ $(D)/inst $(D)/product: $(D)/%: n64/dev/%.c
 	    $(CC) -Wall -Wextra -std=gnu11 -O2 $< -o "$$tmp"; mv "$$tmp" "$@"
 $(D)/product: n64/dev/product.h
 
-include n64/efs/power.mk
 include n64/efs/commands.mk
 
 ifneq ($(MULTI_PROTO),)

@@ -46,6 +46,10 @@ If the root cannot mount or needs offline repair, boot a separate image
 and inspect the damaged volume while unmounted. The [block driver](romdisk.c)
 can update an image in place but cannot grow it.
 
+On multiuser images, run `grep ' / ' /etc/mtab` to check the result.
+Mounting `/proc` records the root mode after `bcheckrc` finishes. The entry
+shows `rw` only if the remount succeeded, otherwise `ro`.
+
 On a 6.2 SDK root, if a switch back to read-only loses the login prompt,
 boot writable and check `ls -l /dev/console /dev/systty`. Only if both
 links were replaced by character devices numbered 58, 0, restore them

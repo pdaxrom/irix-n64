@@ -30,7 +30,7 @@ own images and prerequisites.
 | --- | --- |
 | `ares-test` | Minimal UART shell with polling, interrupts and shared USB interrupt |
 | `ares-multi` | UART and TV login, Joybus and all four video modes |
-| `ares-commands`, `ares-initstate`, `ares-ftp` | Console commands, `chkconfig` across reboots, boot modes and FTP |
+| `ares-commands`, `ares-initstate`, `ares-ftp` | Console commands, root mode in `/etc/mtab`, `chkconfig` across reboots, boot modes and FTP |
 | `ares-net` | DHCP, DNS, routes and ping on the simulated ECM link |
 | `ares-io`, `ares-uart` | Cartridge I/O faults and UART input during reads |
 | `ares-romfs`, `ares-power` | Root selection, writes, warm reboot, shutdown and RESET |

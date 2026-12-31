@@ -367,6 +367,8 @@ commands: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	        >$$log.log 2>$$log.trace || { tail -12 $$log.log; tail -3 $$log.trace; exit 1; }; \
 	    if grep -E '^COMMAND-FAILED|^PANIC:|^UX:.*ERROR:' $$log.log; then exit 1; fi; \
 	    grep -q '^user[[:space:]]*$$' $$log.log; \
+	    awk -v mode=$$phase '$$2 == "/" { roots++; if ($$3 != "efs" || $$4 != mode) bad=1 } \
+	        END { exit (roots != 1 || bad) }' $$log.log; \
 	    if test $$phase = rw; then \
 	        grep -q '^drwxrwxrwt .* /var/tmp' $$log.log; grep -q '^/usr/bsd/which' $$log.log; \
 	        grep -q '^1 A' $$log.log; grep -q '^2 B' $$log.log; grep -q '^1 C' $$log.log; \

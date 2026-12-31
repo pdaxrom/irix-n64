@@ -44,10 +44,10 @@ struct CommandTest {
     if (line != "$ ") return {};
     if (!writable) {
       admin = true;
-      return "id && whoami && passwd -s && ps -e || echo COMMAND-FAILED; exit\r";
+      return "id && whoami && cat /etc/mtab && passwd -s && ps -e || echo COMMAND-FAILED; exit\r";
     }
     static constexpr const char* commands[] = {
-      "id && whoami && tty && logname && who",
+      "id && whoami && cat /etc/mtab && tty && logname && who",
       "ls -ld /tmp /var/tmp /usr/bin/passwd && passwd -s",
       "passwd && echo PASSWORD-CHANGED",
       "which passwd which vi awk && which -a ls",

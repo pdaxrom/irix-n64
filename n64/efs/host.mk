@@ -138,7 +138,7 @@ $(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
 MULTI_CONFIG_INPUTS = $(OUT)/multi-root/root.proto $(NET_CONFIG) $(MULTI_CONFIG)
 MULTI_INPUTS += $(MULTI_CONFIG_INPUTS) \
     route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd monitors netstat
-$(MULTI_IMAGES): $(MULTI_INPUTS) $(EFS_DIR)/init ido-kernel
+$(MULTI_IMAGES): $(MULTI_INPUTS) $(EFS_DIR)/init ido-kernel $(MULTI_INIT)
 
 # Re-evaluate the prototype and file contents even when changing IRIX_ROOT
 # or SOURCE_DATE_EPOCH. Publish only complete, changed files.
@@ -174,7 +174,8 @@ efs-power-tools:
 $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): efs-power-tools
 endif
 POWER_TOOLS = $(addprefix $(POWER_BIN)/,sync sleep uadmin)
-$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): $(POWER_STAGE) n64/efs/inittab.power
+$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS): $(POWER_INIT)
+$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): $(POWER_STAGE)
 
 $(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): $(MKFS_EFS) efs-force
 	@set -eu; umask 077; \
@@ -184,7 +185,7 @@ $(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MU
 	$(if $(filter usb-test-program,$^),cp out/ip64-user/umass-test out/ip64-user/volume-test "$$tmp/";) \
 	$(if $(filter route,$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
 	$(if $(filter terminals,$^),$(stage_commands) cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
-	$(if $(filter %/init,$^),cp $(POWER_SCRIPTS) $(POWER_TOOLS) "$$tmp/"; cat n64/efs/inittab.power >> "$$tmp/inittab";) \
+	$(if $(filter %/init,$^),cp $(POWER_SCRIPTS) $(POWER_TOOLS) "$$tmp/"; cat $(if $(filter terminals,$^),$(MULTI_INIT),$(POWER_INIT)) >> "$$tmp/inittab";) \
 	(cd "$$tmp" && SOURCE_DATE_EPOCH="$(EFS_EPOCH)" ../mkfs_efs -q -R "$$root" \
 	    image $(EFS_GEOMETRY) "$(CURDIR)/$(filter %.proto,$^)"); \
 	cmp -s "$$tmp/image" $@ || mv "$$tmp/image" $@; \
@@ -244,7 +245,7 @@ check-rootfs: check-efs ido-rootfs ido-net-rootfs
 	    done; \
 	    $(EFSCAT) "$$disk" /etc/init >"$$tmp"; printf %s ../sbin/init | cmp - "$$tmp"; \
 	    $(EFSCAT) "$$disk" /etc/inittab >"$$tmp"; \
-	    { if test "$$image" = net; then cat $(NET_INIT); else echo 'is:s:initdefault:'; fi; cat n64/efs/inittab.power; } | cmp - "$$tmp"; \
+	    { if test "$$image" = net; then cat $(NET_INIT); else echo 'is:s:initdefault:'; fi; cat $(POWER_INIT); } | cmp - "$$tmp"; \
 	    $(check_power); \
 	    $(EFSCAT) "$$disk" /etc/TIMEZONE >"$$tmp"; echo TZ=UTC0 | cmp - "$$tmp"; \
 	    if test "$$image" = net; then \
@@ -285,7 +286,7 @@ check-multi: multi-rootfs $(EFSCAT)
 	    test "$$($(EFSCAT) "$$disk" /dev/pts/$$i)" = ../ttyq$$i; \
 	done; \
 	$(check_power); \
-	test "$$($(EFSCAT) "$$disk" /etc/inittab)" = "$$(cat n64/efs/multi/inittab n64/efs/inittab.power)"; \
+	test "$$($(EFSCAT) "$$disk" /etc/inittab)" = "$$(cat n64/efs/multi/inittab $(MULTI_INIT))"; \
 	for file in $(filter-out %/inittab,$(MULTI_CONFIG) $(NET_CONFIG)); do \
 	    case "$$file" in *.flag) flag=$${file##*/}; path=config/$${flag%.flag};; \
 	        */netif.options) path=config/netif.options;; */login.dfl) path=default/login;; \
