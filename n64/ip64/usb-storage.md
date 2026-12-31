@@ -75,6 +75,24 @@ For persistent writes see [rootrw](romfs.md#checking-the-root-at-boot).
 If boot fails, select the cartridge root manually and inspect the unmounted
 USB partition. There is no automatic fallback.
 
+## Measure sequential I/O
+
+On the writable [USB SDK](../dev/USB.md), copy [usbbench.c](../tests/usbbench.c)
+to `/var` and run as root. Leave at least 8 MiB free on the root partition.
+
+```sh
+cd /var
+TMPDIR=/var cc -32 -mips2 -old_ld -O0 -D_BSD_TIME -o usbbench usbbench.c
+./usbbench file 8 2
+./usbbench direct 4 3
+./usbbench raw 4 2
+```
+
+The numbers are MiB per pass and pass count. Each dot is 1 MiB in 32 KiB
+blocks. `file` and `direct` use a temporary file under `/root`, include
+`fsync` in write time and verify every block while reading. `direct` uses
+`O_DIRECT` to bypass the file cache. `raw` only reads the USB root partition.
+
 ## Swap and removal
 
 Only use a **dedicated unused partition** for swap. IRIX may overwrite
