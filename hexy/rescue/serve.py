@@ -52,14 +52,14 @@ def dashboard(path, sent, total, done, size, changed, rates, elapsed):
     def bar(label, n, limit, color):
         return (f'<label>{label}<b>{(10000*n//limit)/100:.2f}%</b>'
                 f'<progress style="accent-color:{color}" value="{n}" max="{limit}"></progress>'
-                f'<small>{n*BLOCK/2**20:.2f} из {limit*BLOCK/2**20:.2f} МиБ</small></label>')
+                f'<small>{n*BLOCK/2**20:.2f} of {limit*BLOCK/2**20:.2f} MiB</small></label>')
 
     refresh = '<meta http-equiv="refresh" content="4">' if done < size else ''
-    labels = ('Сеть', 'Чтение SD', 'Запись SD', 'Сверка SD')
+    labels = ('Network', 'SD read', 'SD write', 'SD verification')
     speeds = ''.join(f'<div>{rate or "—"}<small>{label}</small></div>'
                      for label, rate in zip(labels, rates))
     average = done*BLOCK/1024/elapsed if elapsed else 0
-    page = f"""<!doctype html><html lang="ru"><meta charset="utf-8">{refresh}
+    page = f"""<!doctype html><html lang="en"><meta charset="utf-8">{refresh}
 <title>HexyCore · IRIX · {(1000*done//size)/10:.1f}%</title>
 <style>
 body{{max-width:38em;margin:8vh auto;padding:1em;background:#101820;color:#f3f5f6;
@@ -68,12 +68,12 @@ b{{float:right}}label,small,progress{{display:block}}label{{margin:2em 0}}
 progress{{width:100%;height:1.3em;margin:.5em 0}}small{{color:#abc2cf}}
 section{{display:flex;flex-wrap:wrap;justify-content:space-between;gap:1em}}
 </style><h1>HexyCore · IRIX 6.5</h1>
-{bar("Получено по Ethernet",sent,total,"#61c4ff")}
-{bar("Проверено на SD",done,size,"#5cdbb7")}
+{bar("Received over Ethernet",sent,total,"#61c4ff")}
+{bar("Verified on SD card",done,size,"#5cdbb7")}
 <section>{speeds}</section>
-<p>Найдено отличий на {changed*BLOCK/2**20:.2f} МиБ</p>
-<small>Скорость этапов в КиБ/с за последнюю порцию. Прочерк означает пропуск.
-<br>Проверено в среднем {average:.1f} КиБ/с · Обновлено в {time.strftime('%H:%M:%S')}</small></html>"""
+<p>Differing blocks total {changed*BLOCK/2**20:.2f} MiB</p>
+<small>Rates for the last batch are in KiB/s. A dash marks a skipped step.
+<br>Verified at {average:.1f} KiB/s on average · Updated at {time.strftime('%H:%M:%S')}</small></html>"""
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         tmp.write(page.encode("utf-8"))
     os.replace(tmp.name, path)

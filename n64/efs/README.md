@@ -69,4 +69,4 @@ make -j6 sdk-cart-kit65 CHKCONFIG_OFF=inetd
 ```
 
 The same option works with `make`, `rootfs65` and `usb-rootfs65`.
-HexyCore inherits the flags from the [full SDK image](../../hexy/README.md#сборка-на-linux-и-macos).
+HexyCore inherits the flags from the [full SDK image](../../hexy/README.md#build-on-linux-and-macos).

@@ -1,30 +1,35 @@
-# Запуск IP63 на Tang Primer 20K Dock
+# Boot IP63 on the Tang Primer 20K Dock
 
-## microSD и BIOS
+## microSD and BIOS
 
-На стенде используется IRIX 6.5.7m O32 BE. Единая прошивка
-LE/BE выбирает порядок байтов по ELF. На FAT16 в p1 находятся `HEXYLE.BIN`
-и `HEXYBE.BIN` с передачей `argv` и `envp` по O32. Корневая EFS с `/unix`
-занимает `sd0p20`.
+The test system runs big-endian IRIX 6.5.7m with the o32 ABI. The dual-endian
+firmware selects the byte order from the ELF header. The FAT16 partition
+(`p1`) contains `HEXYLE.BIN` and `HEXYBE.BIN`. Both pass `argv` and `envp`
+using the o32 calling convention. The EFS root on `sd0p20` contains `/unix`.
 
-Для новой карты нужен отдельный раздел под [образ IP63](README.md#сборка-на-linux-и-macos)
-размером 1 ГиБ (2 097 152 сектора по 512 байт). Перед записью сохраните данные
-и проверьте номер и размер раздела. `root.efs` записывается целиком в выделенный
-раздел и заменяет его содержимое. Запись на всё устройство уничтожит разметку
-и BIOS. После записи сравните раздел с исходным образом.
+On a new card, reserve a separate 1 GiB partition (2,097,152 sectors of
+512 bytes each) for the [IP63 image](README.md#build-on-linux-and-macos).
+Back up your data and check the partition number and size before writing.
+Write the entire `root.efs` image to the dedicated partition. This replaces
+its contents. **Writing to the whole device will destroy the partition
+table and BIOS.** After writing, compare the partition with the source image.
 
-Для обновления существующей EFS прямо в плате загрузите [rescue в ОЗУ](rescue/README.md).
-Номер p20 относится к карте стенда. На другой карте подставьте свой номер
-в команду `select`. [Сценарии для p20](sd/) привязаны к конкретной разметке
-и копиям секторов. Для обновления этой карты см. [ограничения](tang/README.md#образ-карты).
+To update an existing EFS with the card in the board, boot
+[rescue into RAM](rescue/README.md). The test card uses partition `p20`.
+For a different card, substitute its partition number in the `select`
+command. The [p20 scripts](sd/) depend on a specific partition layout
+and copies of the original sectors. Before updating the test card, read
+the [card image restrictions](tang/README.md#card-image).
 
-## Загрузка
+## Boot
 
-1. Подключите UART B на **115200 8N1**. Для второго терминала подключите
-   монитор и клавиатуру PS/2. Используйте изолированную сеть с DHCP.
-2. Нажмите **Del** или **F2**, чтобы остановить таймер BIOS. Через 15 секунд
-   стенд выбирает `sd0p18:/vmunix`. Нажмите **C** для входа в консоль.
-3. Введите команды в консоли BIOS. Настройки действуют до сброса.
+1. Connect to UART B at **115200 8N1**. For a second terminal, connect a
+   monitor and a PS/2 keyboard. Use an isolated network with DHCP.
+2. Press **Del** or **F2** to stop the BIOS countdown. After 15 seconds
+   the test system defaults to `sd0p18:/vmunix`. Press **C** to enter
+   the console.
+3. Enter the following commands at the BIOS console. The settings last
+   until reset.
 
 ```text
 select sd0p20:/unix
@@ -35,19 +40,21 @@ printenv
 boot
 ```
 
-Перед `boot` проверьте вывод `printenv`. По умолчанию ядро берёт корневой
-раздел из пути к `/unix`. Если задан `root`, он имеет приоритет. Для карты
-стенда установите `setenv root=sd0p20`, если там указан другой раздел.
-Для однопользовательского режима задайте `setenv initstate=s`.
+Check the output of `printenv` before running `boot`. By default, the
+kernel takes the root partition from the path to `/unix`. An explicit
+`root` setting takes precedence. On the test card, run `setenv root=sd0p20`
+if `root` points to another partition. For single-user mode, run
+`setenv initstate=s`.
 
-При загрузке из LE ожидайте `AUTO BE`. В режиме 2 на UART появится
-`IRIS console login:`.
+If the BIOS starts in little-endian mode, expect `AUTO BE`. At run level 2,
+the UART should display `IRIS console login:`.
 
-## Вход и проверка
+## Log in and check the system
 
-В режиме 2 доступны независимые сеансы на UART (`/dev/ttyd1`) и экране
-(`/dev/tport`). Войдите как `user` или `root` с паролем исходной сборки SDK.
-Начальные пароли хранятся в `out/macos-efs/accounts/passwords` на машине, где собран SDK.
+At run level 2, the UART (`/dev/ttyd1`) and display (`/dev/tport`) provide
+independent sessions. Log in as `user` or `root` with the password from the
+original SDK build. The initial passwords are in
+`out/macos-efs/accounts/passwords` on the SDK build host.
 
 ```sh
 uname -a
@@ -58,85 +65,92 @@ hinv -v
 hxcheck stat
 ```
 
-По умолчанию ожидаются `IP63`, уровень 2 и адрес DHCP на `te0`. Штатный
-[сетевой сценарий](../n64/efs/multi/network) запускает `inetd`.
-Для Telnet (TCP 23) и FTP (TCP 21) используйте `user`. Обе службы
-передают пароль открытым текстом. Если нет связи, проверьте
-[состояние линка и RX DMA](tang/README.md#ethernet).
+With the default settings, expect `IP63`, run level 2 and a DHCP address
+on `te0`. The standard [network script](../n64/efs/multi/network) starts
+`inetd`. Use the `user` account for Telnet (TCP port 23) and FTP (TCP port 21).
+Both services send passwords in clear text. If you cannot connect, check
+the [link status and RX DMA](tang/README.md#ethernet).
 
-В строке `HX SD DMA` команды `hxcheck stat` поле `active=1` означает, что
-драйвер включил очередь DMA. `queue` и `peak` показывают текущую
-и максимальную глубину очереди. `read` и `write` — число секторов по 512 байт
-и число успешных команд DMA с загрузки. `fallback` учитывает синхронные
-запросы, в том числе при старте. При проверке карты следите за приростом
-`recovered` (завершения без обработчика IRQ), `cancel` и `errors`.
+### SD and EFS counters
 
-На корневой EFS с DMA ядро отправляет заполненные буферы на запись
-асинхронно, когда накопилось хотя бы 32 КиБ последовательных данных.
-EFS объединяет соседние блоки на диске. Если в очереди уже 8 запросов
-или больше, буферы остаются на обычной отложенной записи. Для ожидания
-записи и проверки ошибок вызывайте `fsync()`. Режимы `O_SYNC`, `O_DSYNC`
-и `O_DIRECT` обходят этот механизм.
+In the `HX SD DMA` line of `hxcheck stat`, `active=1` means the driver has
+enabled the DMA queue. `queue` and `peak` show the current and maximum
+queue depths. The `read` and `write` fields each show two counts since boot,
+first the number of 512-byte sectors, then the number of successful DMA
+commands. `fallback` counts synchronous requests, including those at startup.
+When testing the card, watch for increases in `recovered` (completions
+without the IRQ handler), `cancel` and `errors`.
 
-В строке `HX EFS` счётчик `pushes` показывает число досрочных отправок,
-`deferred` — сколько раз их отложили из-за глубины очереди. `clusters`
-и `sectors` учитывают все асинхронные кластеры EFS и их объём в секторах
-по 512 байт. `errors` считает ошибки асинхронной записи.
+With DMA enabled on the EFS root, the kernel submits full buffers for
+asynchronous writes once at least 32 KiB of sequential data has accumulated.
+EFS groups adjacent disk blocks. If the queue already holds eight or more
+requests, the buffers follow the usual delayed write path. Call `fsync()`
+to wait for writes to finish and check for errors. `O_SYNC`, `O_DSYNC`
+and `O_DIRECT` bypass this mechanism.
 
-Корень сначала монтируется только для чтения. При `rootrw=1`
-сценарий `/etc/bcheckrc` проверяет EFS и разрешает запись через `uadmin 4 0`.
-Признак успеха — `EFS root mounted read-write after check`. Проверьте режим
-командой `grep ' / ' /etc/mtab` или `hinv -v`. В таблице будет `rw` только
-после успешного перемонтирования. При ошибке или без `rootrw=1` останется `ro`.
+On the `HX EFS` line, `pushes` counts early submissions and `deferred`
+counts how often the queue depth delayed them. `clusters` counts all
+asynchronous EFS write clusters and `sectors` gives their total size in
+512-byte sectors. `errors` counts asynchronous write failures.
 
-`/var` — EFS в RAM до 2 МиБ,
-`/tmp` ведёт в `/var/tmp`. Скопируйте нужные файлы до выключения.
-Для проверки компилятора запустите `sh /sdk/ip63-build`. Он собирает
-и запускает `hello` в `/var` и печатает `IP63-IDO-OK`. Для своих программ
-указывайте `cc -32 -mips2 -old_ld`.
+### Root filesystem and temporary files
 
-## Автозапуск служб
+The kernel initially mounts the root filesystem read-only. With `rootrw=1`,
+`/etc/bcheckrc` checks EFS and enables writes through `uadmin 4 0`. Look for
+`EFS root mounted read-write after check`. Check the mode with
+`grep ' / ' /etc/mtab` or `hinv -v`. The mount table shows `rw` only after
+a successful remount. If the check fails or you omit `rootrw=1`, the root
+stays `ro`.
 
-В многопользовательской IRIX команда `chkconfig` показывает флаги запуска.
-Все четыре флага по умолчанию включены. Например, чтобы оставить DHCP
-и отключить вход по Telnet и FTP, выполните от root на локальной консоли
+`/var` is a RAM-backed EFS of up to 2 MiB. `/tmp` points to `/var/tmp`.
+Copy any files you want to keep before shutting down.
+
+To test the compiler, run `sh /sdk/ip63-build`. It builds and runs `hello`
+in `/var` and prints `IP63-IDO-OK`. Use `cc -32 -mips2 -old_ld` for your
+own programs.
+
+## Service startup
+
+On a multiuser IRIX system, run `chkconfig` to list the startup flags.
+All four are on by default. To keep DHCP and disable Telnet and FTP
+logins, run these commands as root on the local console.
 
 ```sh
 chkconfig inetd off
 chkconfig -s
 ```
 
-Для обратного включения выполните `chkconfig inetd on`. Изменения вступают
-в силу при следующей загрузке. Работающие службы продолжают работу.
-Код возврата `0` означает «включено», `1` — «выключено», в том числе
-после успешного отключения. При ошибке записи команда возвращает `2`.
+Run `chkconfig inetd on` to enable both services again. Changes take
+effect at the next boot. Running services keep their current state.
+The exit status reflects the flag state, with `0` for on and `1` for off,
+even after successfully turning a flag off. A write failure returns `2`.
 
-* `network` управляет запуском DHCP и `inetd` вместе. Интерфейс `lo0` остаётся активным.
-* `autoconfig_ipaddress` управляет получением адреса по DHCP на `te0`.
-* `inetd` обслуживает Telnet и FTP.
-* `syslogd` ведёт системный журнал.
+* `network` controls startup of both DHCP and `inetd`. The `lo0` interface stays up.
+* `autoconfig_ipaddress` controls DHCP address assignment on `te0`.
+* `inetd` handles Telnet and FTP.
+* `syslogd` logs system messages.
 
-Для записи флагов в `/etc/config` нужна корневая EFS в режиме записи
-(`rootrw=1` и успешная проверка EFS). Для образа только для чтения
-[задайте флаги при сборке SDK](README.md#сборка-на-linux-и-macos).
+Saving flags in `/etc/config` requires a writable EFS root (`rootrw=1`
+and a successful EFS check). For a read-only image,
+[set the flags when building the SDK](README.md#build-on-linux-and-macos).
 
-## Завершение работы
+## Shutdown
 
-Войдите как root, выполните `/etc/halt` и дождитесь сообщения `IP63 halted` на UART.
-После этого можно выключить питание.
-`/etc/reboot` возвращает плату в ROM. Снова остановите таймер и выберите IRIX.
+Log in as root, run `/etc/halt` and wait for `IP63 halted` on the UART
+before turning off the power. `/etc/reboot` returns the board to ROM.
+Stop the countdown again and select IRIX.
 
-## Если BIOS не читает EFS после сброса
+## If the BIOS cannot read EFS after a reset
 
-IRIX выставляет `EFS_ACTIVE` (`0x7777`) при монтировании чистой EFS для записи.
-Штатное завершение работы возвращает `EFS_CLEAN`. После Reset или потери
-питания метка может остаться. BIOS требует чистую EFS для чтения `/unix`,
-поэтому запустите ядро через UART. В этом режиме ядро работает с корнем
-на **sd0p20**. Проверьте номер раздела до запуска.
+IRIX sets `EFS_ACTIVE` (`0x7777`) when it mounts a clean EFS for writing.
+A clean shutdown restores `EFS_CLEAN`. A reset or power loss can leave
+the active flag set. The BIOS requires a clean EFS to read `/unix`, so
+boot the kernel over UART. **This mode uses sd0p20 as the root partition.**
+Check the partition number before booting.
 
-На Mac возьмите `out/ip63/out/unix.sd` от той же сборки IRIX и загрузчик
-`uart-boot` из [инструкции по HG](rescue/README.md#запуск). В BIOS войдите
-в консоль, введите `hg` и освободите UART B.
+On the Mac, use `out/ip63/out/unix.sd` from the same IRIX build and the
+`uart-boot` loader from the [HG boot instructions](rescue/README.md#boot-rescue-over-hg).
+Enter the BIOS console, type `hg` and release UART B.
 
 ```sh
 umask 077
@@ -146,17 +160,18 @@ python3 hexy/tang/hg-boot.py out/ip63/out/unix.sd
   --expect 'root password for Single User Mode' --console-timeout 600
 ```
 
-Первый запуск выполняет `fsck_efs` без записи. Дождитесь окончания проверки.
-При ошибках чтения или повреждении файлов остановитесь для диагностики.
-Если нужна только правка суперблока, откройте UART B на 115200, введите
-пароль root и выполните `/sbin/uadmin 2 1`. Вернитесь в `hg`, подготовьте
-новый загрузочный файл и повторите команду `uart-boot` выше.
+The first boot runs `fsck_efs` without writing to the card. Wait for the
+check to finish. If it reports read errors or damaged files, stop and
+investigate. If only the superblock needs repair, open UART B at 115200 baud,
+enter the root password and run `/sbin/uadmin 2 1`. Return to `hg`, generate
+a new boot file with the command below, then repeat the `uart-boot` command
+above.
 
 ```sh
 python3 hexy/tang/hg-boot.py --repair-root out/ip63/out/unix.sd
 ```
 
-`--repair-root` разрешает штатному `/etc/bcheckrc` исправить EFS в режиме
-`fsck_efs -g`. После сообщения `EFS root mounted read-write after check`
-войдите как root и выполните `/sbin/uadmin 2 1` для чистого размонтирования.
-Затем [загрузите IRIX с карты](#загрузка). Не сбрасывайте метку вручную.
+`--repair-root` lets the standard `/etc/bcheckrc` script repair EFS with
+`fsck_efs -g`. When you see `EFS root mounted read-write after check`,
+log in as root and run `/sbin/uadmin 2 1` to unmount cleanly.
+Then [boot IRIX from the card](#boot). Do not clear the flag manually.

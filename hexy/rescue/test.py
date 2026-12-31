@@ -52,7 +52,10 @@ with tempfile.TemporaryDirectory() as d:
     html = Path(d) / 'progress.html'
     dashboard(html, 16, 32, 32, 128, 8, [470, 390, 165, 352], 8)
     page = html.read_text(encoding='utf-8')
-    assert '50.00%' in page and '25.00%' in page and '64.0 КиБ/с' in page
+    assert '<html lang="en">' in page
+    assert 'Received over Ethernet' in page and 'Verified on SD card' in page
+    assert '0.25 of 0.50 MiB' in page and '0.50 of 2.00 MiB' in page
+    assert '50.00%' in page and '25.00%' in page and '64.0 KiB/s' in page
     assert 'refresh' in page and '165' in page
     dashboard(html, 32, 32, 128, 128, 8, [470, 390, 0, 0], 16)
     page = html.read_text(encoding='utf-8')

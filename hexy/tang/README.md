@@ -1,12 +1,13 @@
-# Диагностика Tang Primer 20K Dock
+# Tang Primer 20K Dock diagnostics
 
-Для обычного запуска см. [загрузку с microSD](../TANG.md).
-Команды на Mac выполняйте из корня проекта.
+For normal startup, see [Boot from microSD](../TANG.md).
+Run the Mac commands from the repository root.
 
 ## UART
 
-[Регистратор](uart.py) открывает UART B на 115200 8N1 и создаёт новый
-каталог с потоком `rx.bin` и журналом `events.jsonl`. Подставьте имя порта.
+The [serial logger](uart.py) opens UART B at 115200 8N1 and creates a new
+directory for the raw stream (`rx.bin`) and event log (`events.jsonl`).
+Substitute your port name.
 
 ```sh
 umask 077
@@ -14,14 +15,14 @@ mkdir -p out/ip63
 python3 hexy/tang/uart.py out/ip63/uart-01 /dev/cu.usbserial-PORT
 ```
 
-Вводите по одной JSON-строке, например `"hinv -v\r"`. Команда `close`
-без кавычек закрывает сеанс. В журнал попадает и переданный текст,
-в том числе пароли. Храните его локально.
+Enter one JSON string per line, for example `"hinv -v\r"`. Type `close`
+without quotes to end the session. The log includes everything you send,
+including passwords. Keep it local.
 
 ## Ethernet
 
-В IRIX с локальной консоли выполните следующие команды до и после
-обмена пакетами с узлом своей сети.
+Run these commands on the local IRIX console before and after exchanging
+packets with a host on your network.
 
 ```sh
 /usr/etc/ifconfig te0
@@ -29,23 +30,27 @@ python3 hexy/tang/uart.py out/ip63/uart-01 /dev/cu.usbserial-PORT
 hxcheck stat
 ```
 
-* `speed` — скорость линка в Мбит/с. При нуле проверьте состояние интерфейса,
-  кабель и порт коммутатора.
-* `HX DDR` означает активный приём HXD1 в DDR3 (64 буфера по 2048 байт).
-  После обработки очереди `pub` и `done` должны совпадать. Проверьте,
-  растут ли `faults` или `cancel`. `HX PIO` означает приём без DMA.
-* `HX RING missed` показывает потери на MAC, `HX RX qfull` — переполнение
-  программной очереди, `nomem` — нехватку mbuf.
+* `speed` gives the link speed in Mbit/s. If it is zero, check the
+  interface state, cable and switch port.
+* `HX DDR` means HXD1 receives packets into DDR3 using 64 buffers of
+  2,048 bytes each. Once the queue drains, `pub` and `done` should match.
+  Check whether `faults` or `cancel` are increasing. `HX PIO` indicates
+  reception without DMA.
+* `HX RING missed` counts packets lost at the MAC. `HX RX qfull` counts
+  software queue overflows and `nomem` counts mbuf allocation failures.
 
-Для повторного согласования линка выполните от root `/usr/etc/ifconfig te0 down`,
-затем `/usr/etc/ifconfig te0 up`. Это прервёт сетевые сеансы.
+To renegotiate the link, run `/usr/etc/ifconfig te0 down` as root,
+then `/usr/etc/ifconfig te0 up`. This interrupts network sessions.
 
-## Проверка устройств
+## Test the devices
 
-В IRIX от root выполните `cd /var`, `stty -echo` и `cat > io.c`.
-В регистраторе введите `{"source":"io.c"}`. Он передаст [io.c](io.c)
-и Ctrl+D. Верните эхо командой `stty echo`, сравните `cksum io.c`
-с `cksum hexy/tang/io.c` на Mac и соберите тест в IRIX.
+As root in IRIX, run `cd /var`, `stty -echo` and `cat > io.c`.
+Enter `{"source":"io.c"}` in the logger. It sends [io.c](io.c) followed
+by Ctrl+D. Restore echo with `stty echo`. Compare the output of `cksum io.c`
+in IRIX with `cksum hexy/tang/io.c` on the Mac, then build and run the
+test in IRIX.
+
+Turn down the volume before running `./io`.
 
 ```sh
 mkdir -p /var/tmp
@@ -56,20 +61,22 @@ export TMPDIR
 ./io
 ```
 
-Убавьте громкость перед `./io`. Проверьте звук, цветные полосы, движение
-курсора и нажатие с отпусканием латинской A. Для проверки UDP запустите
-`python3 hexy/tang/udp.py MAC_IP TANG_IP` на Mac и `./io MAC_IP` в IRIX.
-Подставьте два адреса из одной частной подсети /24.
+Check the sound, color bars and cursor movement. Press and release the
+**A** key and check both events. To test UDP, run
+`python3 hexy/tang/udp.py MAC_IP TANG_IP` on the Mac and `./io MAC_IP`
+in IRIX. Use two addresses on the same private /24 subnet.
 
-## Образ карты
+## Card image
 
-Копия раздела стенда с ядром 12292043 и штатным `inetd` хранится локально
-в `out/ip63/tang11/inetd-sd/root.efs`. Свежая сборка может разместить
-те же файлы в других секторах. Перед точечным обновлением нужны резервная
-копия и сверка исходных секторов именно этой карты.
+A local copy of the test partition with kernel 12292043 and the standard
+`inetd` is stored in `out/ip63/tang11/inetd-sd/root.efs`. A fresh build
+can place the same files in different sectors. Before updating individual
+sectors, back up the card and verify the original sectors on that specific
+card.
 
-[preflight.py](preflight.py) проверяет разметку и FAT16 через BOOTSD
-(3 000 000 бод). Для пары BIOS с входом O32 используйте `--o32`.
-[stage-p20.c](../sd/stage-p20.c) и [p20-update.c](../sd/p20-update.c)
-рассчитаны на заданные переходы между образами. Режим `--plan`
-проверяет план в памяти. Не применяйте готовый переход повторно.
+[preflight.py](preflight.py) checks the partition layout and FAT16 through
+BOOTSD at 3,000,000 baud. Use `--o32` for a pair of BIOS images with o32
+entry points. [stage-p20.c](../sd/stage-p20.c) and
+[p20-update.c](../sd/p20-update.c) each target a specific pair of source
+and destination images. Use `--plan` to check the update plan in memory.
+Do not apply the same update twice.

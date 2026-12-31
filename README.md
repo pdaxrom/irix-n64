@@ -6,7 +6,7 @@ Build from the repository root on Linux or macOS. The default target is IP64.
 | Platform | Hardware | Start here |
 | --- | --- | --- |
 | IP64 | Nintendo 64, Expansion Pak (8 MiB), N64cart | [Install and boot](n64/README.md) |
-| IP63 | HexyCore on Tang Primer 20K Dock, 128 MiB, microSD | [Сборка IP63](hexy/README.md) · [Загрузка с карты](hexy/TANG.md) |
+| IP63 | HexyCore on Tang Primer 20K Dock, 128 MiB, microSD | [Build IP63](hexy/README.md) · [Boot from microSD](hexy/TANG.md) |
 
 ## Build
 
@@ -42,7 +42,7 @@ make -j6 ip63-check-multi
 
 `out/ip63/multi/root.efs` is the 1 GiB partition image for the Dock.
 Use [RAM rescue](hexy/rescue/README.md) to update an existing EFS over
-Ethernet. [Boot with `rootrw=1`](hexy/TANG.md#загрузка) for a writable root.
+Ethernet. [Boot with `rootrw=1`](hexy/TANG.md#boot) for a writable root.
 `make ip63` alone produces a small test image with a passwordless root account.
 
 ### Login
@@ -69,6 +69,6 @@ again if you use `out/ares/`.
 ## Development
 
 * [Build and check the kernel](n64/ido/README.md) or [build on an Indy](n64/native/README.md).
-* Test IP64 in [QEMU](n64/README.md#code-and-tests) or [ares](n64/ares/README.md). Test [IP63 in Verilator](hexy/README.md#проверка-в-verilator).
+* Test IP64 in [QEMU](n64/README.md#code-and-tests) or [ares](n64/ares/README.md). Test [IP63 in Verilator](hexy/README.md#test-in-verilator).
 * [Compile a program in IRIX](n64/dev/README.md#compile-in-irix) or [build and run the SDK demo `onetri` on the N64](n64/sdk/README.md).
 * [Configure N64cart](n64/ip64/bootenv.md), [use USB storage](n64/ip64/usb-storage.md) or [diagnose the Dock](hexy/tang/README.md).
