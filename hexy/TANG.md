@@ -64,7 +64,7 @@ hxcheck stat
 передают пароль открытым текстом. Если нет связи, проверьте
 [состояние линка и RX DMA](tang/README.md#ethernet).
 
-Корень сначала монтируется только для чтения. В multi-user при `rootrw=1`
+Корень сначала монтируется только для чтения. При `rootrw=1`
 сценарий `/etc/bcheckrc` проверяет EFS и разрешает запись через `uadmin 4 0`.
 Признак успеха — `EFS root mounted read-write after check`. Текущий режим
 показывает `hinv -v`. При ошибке проверки или `rootrw=0` корень остаётся
@@ -81,3 +81,38 @@ hxcheck stat
 Войдите как root, выполните `/etc/halt` и дождитесь сообщения `IP63 halted` на UART.
 После этого можно выключить питание.
 `/etc/reboot` возвращает плату в ROM. Снова остановите таймер и выберите IRIX.
+
+## Если BIOS не читает EFS после сброса
+
+IRIX выставляет `EFS_ACTIVE` (`0x7777`) при монтировании чистой EFS для записи.
+Штатное завершение работы возвращает `EFS_CLEAN`. После Reset или потери
+питания метка может остаться. BIOS требует чистую EFS для чтения `/unix`,
+поэтому запустите ядро через UART. В этом режиме ядро работает с корнем
+на **sd0p20**. Проверьте номер раздела до запуска.
+
+На Mac возьмите `out/ip63/out/unix.sd` от той же сборки IRIX и загрузчик
+`uart-boot` из [инструкции по HG](rescue/README.md#запуск). В BIOS войдите
+в консоль, введите `hg` и освободите UART B.
+
+```sh
+umask 077
+python3 hexy/tang/hg-boot.py out/ip63/out/unix.sd
+"${PMAX:-../pmax}/build/tang-dock/uart-boot" --fast out/ip63/out/hg.elf \
+  'dock:FactoryAIOT Pro' "out/ip63/check-$(date +%s)" --mips2 \
+  --expect 'root password for Single User Mode' --console-timeout 600
+```
+
+Первый запуск выполняет `fsck_efs` без записи. Дождитесь окончания проверки.
+При ошибках чтения или повреждении файлов остановитесь для диагностики.
+Если нужна только правка суперблока, откройте UART B на 115200, введите
+пароль root и выполните `/sbin/uadmin 2 1`. Вернитесь в `hg`, подготовьте
+новый загрузочный файл и повторите команду `uart-boot` выше.
+
+```sh
+python3 hexy/tang/hg-boot.py --repair-root out/ip63/out/unix.sd
+```
+
+`--repair-root` разрешает штатному `/etc/bcheckrc` исправить EFS в режиме
+`fsck_efs -g`. После сообщения `EFS root mounted read-write after check`
+войдите как root и выполните `/sbin/uadmin 2 1` для чистого размонтирования.
+Затем [загрузите IRIX с карты](#загрузка). Не сбрасывайте метку вручную.
