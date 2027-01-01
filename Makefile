@@ -85,7 +85,7 @@ test-user: ido-test-user
 test-efs: ido-test-efs
 rootfs: multi-rootfs
 net-rootfs: ido-net-rootfs
-cart-kit: ido multi-rootfs
+cart-kit: multi-rootfs
 ares-test: ido-ares-test
 ares-net: ido-ares-net
 ares-io: ido-ares-io
@@ -93,38 +93,35 @@ ares-io: ido-ares-io
 include n64/efs/power.mk
 include n64/efs/host.mk
 
-# Both development profiles use the same multiuser prototype.
+# All three images share the kernel, accounts and multiuser prototype.
 include n64/dev/profile.mk
-.PHONY: usb-rootfs65 ares-usb-full
-usb-rootfs65:
-	$(MAKE) IRIX65=1 FULL_USB=1 sdk-rootfs
+.PHONY: ares-usb-full
 ares-usb-full:
-	$(MAKE) IRIX65=1 FULL_USB=1 usb-full-test
-DEV_IMAGES = dev-rootfs sdk-rootfs
-DEV_TEST_IMAGES = dev-test-rootfs sdk-test-rootfs zram-test-rootfs cc-rss-test-rootfs
+	$(MAKE) FULL_USB=1 usb-full-test
+DEV_IMAGES := rootfs65 sdk-rootfs usb-rootfs65
+DEV_TEST_IMAGES := rootfs-test65 sdk-test-rootfs audio-test-rootfs
 DEV_DISK = $(if $(filter $(DEV_TEST_IMAGES),$@),test,irix)
-.PHONY: $(DEV_IMAGES) $(DEV_TEST_IMAGES) dev-rom ares-dev ares-sdk
+.PHONY: $(DEV_IMAGES) $(DEV_TEST_IMAGES) dev-rom ares-dev ares-sdk dev-rootfs dev-test-rootfs
+.PHONY: sdk-rootfs65 ares-sdk65 ares-rootfs65 sdk-test-headers ares-dev65 ares-libm65
+.PHONY: irix65-tools irix65-full-tools ares-audio ares-hid ares-usbroot
+dev-rootfs: sdk-rootfs
+dev-test-rootfs: sdk-test-rootfs
 DEV_VAR_KB ?= 1024
 DEV_COMPRESS = $(or $(VAR_COMPRESS),1)
-DEV_SUFFIX := $(if $(filter 1,$(IRIX65)),65)
-DEV_IMAGE := irix-dev$(DEV_SUFFIX)
-DEV_ZRAM = $(or $(ZRAM_KB),$(if $(DEV_SUFFIX),2560,1024))
-# Only the 6.5 development ROM needs additional space for the SDK linker.
-DEV_ZRAM_LIMIT = $(if $(and $(DEV_SUFFIX),$(filter file,$(origin ZRAM_LIMIT_KB))),512,$(ZRAM_LIMIT_KB))
-# The 6.5 submake builds every program against its own shared libraries.
-DEV_INPUTS = $(if $(DEV_SUFFIX),$(MULTI_CONFIG_INPUTS) $(PROCLAIM_SRC)/.stage $(INPUT_STAGE),$(MULTI_INPUTS))
-DEV_TOOLS = $(NET_TOOLS) $(MULTI_TOOLS) $(TERMINFO_FILES)
-DEV_USER_TOOLS = $(if $(DEV_SUFFIX),$(patsubst $(OUT)/ip64-user/%,$(OUT)/dev/irix65/ip64-user/%,$(DEV_TOOLS)),$(DEV_TOOLS))
-DEV65_GOALS := rootfs65 ares-rootfs65 sdk-rootfs65 sdk-cart-kit65 check-sdk-headers65 ares-sdk65 ares-dev65 ares-libm65
-DEV65_GOALS += audio-test-rootfs ares-audio ares-hid ares-usbroot
-.PHONY: $(DEV65_GOALS)
-ifeq ($(IRIX65),1)
-DEV_IMAGES += rootfs65
-DEV_TEST_IMAGES += rootfs-test65 audio-test-rootfs
-.PHONY: rootfs-test65 irix65-tools
+DEV_IMAGE := irix-dev65
+DEV_ZRAM = $(or $(ZRAM_KB),2560)
+DEV_ZRAM_LIMIT = $(if $(filter file,$(origin ZRAM_LIMIT_KB)),512,$(ZRAM_LIMIT_KB))
+DEV_INPUTS = $(MULTI_CONFIG_INPUTS) $(PROCLAIM_SRC)/.stage $(INPUT_STAGE)
 irix65-tools: $(DEV_INPUTS) ido-setup
-	$(MAKE) -f n64/dev/irix65/Makefile all $(if $(filter 1,$(FULL_USB)),full-tools)
+	$(MAKE) -f n64/dev/irix65/Makefile all
+irix65-full-tools: irix65-tools
+	$(MAKE) -f n64/dev/irix65/Makefile full-tools
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): irix65-tools $(EFSCAT)
+usb-rootfs65 check-usb-rootfs65: FULL_USB = 1
+usb-rootfs65: irix65-full-tools
+ifeq ($(FULL_USB),1)
+sdk-rootfs sdk-test-rootfs: irix65-full-tools
+endif
 rootfs65 rootfs-test65 audio-test-rootfs: SYSTEM_ONLY = 1
 audio-test-rootfs: SYSTEM65_DIR = out/audio
 audio-test-rootfs: audio-examples
@@ -153,44 +150,34 @@ sdk-rootfs65: sdk-rootfs
 ares-sdk65: ares-sdk
 DEV_CHECKS := ares-dev65 ares-libm65
 $(DEV_CHECKS): sdk-test-rootfs
-check-sdk-headers65: sdk-test-rootfs
-	$(MAKE) -f n64/dev/irix65/Makefile check-headers EFSCAT=$(EFSCAT) \
-	    EFS=$(SDK_DIR)/test.efs PROTO=$(SDK_DIR)/test.proto
-ares-dev65: check-sdk-headers65
+# The emulator uses separate credentials and a separate EFS prototype.
+sdk-test-headers: sdk-test-rootfs
+	+$(call check_sdk_headers,test,test)
+ares-dev65: sdk-test-headers
 ares-dev65: DEV_CHECK = irix
 ares-libm65: DEV_CHECK = libm
-else
-# Launch one submake so parallel tests share a single dev-rom and test EFS.
-.PHONY: dev65
-$(DEV65_GOALS): dev65
-dev65:
-	$(MAKE) IRIX65=1 $(filter $(DEV65_GOALS),$(MAKECMDGOALS))
-endif
 
 $(DEV_IMAGES): $(EFS_DIR)/accounts/shadow
 $(DEV_TEST_IMAGES): $(EFS_DIR)/test-accounts/shadow
-sdk-rootfs sdk-test-rootfs: $(EFSCAT)
 $(DEV_IMAGES) $(DEV_TEST_IMAGES): $(MKFS_EFS) $(POWER_STAGE) $(DEV_INPUTS) dev-rom
-	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(filter sdk-%,$@),1,0) MKFS_EFS=$(MKFS_EFS) \
+	$(MAKE) -f n64/dev/host.mk image WITH_N64=$(if $(SYSTEM_ONLY),0,1) FULL_USB=$(FULL_USB) MKFS_EFS=$(MKFS_EFS) \
 	    $(if $(filter audio-test-rootfs,$@),AUDIO_TEST=1 SYSTEM65_DIR=$(SYSTEM65_DIR)) \
 	    $(if $(SYSTEM_ONLY),SYSTEM_ONLY=1) \
-	    ZRAM_TEST=$(if $(filter zram-%,$@),1,0) \
-	    RSS_TEST=$(if $(filter cc-rss-test-rootfs,$@),$(CC_SAMPLE)) \
-	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/$(DEV_IMAGE).unix EOE_ROOT=$(EOE_ROOT) \
-	    MULTI_FILES="$(NET_CONFIG) $(MULTI_CONFIG) $(DEV_USER_TOOLS) $(filter %/shadow,$^)" \
+	    $(if $(ZRAM_TEST),ZRAM_TEST=$(ZRAM_TEST)) $(if $(RSS_TEST),RSS_TEST=$(RSS_TEST)) \
+	    $(if $(CART_TEST),CART_TEST=$(CART_TEST)) \
+	    MULTI_PROTO=$(OUT)/multi-root/root.proto KERNEL=$(OUT)/$(DEV_IMAGE).unix \
+	    MULTI_FILES="$(NET_CONFIG) $(MULTI_CONFIG) $(NET_TOOLS) $(MULTI_TOOLS) $(filter %/shadow,$^)" \
 	    DISK=$(DEV_DISK)
-	$(if $(filter sdk-% rootfs65 rootfs-test65,$@),$(EFSCAT) --space $(or $(DEV65_DIR),$(SDK_DIR))/$(DEV_DISK).efs)
-ifeq ($(IRIX65),1)
+	$(EFSCAT) --space $(DEV65_DIR)/$(DEV_DISK).efs
 	$(MAKE) -f n64/dev/irix65/Makefile verify EFS=$(DEV65_DIR)/$(DEV_DISK).efs SYSTEM_ONLY=$(SYSTEM_ONLY) \
-	    EFSCAT=$(EFSCAT) KERNEL=$(OUT)/$(DEV_IMAGE).unix $(if $(filter audio-test-rootfs,$@),AUDIO_TEST=1)
-endif
+	    EFSCAT=$(EFSCAT) KERNEL=$(OUT)/$(DEV_IMAGE).unix FULL_USB=$(FULL_USB) $(if $(filter audio-test-rootfs,$@),AUDIO_TEST=1)
 	@echo 'Login passwords in $(dir $(filter %/shadow,$^))passwords'
 
 # The two kernels have different /var limits and may be built in parallel.
 dev-rom: ido-setup out/usbecm.c $(USBH_STAGE) out/cartstore.o out/rom_restart.o $(INPUT_STAGE) $(FONT) \
     $(if $(filter-out 0,$(DEV_COMPRESS) $(DEV_ZRAM)),$(RAMCOMP_STAGE))
 	$(MAKE) ido-rom ido-fetch VAR_KB=$(DEV_VAR_KB) VAR_COMPRESS=$(DEV_COMPRESS) ZRAM_KB=$(DEV_ZRAM) ZRAM_LIMIT_KB=$(DEV_ZRAM_LIMIT) \
-	    IDO_IMAGE=$(DEV_IMAGE) IDO_DIR=out/ido-dev$(DEV_SUFFIX)-$(IDO_HEADERS)
+	    IDO_IMAGE=$(DEV_IMAGE) IDO_DIR=out/ido-dev65-$(IDO_HEADERS)
 
 .PHONY: ares-power
 ares-power: ido-rom ido-rootfs ares-tools $(EFSCAT) $(if $(filter 1,$(CART_USB)),$(EFS_DIR)/multi-test.efs)
@@ -198,50 +185,47 @@ ares-power: ido-rom ido-rootfs ares-tools $(EFSCAT) $(if $(filter 1,$(CART_USB))
 	    EFS=$(EFS_DIR)/irix.efs POWER_MULTI=$(EFS_DIR)/multi-test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 
 .PHONY: ares-romfs
-ares-romfs: ido-rom ido-rootfs ares-tools $(MKFS_EFS) $(EFSCAT)
-	$(MAKE) -f n64/dev/host.mk image WITH_N64=0 CART_TEST=1 MKFS_EFS=$(MKFS_EFS)
-	$(MAKE) -f n64/ares/Makefile romfs-test ARES_IMAGE=$(IDO_IMAGE) EFSCAT=$(EFSCAT) EFS=$(EFS_DIR)/irix.efs
+ares-romfs: ido-rootfs ares-tools $(MKFS_EFS) $(EFSCAT)
+	$(MAKE) sdk-test-rootfs CART_TEST=1 SDK_DIR=out/dev/romfs-test
+	$(MAKE) -f n64/ares/Makefile romfs-test ARES_IMAGE=$(DEV_IMAGE) EFSCAT=$(EFSCAT) EFS=$(EFS_DIR)/irix.efs
 
-ares-dev: dev-test-rootfs
+ares-dev: ares-dev65
 ares-sdk: sdk-test-rootfs
 CONSOLE_TESTS = ares-commands ares-sdk-commands ares-ftp ares-sdk-ftp
 .PHONY: $(CONSOLE_TESTS)
-ares-commands ares-ftp: ido-rom $(EFS_DIR)/multi-test.efs
+ares-commands ares-ftp: $(EFS_DIR)/multi-test.efs
 ares-sdk-commands ares-sdk-ftp: sdk-test-rootfs
 $(CONSOLE_TESTS): ares-tools
 	$(MAKE) -f n64/ares/Makefile $(lastword $(subst -, ,$@)) ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
-	    $(if $(filter ares-sdk-%,$@),ARES_IMAGE=$(DEV_IMAGE) EFS=$(SDK_DIR)/test.efs,ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
+	    $(if $(filter ares-sdk-%,$@),ARES_IMAGE=$(DEV_IMAGE) EFS=$(SDK_DIR)/test.efs,ARES_IMAGE=$(DEV_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
 .PHONY: ares-zram
-ares-zram: zram-test-rootfs ares-tools
-	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=irix-dev DEV=out/dev/zram \
+ares-zram: ares-tools
+	$(MAKE) sdk-test-rootfs ZRAM_TEST=1 SDK_DIR=out/dev/zram
+	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=$(DEV_IMAGE) DEV=out/dev/zram \
 	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords ZRAM_TEST=1 DEV_VAR_KB=$(DEV_VAR_KB)
 
-# Stage the shared kernel and installer inputs serially. The two ares
-# instances can then run concurrently with separate test cartridges.
 CC_SAMPLE ?= deroff
 .PHONY: ares-cc-rss
 ares-cc-rss: ares-tools $(EFSCAT)
-	$(MAKE) cc-rss-test-rootfs COMPILER=ido71 DEV_VAR_KB=$(DEV_VAR_KB)
-	$(MAKE) cc-rss-test-rootfs COMPILER=mipspro73 DEV_VAR_KB=$(DEV_VAR_KB)
-	$(MAKE) -f $(IDO_MK) IDO_DIR=out/ido-dev-$(IDO_HEADERS) out/ido-dev-$(IDO_HEADERS)/rss-layout.h
-	$(MAKE) -f n64/ares/Makefile rss-ido71 rss-mipspro73 ARES_IMAGE=irix-dev \
+	$(MAKE) sdk-test-rootfs RSS_TEST=$(CC_SAMPLE) SDK_DIR=out/dev/rss/$(CC_SAMPLE)/ido71
+	$(MAKE) -f $(IDO_MK) IDO_DIR=out/ido-dev65-65 out/ido-dev65-65/rss-layout.h
+	$(MAKE) -f n64/ares/Makefile rss-ido71 ARES_IMAGE=$(DEV_IMAGE) \
 	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords DEV_VAR_KB=$(DEV_VAR_KB) \
-	    RSS_LAYOUT=out/ido-dev-$(IDO_HEADERS)/rss-layout.h CC_SAMPLE=$(CC_SAMPLE) EFSCAT=$(EFSCAT)
+	    RSS_LAYOUT=out/ido-dev65-65/rss-layout.h CC_SAMPLE=$(CC_SAMPLE) EFSCAT=$(EFSCAT)
 
-ares-dev ares-sdk $(DEV_CHECKS): ares-tools
+ares-sdk $(DEV_CHECKS): ares-tools
 	$(MAKE) -f n64/ares/Makefile development ARES_IMAGE=$(DEV_IMAGE) \
 	    ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
-	    WITH_N64=$(if $(filter ares-dev,$@),0,1) DEV_VAR_KB=$(DEV_VAR_KB) DEV_CHECK="$(DEV_CHECK)"
+	    WITH_N64=1 DEV_VAR_KB=$(DEV_VAR_KB) DEV_CHECK="$(DEV_CHECK)"
 
 .PHONY: ares-initstate ares-sdk-initstate
-ares-initstate: ido-rom $(EFS_DIR)/multi-test.efs
+ares-initstate: $(EFS_DIR)/multi-test.efs
 ares-sdk-initstate: sdk-test-rootfs
 ares-initstate ares-sdk-initstate: ares-tools
 	$(MAKE) -f n64/ares/Makefile initstate ARES_MULTI=$(EFS_DIR)/test-accounts/passwords \
-	    $(if $(filter ares-sdk-initstate,$@),ARES_IMAGE=$(DEV_IMAGE) EFS=$(SDK_DIR)/test.efs,ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
+	    $(if $(filter ares-sdk-initstate,$@),ARES_IMAGE=$(DEV_IMAGE) EFS=$(SDK_DIR)/test.efs,ARES_IMAGE=$(DEV_IMAGE) EFS=$(EFS_DIR)/multi-test.efs)
 
 PROCLAIM_FILES = dhclient.c funcs.c dhc0.c ui0.c bitswap.c dhcp.h dhcp_common.h
-PROCLAIM_INPUTS = $(addprefix $(PROCLAIM_SRC)/,$(PROCLAIM_FILES) ip64.h)
 $(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n64/user/ip64.h n64/user/proclaim.patch
 	mkdir -p $(@D)
 	cp -f $(filter %.c %.h,$^) $(@D)/
@@ -249,35 +233,12 @@ $(PROCLAIM_SRC)/.stage: $(addprefix orig/eoe/cmd/proclaim/,$(PROCLAIM_FILES)) n6
 	git apply --directory=$(@D) --whitespace=error n64/user/proclaim.patch
 	touch $@
 
-.PHONY: route proclaim ntpdate hostname syslogd inetd telnetd user-runtime user-caps user-mac server-runtime terminals process-tools monitors
-user-caps: user-runtime
-	$(MAKE) -f n64/user/Makefile out/ip64-user/cap_acquire.o out/ip64-user/cap_posix.o out/ip64-user/compat/ctype.h out/ip64-user/sysctl.o
-
-user-mac: user-caps
-	$(MAKE) -f n64/user/Makefile mac-runtime out/ip64-user/compat/sys/procfs.h
-
-server-runtime: user-mac
-	$(MAKE) -f n64/user/Makefile server-runtime
-
-route hostname telnetd: user-caps
-.PHONY: netstat
-process-tools terminals monitors netstat: user-mac
-monitors: $(INPUT_STAGE)
-inetd syslogd: server-runtime
-process-tools hostname syslogd inetd telnetd monitors netstat:
-	$(MAKE) -f n64/user/Makefile $@
-terminals: $(INPUT_STAGE)
-	$(MAKE) -f n64/user/Makefile terminals
-user-runtime: ido-setup
-	$(MAKE) -f n64/user/Makefile runtime
-
-.PHONY: usb-test-program
-usb-test-program: user-runtime
-	$(MAKE) -f n64/user/Makefile out/ip64-user/umass-test out/ip64-user/volume-test
-
-proclaim: $(PROCLAIM_SRC)/.stage
-route proclaim ntpdate: user-runtime
-	$(MAKE) -f n64/user/Makefile $@
+# Share the same o32 programs with the system, test images and SDK.
+USER_GOALS = route proclaim ntpdate hostname syslogd inetd telnetd terminals process-tools monitors netstat
+.PHONY: $(USER_GOALS) usb-test-program
+$(USER_GOALS): irix65-tools
+usb-test-program: irix65-tools
+	$(MAKE) -f n64/user/Makefile $(USER_DIR)/umass-test $(USER_DIR)/volume-test
 
 $(OUT) $(OUT)/native:
 	mkdir -p $@
@@ -354,7 +315,6 @@ native-n64 native: native-board
 	$(MAKE) $(NATIVE_TARGET)
 
 # Offline IP64 path. Keep the native Indy kernel, ROM and fixtures intact.
-IDO_HEADERS ?= 62
 IDO_IMAGE ?= irix-ido$(IDO_HEADERS)
 IDO_DIR = out/ido-$(IDO_HEADERS)
 IDO_OUT = $(IDO_DIR)/out
@@ -451,7 +411,7 @@ ido-test-efs: ido-rom $(EFS_DIR)/flash.bin
 	$(MAKE) -C $(IDO_OUT) -f ../n64/Makefile test MODES=5
 
 ido-test-user: ido-rom $(EFS_DIR)/user.bin
-	cp $(EFS_DIR)/user.bin $(EFS_DIR)/init $(IDO_OUT)/
+	cp $(EFS_DIR)/user.bin $(MINI_ROOT)/sbin/init $(IDO_OUT)/
 	$(MAKE) -C $(IDO_OUT) -f ../n64/Makefile test MODES="$(USER_MODES)"
 
 # Only the native tests depend on the availability of Indy fixtures.
@@ -464,15 +424,12 @@ native-test: $(OUT)/flash.bin
 endif
 
 USER_MODES = 6 $(if $(filter 0,$(CART_POLL)),7) 8
-ifneq ($(strip $(INDY)$(wildcard $(OUT)/rootfs.tgz)),)
 MODES += $(USER_MODES)
 native-test: $(OUT)/user.bin $(OUT)/init
-endif
 
 native-test: native-rom test-cart native-audit
 	$(MAKE) -C $(OUT) -f ../n64/Makefile test MODES="$(MODES)"
 	@if ! test -f $(OUT)/probe.efs; then echo "EFS mount skipped. Run make native-test-efs INDY=user@indy once to generate a fixture."; fi
-	@if ! test -f $(OUT)/rootfs.tgz; then echo "Userspace skipped. Run make native-test-user INDY=user@indy once to generate a root image."; fi
 
 native-test-user: native-rom native-audit native-rootfs $(OUT)/user.bin
 	$(MAKE) -C $(OUT) -f ../n64/Makefile test MODES="$(USER_MODES)"
@@ -501,22 +458,19 @@ KIT_NAME = irix
 KIT_BYTES = 4194304
 
 # Stage only the two ROMFS files. Never write a device or ship a QEMU fixture.
-KITS = native-cart-kit ido-cart-kit multi-cart-kit cart-kit
-ifeq ($(IRIX65),1)
-KITS += sdk-cart-kit65
+KITS = native-cart-kit ido-cart-kit multi-cart-kit cart-kit sdk-cart-kit65
 sdk-cart-kit65: sdk-rootfs65
 sdk-cart-kit65: CART_DIR = $(SDK_DIR)/n64cart
 sdk-cart-kit65: KIT_NAME = irix-sdk
 sdk-cart-kit65: KIT_ROM = $(OUT)/$(DEV_IMAGE).z64
 sdk-cart-kit65: KIT_ROOT = $(SDK_DIR)/irix.efs
 sdk-cart-kit65: KIT_BYTES = $$(( $(SDK_ROOTFS_KB) * 1024 ))
-endif
 .PHONY: $(KITS)
 multi-cart-kit: CART_DIR = $(EFS_DIR)/multi-cart
 cart-kit multi-cart-kit: KIT_BYTES = $(MULTI_BYTES)
-cart-kit multi-cart-kit: KIT_ROM = $(OUT)/$(IDO_IMAGE).z64
+cart-kit multi-cart-kit: KIT_ROM = $(OUT)/$(DEV_IMAGE).z64
 cart-kit multi-cart-kit: KIT_ROOT = $(EFS_DIR)/multi.efs
-multi-cart-kit: ido multi-rootfs
+multi-cart-kit: multi-rootfs
 cart-kit ido-cart-kit: CART_DIR = $(EFS_DIR)/n64cart
 ido-cart-kit: KIT_ROM = $(OUT)/$(IDO_IMAGE).z64
 ido-cart-kit: KIT_ROOT = $(EFS_DIR)/irix.efs
@@ -623,7 +577,7 @@ $(OUT)/probe.efs: n64/tests/efs.proto | $(OUT)
 	test "$$(wc -c < $@.tmp)" -eq 1048576
 	mv $@.tmp $@
 
-# Keep the installed SGI executables in the private build areas only.
+# Pair the native kernel with the same source-built 6.5 tests.
 .PHONY: native-rootfs native-net-rootfs
 native-rootfs: $(OUT)/irix.efs $(OUT)/init
 native-net-rootfs: $(OUT)/net.efs
@@ -634,42 +588,12 @@ $(OUT)/net-root/root.proto: n64/ip64/root.proto n64/tests/net-root.patch | $(OUT
 	cp $< $@
 	git apply --directory=$(@D) --whitespace=error n64/tests/net-root.patch
 
-# Switching DHCP must invalidate a cached native image even when both
-# source inittabs predate the archive.
-$(OUT)/net-root/inittab: $(NET_INIT) efs-force
-	mkdir -p $(@D)
-	cmp -s $< $@ || cp $< $@
-
-$(OUT)/rootfs.tgz: n64/ip64/root.proto
-$(OUT)/net-rootfs.tgz: $(OUT)/net-root/root.proto $(NET_CONFIG) $(OUT)/net-root/inittab $(PROCLAIM_SRC)/.stage
-$(OUT)/rootfs.tgz $(OUT)/net-rootfs.tgz: $(POWER_STAGE) n64/efs/inittab.power | $(OUT)
-	@$(MAKE) native-check-indy
-	umask 077; $(TAR) -cf - $(if $(filter %.stage,$^),$(NET_CONFIG) $(PROCLAIM_INPUTS)) -C $(dir $<) root.proto $(if $(filter %.stage,$^),inittab) \
-	    -C $(abspath n64/efs) inittab.power -C $(abspath $(POWER_DIR)) $(notdir $(POWER_SCRIPTS)) | \
-	    $(SSH) "$(INDY)" 'set -e; umask 077; cd $(TREE)/ip64; mkdir root-$$$$; cd root-$$$$; \
-	    $(if $(filter %.stage,$^),mkdir -p n64/efs $(PROCLAIM_SRC);) \
-	    tar xmf -; mv root.proto proto; if test -f n64/efs/netstart; then \
-	        cp $(NET_CONFIG) .; cp /usr/etc/route route; \
-	        cd $(PROCLAIM_SRC); cc -32 -mips2 -O2 -o ../../proclaim $(filter %.c,$(PROCLAIM_FILES)) >&2; cd ../..; \
-	    else echo "is:s:initdefault:" > inittab; fi; \
-	    cat inittab.power >> inittab; cp /sbin/sync /sbin/sleep /sbin/uadmin .; \
-	    cp /sbin/init init; echo "TZ=UTC0" > TIMEZONE; \
-	    cksum init /sbin/sh /sbin/sulogin >&2; dd if=/dev/zero of=irix.efs bs=65536 count=64; \
-	    /sbin/mkfs_efs irix.efs $(if $(filter %.stage,$^),$(NET_GEOMETRY),$(EFS_GEOMETRY)) proto >&2; \
-	    tar cf root.tar irix.efs init; gzip -c root.tar' > $@.tmp
-	mv $@.tmp $@
-
-$(OUT)/net.efs: $(OUT)/net-rootfs.tgz
-$(OUT)/irix.efs: $(OUT)/rootfs.tgz
-$(OUT)/irix.efs $(OUT)/net.efs:
-	umask 077; tar -xzOf $< irix.efs > $@.tmp
-	test "$$(wc -c < $@.tmp)" -eq 4194304
-	mv $@.tmp $@
-
-$(OUT)/init: $(OUT)/rootfs.tgz
-	umask 077; tar -xzOf $< init > $@.tmp
-	test -s $@.tmp
-	mv $@.tmp $@
+$(OUT)/irix.efs: $(EFS_DIR)/irix.efs
+	install -m 600 $< $@
+$(OUT)/net.efs: $(EFS_DIR)/net.efs
+	install -m 600 $< $@
+$(OUT)/init: minimal-files
+	install -m 600 $(MINI_ROOT)/sbin/init $@
 
 # Headless VR4300 integration tests. ARES_IMAGE is a basename in out/.
 .PHONY: ido-ares-test ido-ares-io ido-ares-net
@@ -690,11 +614,11 @@ ido-ares-test ido-ares-io: ARES_ARGS = $(call local_ares_args,irix)
 .PHONY: ares-multi ares-sdk-multi
 .PHONY: ares-usbhost ares-umass ares-volumes ares-sdk-volumes
 .PHONY: ares-uart
-ares-uart: ido-rom $(EFS_DIR)/multi-test.efs ares-tools
-	$(MAKE) -f n64/ares/Makefile uart-0 uart-1 uart-2 ARES_IMAGE=$(IDO_IMAGE) \
+ares-uart: $(EFS_DIR)/multi-test.efs ares-tools
+	$(MAKE) -f n64/ares/Makefile uart-0 uart-1 uart-2 ARES_IMAGE=$(DEV_IMAGE) \
 	    MULTI_EFS=$(EFS_DIR)/multi-test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-sdk-volumes: sdk-test-rootfs $(EFS_DIR)/probe.efs $(EFSCAT) ares-tools
-	$(MAKE) -f n64/ares/Makefile usbh-shell $(if $(DEV_SUFFIX),usbh-admin) ARES_IMAGE=$(DEV_IMAGE) \
+	$(MAKE) -f n64/ares/Makefile usbh-shell usbh-admin ARES_IMAGE=$(DEV_IMAGE) \
 	    MULTI_EFS=$(SDK_DIR)/test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 ares-usbhost: $(EFS_DIR)/multi-test.efs
 ares-usbhost ares-volumes: $(EFS_DIR)/probe.efs $(EFSCAT)
@@ -704,8 +628,8 @@ ares-usbhost ares-umass ares-volumes: ido-rom ido-rootfs $(USB_TEST_EFS) ares-to
 	    ARES_IMAGE=$(IDO_IMAGE) EFS=$(EFS_DIR)/irix.efs USB_EFS=$(USB_TEST_EFS) \
 	    MULTI_EFS=$(EFS_DIR)/multi-test.efs ARES_MULTI=$(EFS_DIR)/test-accounts/passwords
 
-ares-multi: $(EFS_DIR)/multi-test.efs ido ares-tools
-ares-multi: MULTI_ROM = $(IDO_IMAGE)
+ares-multi: $(EFS_DIR)/multi-test.efs ares-tools
+ares-multi: MULTI_ROM = $(DEV_IMAGE)
 ares-multi: MULTI_EFS = $(EFS_DIR)/multi-test.efs
 ares-sdk-multi: sdk-test-rootfs ares-tools
 ares-sdk-multi: MULTI_ROM = $(DEV_IMAGE)

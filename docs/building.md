@@ -54,12 +54,16 @@ or let the kernel build do it. [tools.mk](../n64/ido/tools.mk) pins the revision
 checks the header archive. For kernel-only builds, set `IDO_BIN` to reuse
 a complete `build/7.1/out`. The [6.5 userland](../n64/dev/README.md#irix-65)
 also requires the IDO source and object files.
-The kernel defaults to 6.2 SDK headers. `IDO_HEADERS=65` selects the 6.5 set.
+The kernel and user programs both use the pinned IRIX 6.5 headers.
+For the system linker, install `binutils-source` on Ubuntu or set
+`BINUTILS_ARCHIVE` or `IRIX_LD` as described in the [userland setup](../n64/dev/README.md#irix-65).
+Use a real directory for `orig/` when running `make check-patches`.
+Git rejects paths through a symbolic link in this check.
 
 ## Next steps
 
-* For [IP64](../n64/README.md#build), choose the [userland and installation media](images.md#ip64).
-  The default kit uses installed IRIX 6.2 files.
+* For [IP64](../n64/README.md#build), choose the [image and installation media](images.md#ip64).
+  Only the SDK images require installer media.
 * For [IP63](../hexy/README.md#build-on-linux-and-macos), use Python 3.11
   or later and the HexyCore sources. For the multiuser image, also prepare
   the N64 ROM tools and [full SDK inputs](full-sdk.md#inputs).

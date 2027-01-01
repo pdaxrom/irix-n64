@@ -181,7 +181,6 @@ struct USBStick {
       if (step >= sizeof setup / sizeof *setup) fail("USB admin test overrun");
       return setup[step] + " || echo UMASS-FAILED\r";
     }
-    static const bool legacy = std::getenv("IP64_LEGACY_TOOLS") != nullptr;
     static const char* commands[] = {
       "su user -c 'lsusb && lsusb -t && hinv -t usb'",
       "mkdir /var/a /var/b /var/c",
@@ -191,9 +190,7 @@ struct USBStick {
       "su user -c 'mv /var/a/tmp \"/var/a/upload/Long file name.txt\" && mv /var/b/tmp \"/var/b/upload/Long file name.txt\"'",
       "ls -ld /var/a/upload /var/b/upload",
       "su user -c 'cp /etc/sys_id \"/var/a/upload/IRIX data.bin\"'",
-      // The prebuilt 6.2 cp requires chmod on newly copied directories.
-      legacy ? "su user -c 'mkdir /var/b/tree && cp \"/var/a/upload/IRIX data.bin\" /var/b/tree'" :
-               "su user -c 'cp -r /var/a/upload /var/b/tree'",
+      "su user -c 'cp -r /var/a/upload /var/b/tree'",
       "echo mode >/var/src && chmod 751 /var/src && (umask 027 && cp /var/src /var/new) && ls -l /var/new",
       "echo old >/var/existing && chmod 600 /var/existing && cp /var/src /var/existing && ls -l /var/existing",
       "(umask 077 && cp -p /var/src /var/copy) && ls -l /var/copy && cmp /var/src /var/existing",
@@ -203,8 +200,7 @@ struct USBStick {
       "echo IP64-USB >/var/c/irix.txt && sync",
       "umount /var/a && umount /var/b && umount /var/c",
       // Only the disposable test disk has a known, disjoint swap partition.
-      // The 6.2 binary expects SGI /dev/rdsk for its overlap check.
-      legacy ? "swap -a -i -p 1 /hw/disk/usb0p3" : "swap -a -p 1 /hw/disk/usb0p3",
+      "swap -a -p 1 /hw/disk/usb0p3",
       "swap -l && swap -d /hw/disk/usb0p3",
       "echo UMASS-REPLUG && sleep 1",
       "lsusb && hinv -t usb && if hinv -s -t usb -u 2; then false; else test $? = 1; fi",

@@ -14,8 +14,8 @@
  	(void) ioctl(pty, TIOCPKT, (char *)&on);
  
 -	host = __getverfhostent(who->sin_addr, 1)->h_name;
-+	/* Preserve the verified name across terminal negotiation. The 6.2
-+	 * resolver can return an empty name for a numeric PTR record. */
++	/* Preserve the verified name across terminal negotiation. Fall
++	 * back to the peer address if the resolver has no usable name. */
 +	verified = __getverfhostent(who->sin_addr, 1);
 +	host = verified ? verified->h_name : NULL;
 +	if (!host || !*host || strlen(host) >= sizeof(peer))

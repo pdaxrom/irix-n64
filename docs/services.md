@@ -34,13 +34,14 @@ On a read-only root you can inspect the flags and set defaults at build time.
 ## Set defaults at build time
 
 To disable services in a new image, pass a space-separated list of flags
-in `CHKCONFIG_OFF`. For example, keep DHCP and omit Telnet and FTP at boot.
+in `CHKCONFIG_OFF`. This example keeps DHCP and disables Telnet and FTP
+on the standard cartridge image.
 
 ```sh
-make -j6 sdk-cart-kit65 CHKCONFIG_OFF=inetd
+make -j6 CHKCONFIG_OFF=inetd
 ```
 
-The same option works with `make`, `rootfs65` and `usb-rootfs65`.
+The same option works with `rootfs65`, `sdk-cart-kit65` and `usb-rootfs65`.
 [IP63](../hexy/README.md#build-on-linux-and-macos) inherits the flags
 from the full SDK. Rebuild the SDK with the desired flags before building
 the IP63 multiuser image.

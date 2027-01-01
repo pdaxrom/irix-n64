@@ -28,7 +28,7 @@ ip63-audit: ip63-kernel
 	$(IP63_AUDIT) --report out/ip63/isa.tsv --map out/ip63/kernel.map out/ip63/out/unix.ip63
 ip63-baseline:
 	@mkdir -p out/ip63
-	$(IP63_AUDIT) --report out/ip63/ip64.tsv --baseline --map out/ido-62/kernel.map out/ido-62/out/unix.n64 >out/ip63/baseline.tsv
+	$(IP63_AUDIT) --report out/ip63/ip64.tsv --baseline --map out/ido-65/kernel.map out/ido-65/out/unix.n64 >out/ip63/baseline.tsv
 
 IP63_TOOL = $(N64_INST)/bin/mips64-elf-
 out/ip63/o32: hexy/tests/o32.S hexy/tests/o32.ld hexy/Makefile | ip63-userland
@@ -158,9 +158,9 @@ IP63_FULL_SDK ?= out/dev/usb-irix65
 ip63-full-rootfs: mkfs_efs
 	python3 hexy/efs/full.py --sdk "$(IP63_FULL_SDK)" --candidate "$(IP63_FULL_SOURCE)" --output "$(IP63_FULL_DIR)"
 
-.PHONY: ip63-multi ip63-check-multi
-ip63-multi: ip63-rootfs
+.PHONY: ip63-rootfs65 ip63-check-rootfs65
+ip63-rootfs65: ip63-rootfs
 	python3 hexy/efs/full.py --multi --sdk "$(IP63_FULL_SDK)" --candidate out/ip63 --output out/ip63/multi
 
-ip63-check-multi: ip63-multi
+ip63-check-rootfs65: ip63-rootfs65
 	python3 hexy/efs/check-multi.py "$(IP63_FULL_SDK)" out/ip63/multi

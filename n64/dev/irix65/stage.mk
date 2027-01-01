@@ -7,8 +7,6 @@ CMD65 := $(CURDIR)/orig/eoe/cmd
 INIT_FILES += $(P65)/inittab
 image: $(P65)/disk/mkfs $(P65)/disk/fsck
 TOOLS += fdisk gpt fstyp mkfs.fat fsck.fat mkfs_efs fsck_efs efscopy sgikopt mixer
-SHARED_TOOLS :=
-REPLACED_TOOLS := df du vt100 xterm ansi dumb
 LIBDIRS := lib
 ifeq ($(SYSTEM_ONLY),1)
 IMAGE := $(SYSTEM65_DIR)
@@ -21,16 +19,12 @@ include $(P65)/headers.mk
 
 # IDO 7.1 ships ELF-aware o32 object tools under usr/lib/coff.
 # Keep both the driver's private paths and the public command names.
-PASS := $(filter-out driverwrap ld $(OBJTOOLS),$(PASS)) $(addprefix coff/,$(OBJTOOLS))
+PASS := $(filter-out $(OBJTOOLS),$(PASS)) $(addprefix coff/,$(OBJTOOLS))
 define install_drivers
 $(if $(filter 1,$(FULL_USB)),cp $(BIN65)/cxxld usr/lib/ld,ln -s uld usr/lib/ld); \
 for tool in $(OBJTOOLS); do ln -s coff/$$tool usr/lib/$$tool; done; \
 for tool in cc as ld $(OBJTOOLS); do ln -s ../lib/$$tool usr/bin/$$tool; done;
 endef
-
-# All operating system files come from the source build.
-BASE_FILES :=
-DEV_FILES := $(filter-out %/compiler_eoe.sw32 %/dev.idb %/dev.sw,$(DEV_FILES))
 
 # Use the same include order as the IP64 commands. Where the public install
 # path differs from the kernel layout, install the file at its public name.

@@ -11,8 +11,8 @@ Run these targets from the repository root after [host setup](../../docs/buildin
 
 | Command | Purpose |
 | --- | --- |
-| `make lboot` | Build `out/ido-62/lboot/lboot` |
-| `make master` | Generate `out/ido-62/sysgen/master.c` and `sysgen/modules` |
+| `make lboot` | Build `out/ido-65/lboot/lboot` |
+| `make master` | Generate `out/ido-65/sysgen/master.c` and `sysgen/modules` |
 | `make check-lboot` | Test driver discovery, tunables and invalid configurations |
 | `make compare-lboot` | Check the default tables and exact module order against [IP64.sha256](IP64.sha256) |
 
@@ -29,7 +29,7 @@ default configuration from the repository root.
 ```sh
 printf 'ngroups_max,32 = 25\n' > out/test.stune
 make master STUNE=out/test.stune
-grep '^int.*ngroups_max =' out/ido-62/sysgen/master.c
+grep '^int.*ngroups_max =' out/ido-65/sysgen/master.c
 make master
 ```
 

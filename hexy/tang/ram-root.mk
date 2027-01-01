@@ -1,4 +1,4 @@
-# Run after make ip63-multi. No serial port, media access or normal ELF edits.
+# Run after make ip63-rootfs65. No serial port, media access or normal ELF edits.
 IDO_TARGET := IP63
 include n64/ido/Makefile
 MU := $(D)/tang11/multi

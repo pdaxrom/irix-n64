@@ -12,6 +12,12 @@ GMAKE ?= gmake
 GM4 ?= gm4
 endif
 export N64_INST
+
+IDO_HEADERS ?= 65
+ifneq ($(IDO_HEADERS),65)
+$(error Only the IRIX 6.5 headers are supported)
+endif
+
 LIBDRAGON ?= $(HOME)/Work/N64/libdragon
 FONT := $(or $(wildcard $(N64_INST)/mips64-elf/include/font.h),$(LIBDRAGON)/include/font.h)
 

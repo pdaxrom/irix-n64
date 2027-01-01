@@ -1,5 +1,5 @@
 #!/bin/sh
-# IRIX 6.2 cfe rejects lboot's empty initializer for a board with no EDT.
+# The IDO C front end rejects lboot's empty initializer for a board with no EDT.
 # Allocate a single unused slot while keeping the exported count at zero.
 set -e
 # lboot passes absolute paths for the compiler wrapper and master.c.

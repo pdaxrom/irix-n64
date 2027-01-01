@@ -13,7 +13,7 @@ USB_AWF := common dev.dumb mac.man mac.ms pass1 pass2.base pass2.man pass2.ms pa
 CXX_DIST := $(MEDIA)/cxx
 CXX_DEV := $(addprefix $(CXX_DIST)/c++_dev.,idb hdr sw)
 CXX_FE := $(addprefix $(CXX_DIST)/c++_fe.,idb sw)
-$(CXX_DEV): $(CXX_DIST)/%: $(IRIX62)/devf/%
+$(CXX_DEV): $(CXX_DIST)/%: $(CXX_DEV_DIST)/%
 $(CXX_FE): $(CXX_DIST)/%: $(MIPSPRO73)/%
 $(CXX_DEV) $(CXX_FE):
 	@mkdir -p $(@D)

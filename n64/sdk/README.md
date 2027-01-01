@@ -7,11 +7,12 @@ installed, [start in IRIX](#build-onetri-in-irix).
 
 ## Prepare the cartridge
 
-On Linux or macOS, supply the [6.5 SDK inputs](../dev/README.md#inputs)
-and run from the repository root.
+On Linux or macOS, supply the [6.5 SDK inputs](../dev/README.md#inputs).
+Run from the repository root to package the SDK and
+[check the installed headers](../dev/README.md#check-an-image).
 
 ```sh
-make -j6 sdk-cart-kit65
+make -j6 sdk-cart-kit65 check-sdk-rootfs65
 kit=out/dev/sdk20l-irix65/n64cart
 name=irix-sdk
 ```
@@ -116,4 +117,4 @@ makerom -I"$T" -r onetri.z64 "$T/spec" &&
 ```
 
 On the Mac, `make ares-sdk65` builds and boots the examples in
-[ares](../ares/README.md). For the 6.2 image use `make ares-sdk`.
+[ares](../ares/README.md).

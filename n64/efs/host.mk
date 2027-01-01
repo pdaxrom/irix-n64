@@ -3,7 +3,9 @@ EFS_DIR = $(OUT)/macos-efs
 DHCP ?= $(if $(filter 0,$(ARES_DHCP) $(ARES_ROUTE)),0,1)
 NET_INIT = n64/efs/inittab.$(if $(filter 0,$(DHCP)),static,net)
 NET_CONFIG = n64/efs/netstart n64/efs/resolv.static n64/efs/netif.options
-NET_TOOLS = out/ip64-user/route out/ip64-user/proclaim
+SYS65 := out/dev/irix65
+USER_DIR := $(SYS65)/ip64-user
+NET_TOOLS = $(USER_DIR)/route $(USER_DIR)/proclaim
 EFS_SRC = $(EFS_DIR)/src
 EFS_ORIG = orig/eoe/cmd/efs
 EFS_LIB = $(addprefix efs_,aino.c bget.c bmap.c cksum.c enter.c extend.c iget.c iput.c mklost.c mknod.c write.c)
@@ -15,7 +17,7 @@ EFS_COMMON = $(EFS_SRC)/.patched n64/efs/darwin.h n64/efs/disk.c
 MKFS_EFS = $(EFS_DIR)/mkfs_efs
 EFSCAT = $(EFS_DIR)/efscat
 
-.PHONY: mkfs_efs efs-import efs-import-min ido-rootfs ido-net-rootfs ido-probe
+.PHONY: mkfs_efs ido-rootfs ido-net-rootfs ido-probe
 mkfs_efs: $(MKFS_EFS) $(EFSCAT)
 
 $(EFS_SRC)/.patched: n64/efs/darwin.patch n64/efs/host.mk $(EFS_FILES) $(EFS_HEADERS)
@@ -31,33 +33,6 @@ $(MKFS_EFS): n64/efs/image.c $(EFS_COMMON)
 
 $(EFSCAT): n64/efs/efscat.c $(EFS_COMMON)
 	$(EFS_CC) -o $@ $< n64/efs/disk.c $(EFS_SRC)/efs_cksum.c
-
-# Import once from a saved EFS image. Destination names come exclusively
-# from the local prototype. Each subsequent build reads just the source tree.
-IRIX_ROOT ?= irix-root
-EFS_PATHS = awk '$$2 ~ /^-/ && $$5 ~ /^\// {print substr($$5,2)}'
-.PHONY: native-efs-import native-efs-import-min
-efs-import: IMPORT_EFS ?= $(EFS_DIR)/net.efs
-efs-import-min: IMPORT_EFS ?= $(EFS_DIR)/irix.efs
-native-efs-import: IMPORT_EFS ?= $(OUT)/net.efs
-native-efs-import-min: IMPORT_EFS ?= $(OUT)/irix.efs
-efs-import native-efs-import: $(OUT)/net-root/root.proto
-efs-import-min native-efs-import-min: n64/ip64/root.proto
-efs-import efs-import-min native-efs-import native-efs-import-min: $(EFSCAT)
-	@set -eu; umask 077; \
-	test ! -e irix-root && test ! -L irix-root || { echo 'irix-root already exists' >&2; exit 1; }; \
-	test -s "$(IMPORT_EFS)" || { echo 'Supply IMPORT_EFS=/path/to/an/existing/image (see n64/efs/README.md)' >&2; exit 1; }; \
-	tmp=$$(mktemp -d $(EFS_DIR)/import.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
-	mkdir -p "$$tmp/etc" "$$tmp/lib" "$$tmp/sbin" "$$tmp/usr/etc"; \
-	files=$$($(EFS_PATHS) $(filter %.proto,$^)); \
-	for path in sbin/init $$files; do \
-	    case "/$$path/" in */../*) exit 1;; esac; \
-	    $(EFSCAT) "$(IMPORT_EFS)" "/$$path" > "$$tmp/$$path"; \
-	done; \
-	for p in sync sleep uadmin; do \
-	    $(EFSCAT) "$(IMPORT_EFS)" /sbin/$$p > "$$tmp/sbin/$$p" 2>/dev/null || rm -f "$$tmp/sbin/$$p"; \
-	done; \
-	mv "$$tmp" irix-root; echo "Imported IRIX files from $(IMPORT_EFS) into irix-root/"
 
 ido-rootfs: $(EFS_DIR)/irix.efs
 ido-net-rootfs: $(EFS_DIR)/net.efs
@@ -95,26 +70,19 @@ MULTI_CONFIG = $(addprefix n64/efs/multi/,inittab passwd group profile syslog.co
     orig/eoe/cmd/bsd/ftpd/ftpusers \
     $(addprefix orig/eoe/cmd/adm/,capability gettydefs sys_id) \
     orig/eoe/cmd/login/login.dfl
-include n64/efs/commands.mk
-MONITOR_TERMS = $(addprefix usr/share/lib/terminfo/,v/vt100 x/xterm a/ansi d/dumb)
-EOE_FILES = sbin/df usr/bin/du $(MONITOR_TERMS) $(CMD_FILES)
-EOE_ROOT = $(IRIX_ROOT)
-ifneq ($(words $(wildcard $(addprefix $(IRIX_ROOT)/,$(EOE_FILES)))),$(words $(EOE_FILES)))
-EOE_ROOT = out/dev/tools
-.PHONY: efs-eoe-files
-efs-eoe-files:
-	$(MAKE) -f n64/dev/host.mk eoe-files EOE_FILES="$(EOE_FILES)"
-MULTI_INPUTS += efs-eoe-files
-endif
-TERMINFO_FILES = $(addprefix $(EOE_ROOT)/,$(MONITOR_TERMS))
-MULTI_TOOLS = $(addprefix $(OUT)/ip64-user/,getty login su suattr n64input ps kill killall mount mntproc \
-    hostname syslogd logger mknod ntpdate inetd telnetd hinv lsusb top w netstat) \
-    $(EOE_ROOT)/sbin/df $(EOE_ROOT)/usr/bin/du
-MULTI_GEOMETRY = 26624 256 1 32 511 1 1
-MULTI_BYTES = $$(($(firstword $(MULTI_GEOMETRY)) * 512))
+
+MULTI_TOOLS = $(addprefix $(USER_DIR)/,getty login su suattr n64input ps kill killall mount mntproc \
+    hostname syslogd logger mknod ntpdate inetd telnetd hinv lsusb top w netstat)
+MULTI_BYTES := 16777216
 .PHONY: multi-rootfs
 multi-rootfs: $(EFS_DIR)/multi.efs
-	@echo 'Private local login passwords in $(EFS_DIR)/accounts/passwords'
+
+# Retain the existing cartridge and emulator paths. The standalone system
+# supplies the matching ROM and /unix, with different accounts for tests.
+$(EFS_DIR)/multi.efs: rootfs65
+	install -m 600 $(SYSTEM65_DIR)/irix.efs $@
+$(EFS_DIR)/multi-test.efs: rootfs-test65
+	install -m 600 $(SYSTEM65_DIR)/test.efs $@
 
 $(OUT)/multi-root/root.proto: $(OUT)/net-root/root.proto n64/efs/multi.patch
 	mkdir -p $(@D)
@@ -131,17 +99,8 @@ $(EFS_DIR)/accounts/shadow $(EFS_DIR)/test-accounts/shadow: | $(EFS_DIR)/mkaccou
 	tmp=$$(mktemp -d $(EFS_DIR)/users.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	(cd "$$tmp" && ../mkaccounts); mv "$$tmp" "$(@D)"
 
-$(EFS_DIR)/multi.efs: $(EFS_DIR)/accounts/shadow
-$(EFS_DIR)/multi-test.efs: $(EFS_DIR)/test-accounts/shadow
-MULTI_IMAGES = $(EFS_DIR)/multi.efs $(EFS_DIR)/multi-test.efs
-$(MULTI_IMAGES): EFS_GEOMETRY = $(MULTI_GEOMETRY)
 MULTI_CONFIG_INPUTS = $(OUT)/multi-root/root.proto $(NET_CONFIG) $(MULTI_CONFIG)
-MULTI_INPUTS += $(MULTI_CONFIG_INPUTS) \
-    route proclaim terminals process-tools hostname syslogd ntpdate inetd telnetd monitors netstat
-$(MULTI_IMAGES): $(MULTI_INPUTS) $(EFS_DIR)/init ido-kernel $(MULTI_INIT)
 
-# Re-evaluate the prototype and file contents even when changing IRIX_ROOT
-# or SOURCE_DATE_EPOCH. Publish only complete, changed files.
 EFS_EPOCH = $(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),946684800)
 EFS_GEOMETRY = 8192 256 1 32 512 1 1
 # Fit sixteen cylinder groups after the superblock and bitmap in 4 MiB.
@@ -150,44 +109,46 @@ $(EFS_DIR)/net.efs: EFS_GEOMETRY = $(NET_GEOMETRY)
 .PHONY: efs-force
 efs-force:
 
-$(EFS_DIR)/init: efs-force | $(MKFS_EFS)
-	@test -f "$(IRIX_ROOT)/sbin/init" || { echo 'Set IRIX_ROOT or run make efs-import first (see n64/efs/README.md)' >&2; exit 1; }
-	install -m 600 "$(IRIX_ROOT)/sbin/init" $@
+# Use the same 6.5 commands and runtime as the standalone image for
+# the UART, network and USB tests. Only stage files used by these prototypes.
+MINI_ROOT := $(EFS_DIR)/minimal-root
+POWER_TOOLS = $(addprefix $(SYS65)/bin/,sync sleep uadmin)
+EFS_PATHS = awk '$$2 ~ /^-/ && $$5 ~ /^\// {print substr($$5,2)}'
+.PHONY: minimal-files
+minimal-files: irix65-tools
+	mkdir -p $(MINI_ROOT)/etc $(MINI_ROOT)/sbin $(MINI_ROOT)/usr/etc $(MINI_ROOT)/lib
+	install -m 600 n64/dev/irix65/ioctl.syscon orig/eoe/cmd/bsd/protocols $(MINI_ROOT)/etc/
+	cp $(SYS65)/lib/libc.so.1 $(SYS65)/lib/libgen.so $(SYS65)/lib/libw.so $(SYS65)/rld/rld $(MINI_ROOT)/lib/
+	cp $(SYS65)/bin/ifconfig $(SYS65)/bin/ping $(MINI_ROOT)/usr/etc/
+	cp $(SYS65)/bin/init $$(awk '$$5 ~ /^\/sbin\// {print "$(SYS65)/bin/" $$1}' n64/ip64/root.proto) $(MINI_ROOT)/sbin/
 
 $(EFS_DIR)/probe.efs: EFS_GEOMETRY = 2048 128 1 32 512 1 1
 $(EFS_DIR)/probe.efs: n64/tests/efs.proto
-$(EFS_DIR)/irix.efs: n64/ip64/root.proto $(EFS_DIR)/init
+$(EFS_DIR)/irix.efs: n64/ip64/root.proto minimal-files
 USB_TEST_EFS = $(EFS_DIR)/usb-test.efs
-$(USB_TEST_EFS): $(OUT)/usb-test/root.proto $(EFS_DIR)/init usb-test-program
+$(USB_TEST_EFS): $(OUT)/usb-test/root.proto minimal-files usb-test-program
 $(OUT)/usb-test/root.proto: n64/ip64/root.proto n64/tests/umass-root.patch
 	mkdir -p $(@D)
 	cp $< $@
 	git apply --directory=$(@D) --whitespace=error n64/tests/umass-root.patch
-$(EFS_DIR)/net.efs: $(OUT)/net-root/root.proto $(EFS_DIR)/init $(NET_CONFIG) $(NET_INIT) route proclaim
+$(EFS_DIR)/net.efs: $(OUT)/net-root/root.proto minimal-files $(NET_CONFIG) $(NET_INIT)
 
-POWER_BIN = $(IRIX_ROOT)/sbin
-ifneq ($(words $(wildcard $(addprefix $(IRIX_ROOT)/sbin/,sync sleep uadmin))),3)
-POWER_BIN = $(POWER_DIR)/bin
-.PHONY: efs-power-tools
-efs-power-tools:
-	$(MAKE) -f n64/dev/host.mk power-tools
-$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): efs-power-tools
-endif
-POWER_TOOLS = $(addprefix $(POWER_BIN)/,sync sleep uadmin)
 $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS): $(POWER_INIT)
-$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): $(POWER_STAGE)
+$(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS): $(POWER_STAGE)
 
-$(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS) $(MULTI_IMAGES): $(MKFS_EFS) efs-force
+$(EFS_DIR)/probe.efs $(EFS_DIR)/irix.efs $(EFS_DIR)/net.efs $(USB_TEST_EFS): $(MKFS_EFS) efs-force
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(EFS_DIR)/build.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	echo IP64 > "$$tmp/stamp"; echo 'is:s:initdefault:' > "$$tmp/inittab"; echo TZ=UTC0 > "$$tmp/TIMEZONE"; \
-	root=.; $(if $(filter %/init,$^),root=$$(cd "$(IRIX_ROOT)" && pwd -P); cp $(EFS_DIR)/init "$$tmp/init";) \
-	$(if $(filter usb-test-program,$^),cp out/ip64-user/umass-test out/ip64-user/volume-test "$$tmp/";) \
-	$(if $(filter route,$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
-	$(if $(filter terminals,$^),$(stage_commands) cp $(MULTI_CONFIG) $(MULTI_TOOLS) $(TERMINFO_FILES) $(filter %/shadow,$^) "$$tmp/"; cp $(IDO_OUT)/unix.n64 "$$tmp/unix";) \
-	$(if $(filter %/init,$^),cp $(POWER_SCRIPTS) $(POWER_TOOLS) "$$tmp/"; cat $(if $(filter terminals,$^),$(MULTI_INIT),$(POWER_INIT)) >> "$$tmp/inittab";) \
-	(cd "$$tmp" && SOURCE_DATE_EPOCH="$(EFS_EPOCH)" ../mkfs_efs -q -R "$$root" \
-	    image $(EFS_GEOMETRY) "$(CURDIR)/$(filter %.proto,$^)"); \
+	root=.; \
+	if test -n "$(filter minimal-files,$^)"; then \
+	    root="$(CURDIR)/$(MINI_ROOT)"; cp "$$root/sbin/init" "$$tmp/init"; \
+	    cp $(POWER_SCRIPTS) $(POWER_TOOLS) "$$tmp/"; \
+	    $(if $(filter usb-test-program,$^),cp $(USER_DIR)/umass-test $(USER_DIR)/volume-test "$$tmp/";) \
+	    $(if $(filter $(NET_INIT),$^),cp $(NET_CONFIG) $(NET_TOOLS) "$$tmp/"; cp $(NET_INIT) "$$tmp/inittab";) \
+	    cat $(POWER_INIT) >> "$$tmp/inittab"; \
+	fi; \
+	(cd "$$tmp" && SOURCE_DATE_EPOCH="$(EFS_EPOCH)" ../mkfs_efs -q -R "$$root" image $(EFS_GEOMETRY) "$(CURDIR)/$(filter %.proto,$^)"); \
 	cmp -s "$$tmp/image" $@ || mv "$$tmp/image" $@; \
 	shasum -a 256 $@
 
@@ -240,8 +201,9 @@ check-rootfs: check-efs ido-rootfs ido-net-rootfs
 	    case $$image in irix) proto=n64/ip64/root.proto;; net) proto=$(OUT)/net-root/root.proto;; esac; \
 	    files=$$($(EFS_PATHS) "$$proto"); \
 	    disk=$(EFS_DIR)/$$image.efs; test "$$(wc -c < "$$disk")" -eq 4194304; \
+	    $(EFSCAT) --check-o32 "$$disk"; \
 	    for path in sbin/init $$files; do \
-	        $(EFSCAT) "$$disk" "/$$path" >"$$tmp"; cmp "$$tmp" "$(IRIX_ROOT)/$$path"; \
+	        $(EFSCAT) "$$disk" "/$$path" >"$$tmp"; cmp "$$tmp" "$(MINI_ROOT)/$$path"; \
 	    done; \
 	    $(EFSCAT) "$$disk" /etc/init >"$$tmp"; printf %s ../sbin/init | cmp - "$$tmp"; \
 	    $(EFSCAT) "$$disk" /etc/inittab >"$$tmp"; \
@@ -261,10 +223,26 @@ check-rootfs: check-efs ido-rootfs ido-net-rootfs
 	    echo "PASS $$image.efs file contents"; \
 	done
 
-.PHONY: check-multi
-check-multi: multi-rootfs $(EFSCAT)
-	@set -eu; disk=$(EFS_DIR)/multi.efs; test "$$(wc -c < "$$disk")" -eq $(MULTI_BYTES); \
-	$(EFSCAT) "$$disk" /unix | cmp - $(IDO_OUT)/unix.n64; \
+# Use the prototype paired with this image, including for emulator tests.
+define check_sdk_headers
+$(MAKE) -f n64/dev/irix65/Makefile check-headers EFSCAT=$(EFSCAT) \
+    EFS=$(SDK_DIR)/$(1).efs PROTO=$(SDK_DIR)/$(2).proto
+endef
+
+SDK_CHECKS := check-sdk-rootfs65 check-usb-rootfs65
+.PHONY: check-rootfs65 $(SDK_CHECKS)
+check-rootfs65: multi-rootfs
+check-rootfs65: CHECK_EFS = $(EFS_DIR)/multi.efs
+check-rootfs65: CHECK_BYTES = $(MULTI_BYTES)
+check-sdk-rootfs65: sdk-rootfs65
+check-usb-rootfs65: usb-rootfs65
+$(SDK_CHECKS): CHECK_EFS = $(SDK_DIR)/irix.efs
+$(SDK_CHECKS): CHECK_BYTES = $$(( $(if $(filter 1,$(FULL_USB)),1048576,$(SDK_ROOTFS_KB)) * 1024 ))
+$(SDK_CHECKS): SDK_INIT = n64/sdk/inittab
+check-rootfs65 $(SDK_CHECKS): $(EFSCAT)
+	@set -eu; disk=$(CHECK_EFS); expected=$(CHECK_BYTES); actual=$$(wc -c < "$$disk"); \
+	test "$$actual" -eq "$$expected" || { echo "$$disk: expected $$expected bytes, got $$actual" >&2; exit 1; }; \
+	$(EFSCAT) "$$disk" /unix | cmp - $(OUT)/$(DEV_IMAGE).unix; \
 	$(EFSCAT) "$$disk" /etc/shadow | cmp - $(EFS_DIR)/accounts/shadow; \
 	test "$$($(EFSCAT) "$$disk" /etc/rc2.d/S20sysetup)" = ../init.d/sysetup; \
 	test "$$($(EFSCAT) "$$disk" /etc/chkconfig)" = ../sbin/chkconfig; \
@@ -272,11 +250,6 @@ check-multi: multi-rootfs $(EFSCAT)
 	test "$$($(EFSCAT) "$$disk" /dev/conslog)" = log; \
 	test "$$($(EFSCAT) "$$disk" /etc/mtab)" = ../var/mtab; \
 	test "$$($(EFSCAT) "$$disk" /usr/share/lib/terminfo/x/xterm-256color)" = xterm; \
-	for file in $(MONITOR_TERMS); do $(EFSCAT) "$$disk" "/$$file" | cmp - "$(EOE_ROOT)/$$file"; done; \
-	for file in $(CMD_FILES); do \
-	    case "$$file" in usr/bsd/*|usr/etc/*) path=$$file;; */lib*so) path=lib/$${file##*/};; *) path=sbin/$${file##*/};; esac; \
-	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$(EOE_ROOT)/$$file"; \
-	done; \
 	test "$$($(EFSCAT) "$$disk" /usr/bsd/uptime)" = w; \
 	$(EFSCAT) "$$disk" /etc/ftpusers | grep -qx root; \
 	test "$$($(EFSCAT) "$$disk" /tmp)" = var/tmp; \
@@ -286,7 +259,7 @@ check-multi: multi-rootfs $(EFSCAT)
 	    test "$$($(EFSCAT) "$$disk" /dev/pts/$$i)" = ../ttyq$$i; \
 	done; \
 	$(check_power); \
-	test "$$($(EFSCAT) "$$disk" /etc/inittab)" = "$$(cat n64/efs/multi/inittab $(MULTI_INIT))"; \
+	test "$$($(EFSCAT) "$$disk" /etc/inittab)" = "$$(cat n64/efs/multi/inittab $(SDK_INIT) $(MULTI_INIT) n64/dev/irix65/inittab)"; \
 	for file in $(filter-out %/inittab,$(MULTI_CONFIG) $(NET_CONFIG)); do \
 	    case "$$file" in *.flag) flag=$${file##*/}; path=config/$${flag%.flag};; \
 	        */netif.options) path=config/netif.options;; */login.dfl) path=default/login;; \
@@ -299,4 +272,5 @@ check-multi: multi-rootfs $(EFSCAT)
 	        *) path=sbin/$${file##*/};; esac; \
 	    $(EFSCAT) "$$disk" "/$$path" | cmp - "$$file"; \
 	done; \
-	echo 'PASS multi.efs kernel, accounts, consoles, commands, input, procfs, process utilities, sysetup, hostname, logging, ntpdate, Telnet, FTP and uptime'
+	echo "PASS $$disk kernel, accounts, consoles, commands, input, procfs, process utilities, sysetup, hostname, logging, ntpdate, Telnet, FTP and uptime"
+	+$(if $(filter $(SDK_CHECKS),$@),$(call check_sdk_headers,irix,root))

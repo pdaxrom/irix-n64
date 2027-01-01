@@ -25,6 +25,8 @@ d--755 0 0
     $
     lib d--755 0 0
         libc.so.1 ---755 0 0 /lib/libc.so.1
+        libgen.so ---755 0 0 /lib/libgen.so
+        libw.so ---755 0 0 /lib/libw.so
         rld ---755 0 0 /lib/rld
     $
     usr d--755 0 0

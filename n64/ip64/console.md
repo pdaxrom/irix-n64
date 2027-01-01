@@ -17,8 +17,8 @@ while the accounts directory exists. Emulator tests use separate accounts.
 
 On a [writable root](storage.md#checking-the-root-at-boot), run `passwd` locally
 to change your password or `passwd user` as root. The change stays on that
-EFS. The host file still lists the initial passwords. IRIX 6.2 uses the first
-eight characters.
+EFS. The host file still lists the initial passwords. The traditional IRIX password hash
+uses the first eight characters.
 
 The [login profile](../efs/multi/profile) sets Ctrl+C for interrupt.
 Use `stty intr '^C' erase '^?'` to make DEL act as Backspace.

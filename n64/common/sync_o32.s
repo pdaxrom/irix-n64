@@ -1,4 +1,4 @@
-/* IRIX 6.2 o32 cfe emits a call for the MIPSpro __synchronize intrinsic. */
+/* The o32 C front end emits a call for the MIPSpro __synchronize intrinsic. */
         .text
         .set noreorder
         .globl __synchronize

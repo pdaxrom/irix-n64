@@ -49,18 +49,35 @@ set $ctl=(unsigned int*)0xffffffffbfd01000
 hbreak *($k | (unsigned long long)&cnread)
 set $readbp=$bpnum
 disable $readbp
+# A page containing an exec argument may have left the user TLB.
+# Read the kernel's pathname_t after pn_get has copied in the path.
+set $exec_ut=0
+set $boot_checked=0
+hbreak *($k | (unsigned long long)&lookuppn) if $exec_ut && *(unsigned int*)0xffffffffffffa014 == $exec_ut
+commands
+ silent
+ set $path=(char*)($k | *(unsigned int*)$a0)
+ printf "\nEXEC %s\n", $path
+ # bcheckrc runs two shells before the first console login. Its final
+ # exec of uadmin precedes the interactive shell in the minimal image.
+ if $_streq($path, "/sbin/uadmin")
+   set $boot_checked=1
+ end
+ if $boot_checked && $_streq($path, "/sbin/sh")
+   set $shellut=$exec_ut
+ end
+ if $_streq($path, "/sbin/cat")
+   set $catut=$exec_ut
+ end
+ set $exec_ut=0
+ continue
+end
 hbreak *($k | (unsigned long long)&systrap) if $v0 == 1059 || ($v0 == 1003 && !$a0)
 commands
  silent
  set $ut=*(unsigned int*)0xffffffffffffa014
  if $v0 == 1059
-   printf "\nEXEC %s\n", $a0
-   if $_streq((char*)$a0, "/sbin/sh")
-     set $shellut=$ut
-   end
-   if $_streq((char*)$a0, "/sbin/cat")
-     set $catut=$ut
-   end
+   set $exec_ut=$ut
  else
    set $control=$line[$pos]==3 || $line[$pos]==4
    if $shellut && !$pending && (($ut==$shellut && !$control) || ($ut==$catut && $control))

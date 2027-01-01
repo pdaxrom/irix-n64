@@ -419,10 +419,6 @@ struct Cart : n::PIDevice {
         }
         if (line == "# " && !prompts++) {
           if (sdk.dir) {
-            // MIPSpro prints its version and returns nonzero. IDO lacks this option.
-            if (std::getenv("IP64_CC_VERSION"))
-              receive("/usr/bin/cc -32 -version; echo SYSINFO-`/etc/sysinfo -s`; "
-                      "test ! -x /usr/sbin/lmutil || /usr/sbin/lmhostid; ");
             const char* check = std::getenv("IP64_DEV_CHECK");
             if (check && !std::strcmp(check, "libm"))
               receive("/sbin/sh /sdk/checkmath && echo ARES-DONE || echo SDK-FAILED\r");
@@ -893,7 +889,8 @@ struct Trace {
 
   void got(unsigned prompt) {
     auto& cpu = n::cpu;
-    const u32 va = 0x10006720;
+    // The first call in ls loads libgen's basename from this GOT slot.
+    const u32 va = 0x100001f4;
     for (auto& e : cpu.tlb.entry) {
       if (!e.globals && e.addressSpaceID != cpu.scc.tlb.addressSpaceID) continue;
       if ((va & e.addressMaskHi) != e.virtualAddress || e.region != 0) continue;
@@ -902,10 +899,10 @@ struct Trace {
       u32 pa = u32(e.physicalAddress[lo]) + (va & e.addressMaskLo);
       auto& user = cpu.dcache.line(va);
       auto& other = cpu.dcache.line(va ^ 4096);
-      std::fprintf(stderr, "GOT cmd=%u pc=%08x pa=%08x v0=%08x user=%d:%08x:%04x:%08x alias=%d:%08x:%04x:%08x ram=%08x\n",
-        prompt, u32(cpu.ipu.pc), pa, u32(cpu.ipu.r[2].u64),
-        user.hit(pa), user.words[0], user.dirty, u32(user.dirtyPc),
-        other.hit(pa), other.words[0], other.dirty, u32(other.dirtyPc),
+      std::fprintf(stderr, "GOT cmd=%u pc=%08x pa=%08x t9=%08x user=%d:%08x:%04x:%08x alias=%d:%08x:%04x:%08x ram=%08x\n",
+        prompt, u32(cpu.ipu.pc), pa, u32(cpu.ipu.r[25].u64),
+        user.hit(pa), user.words[1], user.dirty, u32(user.dirtyPc),
+        other.hit(pa), other.words[1], other.dirty, u32(other.dirtyPc),
         u32(n::rdram.ram.read<n::Word>(pa, n::RBusDevice::ARES_DEBUGGER)));
       return;
     }
@@ -1067,8 +1064,10 @@ int main(int argc, char** argv) {
   if (demo) return testDemo(argv[4], argv[5]);
   // Allow for the init script and interface probe before the first lease.
   // The routed test waits for the real T1/T2 timers before sending input.
-  auto budget = cart.consoles.initstate || cart.rebind ? 1500000000ull :
-                cart.dhcp ? 1000000000ull : 600000000ull;
+  // With 6.5 the renewal ACK arrives at about 1B instructions. Allow
+  // time for the shell's lease checks, route lookup and four pings.
+  auto budget = cart.rebind ? 2000000000ull :
+                cart.consoles.initstate || cart.dhcp ? 1500000000ull : 600000000ull;
   // The 6.5 userland is still typing at the second TV login at 1.5B.
   if (cart.multi) budget = 2000000000ull;
   if (cart.stick.medium.directory) budget = 3000000000ull;
@@ -1083,10 +1082,11 @@ int main(int argc, char** argv) {
   if (cart.timeMode == EchoPeer::TimeMode::Offline || cart.timeMode == EchoPeer::TimeMode::Retry)
     budget += 700000000ull;
   for (unsigned long long i = 0; i < budget; ++i) {
-    // The Indy's static init calls .init from 0x405628. Exercise the
-    // first partial SPI read for the resulting instruction TLB miss.
-    if (cart.watchPage && !cart.faultArmed && u32(n::cpu.scc.epc) == 0x43956c &&
-        n::cpu.scc.cause.exceptionCode == 2 && u32(n::cpu.scc.badVirtualAddress) == 0x43956c)
+    // The 6.5 init calls into libc from 0x404b88. Inject on the
+    // instruction TLB miss in libc so PID 1 is the reader under test.
+    constexpr u32 initCall = 0x0fa104ec;
+    if (cart.watchPage && !cart.faultArmed && u32(n::cpu.scc.epc) == initCall &&
+        n::cpu.scc.cause.exceptionCode == 2 && u32(n::cpu.scc.badVirtualAddress) == initCall)
       cart.faultArmed = true;
     if (cart.power != Cart::Power::None && u32(n::cpu.ipu.pc) == 0xa4000040 && cart.shells) {
       if (u32(n::cpu.ipu.r[21].u64) != 1 || u32(n::cpu.ipu.r[20].u64) != 1 ||
@@ -1105,8 +1105,8 @@ int main(int argc, char** argv) {
     if (cart.prompts) memory.step(n::cpu.ipu.pc);
 #endif
     if (trace.call && cart.prompts == 1) trace.vnode(n::cpu.ipu.pc);
-    if (cart.prompts && (u32(n::cpu.ipu.pc) == 0xfb63ea8 || u32(n::cpu.ipu.pc) == 0xfb63eb8)
-        && u32(n::cpu.ipu.r[3].u64) == 0x10006720) trace.got(cart.prompts);
+    if (cart.prompts && u32(n::cpu.ipu.pc) == 0x40109c &&
+        u32(n::cpu.ipu.r[28].u64) == 0x10008150) trace.got(cart.prompts);
     if (cart.prompts && (u32(n::cpu.ipu.pc) & ~0x180u) == 0x80000000) {
       auto& s = n::cpu.scc;
       auto& r = n::cpu.ipu.r;

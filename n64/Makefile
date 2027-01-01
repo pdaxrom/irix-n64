@@ -58,7 +58,7 @@ test: diag.elf all
 	        seconds=60; \
 	        $(N64_GCCPREFIX_TRIPLET)readelf -hl init > init.headers; \
 	        grep -q ELF32 init.headers && grep -q 'big endian' init.headers && grep -q MIPS init.headers || exit 1; \
-	        if grep -qE 'INTERP|DYNAMIC' init.headers; then echo "Static init required"; exit 1; fi; \
+	        grep -Fq 'Requesting program interpreter: /lib/libc.so.1]' init.headers; \
 	        initentry=$$(awk '/Entry point address:/{print $$4}' init.headers); test -n "$$initentry"; \
 	    fi; \
 	    $(GDB) -nx -batch diag.elf -x ../n64/target.gdb \

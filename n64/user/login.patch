@@ -16,7 +16,7 @@
  
 +#ifdef IP64
 +	/* IP64 uses macstubs. Refuse a kernel requiring mandatory labels
-+	 * when linked with the 6.2 nonshared C library. */
++	 * when linked with a nonshared C library. */
 +	if (sysconf(_SC_MAC) > 0)
 +		exit(1);
 +#endif

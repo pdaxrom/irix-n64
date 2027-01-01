@@ -19,7 +19,8 @@ binutils source tarball or `IRIX_LD` to a compatible linker.
 
 All three images use `out/irix-dev65.z64`. The [userland build](irix65/Makefile)
 compiles the [o32 runtime linker](irix65/rld/), libraries and commands from source.
-The standalone image needs neither `irix-root/` nor installation media.
+The standalone image needs no installation media. The default `make` packages
+this image with its ROM under `out/macos-efs/n64cart/`.
 
 | Command | EFS under `out/dev/` | Contents |
 | --- | --- | --- |
@@ -32,34 +33,48 @@ For a standalone system, [copy the ROM and EFS](../README.md#standalone-images).
 For the full SDK, [install the IP64 ROM and USB root](USB.md) or
 [build the IP63 microSD image](../../hexy/README.md#build-on-linux-and-macos).
 
+## Check an image
+
+Each check builds the corresponding installable image. Run one command
+from the repository root with the same inputs and settings as the build.
+
+| Image | Build | Build and check |
+| --- | --- | --- |
+| Standard system, 16 MiB | `make rootfs65` | `make check-rootfs65` |
+| Cartridge SDK, 48 MiB | `make sdk-rootfs65` | `make check-sdk-rootfs65` |
+| Full USB SDK, 1 GiB | `make usb-rootfs65` | `make check-usb-rootfs65` |
+
+Every build verifies the o32 binaries, libraries and matching `/unix`.
+The checks also compare the image size, accounts, startup files, service
+settings, device links and system commands with the build inputs.
+Both SDK checks read the installed headers, startup objects and libraries
+from `irix.efs`, rebuild `netstat` and compare it byte for byte with the
+installed program.
+
+To package a kit in the same build, add [`cart-kit`](../README.md#build)
+or [`sdk-cart-kit65`](../sdk/README.md#prepare-the-cartridge).
+For the 4 MiB single-user images, use [`make check-rootfs`](../efs/README.md#build-and-inspect).
+
 ## Inputs
 
-For compiler images, set `INST_ROOT` to the extracted distribution tree.
-The default is `/Volumes/Distr/IRIX/inst`. The [installer rules](host.mk)
-cache selected files in `out/dev/media/`. Use these paths below `INST_ROOT`.
+For the 48 MiB SDK, set `INST_ROOT` to the extracted distribution tree.
+It defaults to `/Volumes/Distr/IRIX/inst`. The [installer rules](host.mk)
+cache selected files in `out/dev/media/`.
 
-| Path | Needed for |
+| Source | Files used in the cartridge SDK |
 | --- | --- |
-| `IRIX/irix62/devopts-7.1/dist` | IDO 7.1 products `c_dev`, `compiler_dev`, `compiler_eoe`, `c_eoe` and `dev`, with IDBs, software and headers |
-| `n64/OS2.0L/dist` | SDK 2.0L, `ultra.idb` and `ultra.dev` |
-| `IRIX/irix62/1/dist` | 6.2 userland, `eoe.idb`, `eoe.sw`, `eoe.hdr`. 6.2 SDK also uses `c++_eoe` |
-| `IRIX/irix62/devf` and `IRIX/irix62/devlibs` | MIPSpro compiler, headers and startup files |
-| `IRIX/irix65x/mipspro-7.3/dist` | MIPSpro `c_fe` for IRIX 6.2. Override with `MIPSPRO73` |
+| `IDO71_DIST` (default `$INST_ROOT/IRIX/irix62/devopts-7.1/dist`) | `c_dev`, `c_eoe`, `compiler_dev`, `compiler_eoe` with both `.idb` and `.sw`, plus `compiler_eoe.hdr` and the `dev` descriptor |
+| `$INST_ROOT/n64/OS2.0L/dist` | `ultra.idb` and `ultra.dev` |
+| `IPL3_COMPAT` | Defaults to `$LIBDRAGON/boot/bin/ipl3_compat.z64` |
 
-SDK builds also read `$LIBDRAGON/boot/bin/ipl3_compat.z64`.
-`LIBDRAGON` defaults to `$HOME/Work/N64/libdragon`. Set `IPL3_COMPAT`
-to supply that file directly. The [full SDK](../../docs/full-sdk.md#inputs) has
-additional inputs.
+The directory name `irix62` identifies the local archive layout.
+Only the IDO 7.1 compiler products come from that directory for this kit.
+The operating system, runtime linker, startup objects and libc come from
+the 6.5 build. The [full SDK](../../docs/full-sdk.md#inputs) also uses
+C++ packages, manuals and Kit 5.2.
 
-## IRIX 6.2
-
-`make dev-rootfs` pairs `out/irix-dev.z64` with `out/dev/ido71/irix.efs`
-(27 MiB). `make sdk-rootfs` adds SDK 2.0L in `out/dev/sdk20l/irix.efs`
-(32 MiB). Both accept `COMPILER=mipspro73`. The corresponding directories
-are `out/dev/mipspro73/` and `out/dev/sdk20l-mipspro73/`. Add
-`MIPSPRO_LMUTIL=1` for the FLEXlm utilities from `license_eoe`.
-The 6.5 profiles require IDO 7.1. For either 6.2 profile, follow the
-[standalone installation instructions](../README.md#standalone-images).
+`make sdk-rootfs` and `make dev-rootfs` are aliases for the 48 MiB
+`make sdk-rootfs65` build.
 
 ## Compile in IRIX
 
@@ -83,14 +98,10 @@ before shutdown.
 
 ## Space and memory
 
-* `SDK_ROOTFS_KB` changes the cartridge SDK image size. Use multiples of
-  4 KiB from 40960 for 6.5 or 32768 for 6.2, up to 130932. With
-  `MIPSPRO_LMUTIL=1` on 6.2, the minimum is 33024 and the default is
-  33792. For example,
-  `make sdk-rootfs SDK_ROOTFS_KB=49152` builds a 48 MiB 6.2 image.
+* `SDK_ROOTFS_KB` changes the cartridge SDK image size. Use a multiple of
+  4 KiB from 40960 to 130932. The default is 49152 KiB.
 * `DEV_VAR_KB` limits the compressed RAM disk, 1024 KiB by default.
   Check both `df -k /var` and `df -i /var`. Enlarging EFS does not
   increase RAM disk space.
 * `swap -l` shows logical swap. `ZRAM_KB` and `ZRAM_LIMIT_KB` set its
-  capacity and RAM cap in KiB. Defaults are 2560 and 512 for 6.5,
-  1024 and 384 for 6.2. Use `ZRAM_KB=0` to disable compressed swap.
+  capacity and RAM cap in KiB. Defaults are 2560 and 512. Use `ZRAM_KB=0` to disable compressed swap.

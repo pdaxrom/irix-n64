@@ -9,7 +9,7 @@ For the smaller cartridge SDK, see [image selection](images.md#ip64).
 Start with [host setup](building.md), the [6.5 userland prerequisites](../n64/dev/README.md#irix-65)
 and [SDK media](../n64/dev/README.md#inputs). Use a case-sensitive
 build directory. Kit names differ only by case. In the SDK distribution
-include the `ultra` descriptor. Under `IRIX/irix62/devopts-7.1/dist` include
+include the `ultra` descriptor. In [`IDO71_DIST`](../n64/dev/README.md#inputs) include
 the descriptors and `.man` images for `c_dev`, `compiler_dev` and `compiler_eoe`
 plus `c++_eoe.idb` and `c++_eoe.sw`.
 
@@ -19,7 +19,7 @@ plus `c++_eoe.idb` and `c++_eoe.sw`.
 | `BSD_CMD` | `/Volumes/Distr/IRIX/src/RISC_os-src/bsd_cmd` with roff tools and `roff-lib` |
 | `EQNCHAR` | `/Volumes/Distr/IRIX/src/ultrix42-src/usr/pub/eqnchar` |
 | `MIPSPRO73` | `$INST_ROOT/IRIX/irix65x/mipspro-7.3/dist` with `c++_fe.idb` and `c++_fe.sw` |
-| `IRIX62` | `$INST_ROOT/IRIX/irix62` with `devf/c++_dev.idb`, `.hdr` and `.sw` |
+| `CXX_DEV_DIST` | `$INST_ROOT/IRIX/irix62/devf` with `c++_dev.idb`, `c++_dev.hdr` and `c++_dev.sw` |
 
 ## Build
 
@@ -33,6 +33,10 @@ export EQNCHAR=/mnt/IRIX/src/ultrix42-src/usr/pub/eqnchar
 make -j6 usb-rootfs65
 ```
 
+Use `make -j6 check-usb-rootfs65` in place of the last command to build the
+same 1 GiB image and [check its contents and headers](../n64/dev/README.md#check-an-image)
+on the host. This works without a connected USB drive.
+
 ## Use the build on your board
 
 | Platform | Files to use | Next step |
@@ -40,8 +44,12 @@ make -j6 usb-rootfs65
 | IP64 | `out/irix-dev65.z64` and the 1 GiB partition image `out/dev/usb-irix65/irix.efs` | [Install the ROM and USB root](../n64/dev/USB.md#install-on-usb) |
 | IP63 | Keep the entire `out/dev/usb-irix65/` directory, including `irix.efs` and `root.proto` from the same build | [Build and check the IP63 image](../hexy/README.md#build-on-linux-and-macos) |
 
-On IP63, the builder replaces the kernel and hardware-specific files.
-Use `out/ip63/multi/root.efs` on the microSD card. To change which services
+For IP63, run `make -j6 ip63-rootfs65` on the build host. It creates a new
+image with the IP63 kernel and hardware-specific files. To compare the
+result with the SDK as part of the build, run `make -j6 ip63-check-rootfs65`
+instead.
+
+Write `out/ip63/multi/root.efs` to the microSD partition. To change which services
 start on either board, [set the flags when building the SDK](services.md#set-defaults-at-build-time).
 
 ## Build in the guest

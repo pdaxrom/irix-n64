@@ -54,22 +54,21 @@ expect-kernel exece
 thbreak *($k | (unsigned long long)&elfexec)
 continue
 expect-kernel elfexec
-# Stop after the installed init's first instruction, lw a0,0(sp).
-set $after=$initentry+4
-thbreak *$after
+# The 6.5 loader enters the PIC startup code before it reads argc.
+thbreak *$initentry
 continue
-check-user $after
+check-user $initentry
 set $name=*(unsigned int*)($sp+4)
-if *(unsigned int*)$initentry != 0x8fa40000 || $a0 != 1 || *(unsigned int*)$sp != 1 || !$_streq((char*)$name, "/etc/init")
+if *(unsigned int*)$initentry != 0x03e04025 || *(unsigned int*)$sp != 1 || !$_streq((char*)$name, "/etc/init")
   echo Wrong init entry instruction or initial stack\n
   quit 1
 end
-printf "PID 1 entry=%x sr=%x argc=%d argv[0]=%s\n", $initentry, $sr, $a0, $name
+printf "PID 1 entry=%x sr=%x argc=%d argv[0]=%s\n", $initentry, $sr, *(unsigned int*)$sp, $name
 if $mode == 8
   source ../n64/tests/init-fault.gdb
 end
-# The first syscall from this init is getpid. Check both sides of the trap.
-thbreak *($k | (unsigned long long)&systrap)
+# Check both sides of the first getpid trap after the runtime startup.
+thbreak *($k | (unsigned long long)&systrap) if $v0 == 1020
 continue
 expect-kernel systrap
 set $returnpc=$ra

@@ -20,8 +20,6 @@ $(D)/hinv.o $(D)/lsusb.o: n64/user/usbinfo.h n64/ip64/ip64invent.h
 $(D)/lsusb.o: n64/user/lsusb.c
 $(D)/lsusb.o: EXTRA := -In64/ip64
 $(D)/lsusb.elf: $(D)/lsusb.o
-$(D)/devname.o: $(LIBC)/src/gen/devname.c $(LIBC)/inc/synonyms.h
-$(D)/devname.o: EXTRA := -D_SGI_COMPILING_LIBC -I$(LIBC)/inc
 $(D)/aiinfo.o: n64/user/aiinfo.c n64/ip64/include/sys/hdsp.h n64/ip64/include/dmedia/audio.h
 $(D)/aiinfo.o: EXTRA := -In64/ip64/include
 $(D)/hinv.elf: $(D)/hinv.o $(D)/aiinfo.o
@@ -44,9 +42,6 @@ $(TOP_DIR)/.stage: $(addprefix $(TOP_SRC)/,$(TOP_FILES) machine/m_irix.c sigconv
 $(TOP_OBJ): $(TOP_DIR)/.stage $(D)/compat/sys/procfs.h $(D)/compat/ctype.h $(RULES) $(ICC)
 	$(ICC) -I$(D)/compat $(CF) -DHAVE_GETOPT -D_OLD_TERMIOS -D_BSD_SIGNALS -DORDER \
 	    -DTable_size=31 -c $(@:.o=.c) -o $@
-$(D)/sysget.o: $(LIBC)/src/sys/sysget.s orig/eoe/include/sys.s $(K)/sys/syscall.h \
-    $(RULES) $(ICC) $(SDK)/62/.headers | $(D)
-	$(ICC) -cckr $(CF) -c $< -o $@
 $(D)/top.elf: $(TOP_OBJ)
 
 $(D)/w.c: orig/eoe/cmd/bsd/w.c n64/user/w.patch | $(D)
@@ -55,5 +50,5 @@ $(D)/w.c: orig/eoe/cmd/bsd/w.c n64/user/w.patch | $(D)
 $(D)/w.o: $(D)/w.c $(D)/compat/sys/procfs.h
 $(D)/w.elf: $(D)/w.o
 
-$(D)/hinv.o $(D)/aiinfo.o $(D)/lsusb.o $(D)/devname.o $(D)/w.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
+$(D)/hinv.o $(D)/aiinfo.o $(D)/lsusb.o $(D)/w.o: $(D)/compat/ctype.h $(RULES) n64/user/monitors.mk $(ICC)
 	$(ICC) $(EXTRA) -I$(D)/compat $(CF) -c $(filter %.c,$^) -o $@

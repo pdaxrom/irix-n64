@@ -94,7 +94,7 @@ first && /^# / { first = 0 }
 /^[0-9]+ bytes from 192\.0\.2\.1:/ { pong[$1]++ }
 /^1 packets transmitted, 1 packets received, 0(\.0)?% packet loss$/ { replies++ }
 /^LOOKUP / { queue = substr($4, 4); saved = substr($5, 4) }
-/^GOT cmd=1 pc=0fb63eb8 / { got = $5 }
+/^GOT cmd=1 pc=0040109c / { got = $5 }
 /^INJECT pc=800c951c I=0c80384e$/ { injected = 1 }
 /^IP64 trap epc=83f00000 ra=800c9524 sp=ffffcba0 cause=00000008 badva=00000000 sr=00008103$/ { trap = 1 }
 /^IP64 regs a0=8020a780 a1=00000000 s1=00000001 s2=02000000 .* t9=8020a780 / { regs = 1 }
@@ -116,8 +116,8 @@ first && /^# / { first = 0 }
 /^PANIC: init died \(why = 2, what = 0xa\) image=init code=5$/ && (io == "persistent" || io == "stuck") { bus = 1; next }
 # IP64 enables the RCP interrupt mask (IP2) at boot. The CP0 Compare
 # timer (IP7) can also be pending on the injected TLB miss.
-/^IP64 PID 1 epc=43956c exact=43956c badva=43956c cause=(8|8008) sr=9d33$/ { miss = 1 }
-/^IP64 PID 1 ra=405630 sp=7fff2fd0 gp=10013290 t9=0 a0=1 v0=4$/ { start = 1 }
+/^IP64 PID 1 epc=fa104ec exact=fa104ec badva=fa104ec cause=(8|8008) sr=9d33$/ { miss = 1 }
+/^IP64 PID 1 ra=404b90 sp=7fff2930 gp=10008240 t9=fa104ec a0=c8 v0=ffffffff$/ { start = 1 }
 /^(Segmentation fault|Bus error|rld_sbrk:|Killed$|ALERT: Process|PANIC:|FAULT |IP64 first panic|USER .*badva=00000000)/ && mode != "F" { print; bad = 1 }
 END {
     if (multi) {
@@ -158,7 +158,7 @@ END {
         if (io == "stuck" && (samples != 4 || invalid != 1 || reports != 2)) exit 1
         if (io == "persistent" && (timeouts != 3 || reports != 4)) exit 1
         if (eio != 1 || !bus || !miss || !start || bad || shell) exit 1
-        print "PASS", io, "bounded I/O failure, EIO and PID 1 SIGBUS at 0043956c"
+        print "PASS", io, "bounded I/O failure, EIO and PID 1 SIGBUS at 0fa104ec"
         exit 0
     }
     if (io == "replay") {
@@ -202,7 +202,7 @@ END {
         }
     }
     if (!root || (!normal && !tty) || bad || !listed || !uname || !expr || !done ||
-        !queue || queue != saved || got != "v0=10006d90" ||
+        !queue || queue != saved || got != "t9=0f921cb0" ||
         uart != (mode == "I" || mode == "U" ? "UART=IRQ" : "UART=poll") ||
         (policy && policy != (rotor ? "policy=rotor" : "policy=color"))) exit 1
     print "PASS ares " mode

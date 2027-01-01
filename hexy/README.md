@@ -24,11 +24,8 @@ repository root.
    Skip this step if you built `irix.efs` and `root.proto` together in
    `out/dev/usb-irix65/` from the current sources. Set `IP63_FULL_SDK`
    if the files are in another directory.
-2. Build IP63 and compare the resulting image with the SDK.
-
-```sh
-make -j6 ip63-check-multi
-```
+2. Run `make -j6 ip63-rootfs65` to build the IP63 image. To include
+   the comparison with the SDK, run `make -j6 ip63-check-rootfs65` instead.
 
 The result is `out/ip63/multi/root.efs`, a 1 GiB EFS partition image.
 The [builder](efs/full.py) takes programs, accounts and service startup
@@ -50,7 +47,8 @@ on the board, use [RAM rescue](rescue/README.md).
 | `make ip63-host-test` | Test arithmetic, SPI, SD DMA, audio and keyboard support without building IRIX |
 | `make ip63-kernel` | Build the ELF kernel with symbols in `out/ip63/out/unix.ip63` and the map in `out/ip63/kernel.map` |
 | `make ip63-check` | Build a minimal EFS, run host tests and check the ABI, instructions and image contents |
-| `make ip63-multi` | Build the full image from an existing SDK without the additional comparison |
+| `make ip63-rootfs65` | Build the 1 GiB multiuser image from an existing full SDK |
+| `make ip63-check-rootfs65` | Build the same image and compare its files and links with the SDK |
 | `make ip63-rescue` | Build the [RAM rescue image for EFS updates over Ethernet](rescue/README.md) |
 | `make ip63-rescue-test` | Test transfers and acknowledgments without a board |
 

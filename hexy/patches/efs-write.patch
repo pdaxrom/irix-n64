@@ -1,61 +1,53 @@
+--- a/irix/kern/fs/efs/efs_inode.c
++++ b/irix/kern/fs/efs/efs_inode.c
+@@ -941,5 +941,5 @@
+ 	ASSERT(mutex_mine(&ip->i_lock));
+ 
+-	ip->i_usb_end = 0;
++	ip->i_sd_end = 0;
+ 	/*
+ 	 * There are three reasons to not truncate a file:
 --- a/irix/kern/fs/efs/efs_inode.h
 +++ b/irix/kern/fs/efs/efs_inode.h
-@@ -79,4 +79,6 @@
+@@ -79,7 +79,7 @@
  	u_char		i_spare;	/* copy of di_spare AFS */
  	time_t		i_mod;		/* time inode last changed */
 +	unsigned	i_sd_first, i_sd_end;	/* pending byte range, end exclusive */
 +	volatile int	i_sd_error;	/* asynchronous write error */
  	__int32_t	i_umtime;	/* nsecs of time last modified */
+-	unsigned	i_usb_first, i_usb_end;	/* sequential range [first, end) */
+-	volatile int	i_usb_error;	/* first pending async write error */
  };
---- a/irix/kern/fs/efs/efs_inode.c
-+++ b/irix/kern/fs/efs/efs_inode.c
-@@ -941,4 +941,5 @@
- 	ASSERT(mutex_mine(&ip->i_lock));
  
-+	ip->i_sd_end = 0;
- 	/*
- 	 * There are three reasons to not truncate a file:
+@@ -125,5 +125,4 @@
+ #define	itovfs(ip)	(itov(ip)->v_vfsp)
+ extern int ip63_efs_atime(dev_t);
+-extern int ipum_is_block(dev_t);
+ #define EFS_AUTO_ATIME(ip) ip63_efs_atime((ip)->i_dev)
+ #define	itoefs(ip)	mtoefs(itom(ip))
+--- a/irix/kern/fs/efs/efs_vfsops.c
++++ b/irix/kern/fs/efs/efs_vfsops.c
+@@ -538,7 +538,4 @@
+ 			goto bad;
+ 		}
+-	} else if (ipum_is_block(dev)) {
+-		/* Logical I/O size only. Keep the on-disk geometry intact. */
+-		lbsize = 32 * 1024;
+ 	} else {
+ 		lbsize = BBTOB(fs->fs_sectors+1);
 --- a/irix/kern/fs/efs/efs_vnodeops.c
 +++ b/irix/kern/fs/efs/efs_vnodeops.c
-@@ -63,4 +63,5 @@
- #include "efs_dir.h"
- #include "efs_sb.h"
-+#include "efs-write.h"
- 
- #ifdef DATAPIPE
-@@ -170,4 +171,6 @@
- 		}
+@@ -172,5 +172,5 @@
  	}
-+	if (ioflag & (IO_DIRECT | IO_SYNC | IO_DSYNC))
+ 	if (ioflag & (IO_DIRECT | IO_SYNC | IO_DSYNC))
+-		ip->i_usb_end = 0;
 +		ip->i_sd_end = 0;
  	error = efs_writei(ip, uiop, ioflag, cr, fl);
  
-@@ -715,6 +718,9 @@
- 			if ((ioflag & IO_SYNC) || (ioflag & IO_DSYNC))
- 				bwrite(bp);
--			else
-+			else {
- 				bdwrite(bp);
-+				ip63_writebehind(ip, uio->uio_offset, n,
-+						 bmv.pboff, bmv.bsize);
-+			}
- 
- 		} while (uio->uio_resid != 0 && n != 0);
-@@ -1219,5 +1225,10 @@
- 		VOP_FLUSH_PAGES(vp, (off_t)0, ip->i_size - 1,
+@@ -1226,5 +1226,5 @@
  			(flag & FSYNC_WAIT) ? 0 : B_ASYNC, FI_NONE, error);
--		error = 0;
-+	}
+ 	}
+-	ip->i_usb_end = 0;
 +	ip->i_sd_end = 0;
-+	error = ip63_sync_error(ip, error, flag & FSYNC_WAIT);
-+	if (error) {
-+		iunlock(ip);
-+		return error;
- 	}
- 	if (!(flag & FSYNC_DATA) ||
-@@ -2167,4 +2178,5 @@
- 	}
- 
-+	ip63_track_write(ip, bp);
- 	VOP_STRATEGY(ip->i_mount->m_devvp, bp);
- }
+ 	error = ip63_sync_error(ip, error, flag & FSYNC_WAIT);
+ 	if (error) {

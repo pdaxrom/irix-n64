@@ -19,30 +19,34 @@ private. Run the commands below from the repository root.
 
 ### IP64
 
-Supply the [installed IRIX 6.2 files](n64/efs/README.md#inputs)
-for its default 13 MiB multiuser image.
+The default kit contains a 16 MiB [multiuser EFS](n64/efs/README.md#inputs)
+and its matching ROM. Make builds the system from source without installed
+IRIX files or SDK media. Run `make` to package the kit, or build and
+[check the image](n64/dev/README.md#check-an-image) together.
 
 ```sh
-make -j6
-make check-multi
+make -j6 cart-kit check-rootfs65
 ```
 
 [Install and verify](n64/README.md#install-on-n64cart) `irix.z64` and
 `irix.efs` together from `out/macos-efs/n64cart/`.
-For a system built from IRIX 6.5 sources without an installed 6.2 tree,
-use [make rootfs65](n64/dev/README.md#irix-65).
+For the same system without cartridge packaging use
+[`make rootfs65`](n64/dev/README.md#irix-65).
 
 ### IP63
 
 Place the HexyCore sources in `../pmax` or set `PMAX` to their directory. Prepare the
-[full SDK inputs](docs/full-sdk.md#inputs). Build the SDK once, then rerun
-`ip63-check-multi` after kernel changes. The USB target supplies the
-SDK files for the [IP63 build](hexy/README.md#build-on-linux-and-macos).
+[full SDK inputs](docs/full-sdk.md#inputs). Build the SDK once, then use it
+to [build the IP63 image](hexy/README.md#build-on-linux-and-macos).
 
 ```sh
 make -j6 usb-rootfs65
-make -j6 ip63-check-multi
+make -j6 ip63-rootfs65
 ```
+
+After IP63 kernel changes, rerun only the second command. To build and
+compare the image with the SDK in one step, use `make -j6 ip63-check-rootfs65`
+in place of `make -j6 ip63-rootfs65`.
 
 `out/ip63/multi/root.efs` is the 1 GiB partition image for the Dock.
 Use [RAM rescue](hexy/rescue/README.md) to update an existing EFS over
@@ -81,8 +85,8 @@ First move any passwords, SD card backups and installation media you need
 to a private location outside these directories.
 
 Run the command from the repository root on Linux or macOS. It also removes
-Python caches in the root, `n64/` and `hexy/`. It leaves `orig/`, `irix-root/`
-and external tools intact.
+Python caches in the root, `n64/` and `hexy/`. It leaves `orig/` and external
+tools intact.
 
 The next multiuser build generates new passwords. Make downloads IDO and
 Open64 again as needed. For [ares](n64/ares/README.md), run `make ares-fetch`

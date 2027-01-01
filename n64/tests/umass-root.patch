@@ -13,7 +13,7 @@
      hw d--755 0 0
      $
      dev d--755 0 0
-@@ -32,6 +38,8 @@
+@@ -34,6 +40,8 @@
      sbin d--755 0 0
          init ---755 0 0 init
 +        umass-test ---700 0 0 umass-test

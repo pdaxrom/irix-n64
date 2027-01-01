@@ -1,5 +1,5 @@
 /* IRIX o32 target settings for SGI Freeware ntpdate and libntp.
- * Use select, setitimer and settimeofday with the nonshared 6.2 runtime. */
+ * Use select, setitimer and settimeofday with the IRIX o32 runtime. */
 #define SIZEOF_INT 4
 #define SIZEOF_LONG 4
 #define SIZEOF_SIGNED_CHAR 1

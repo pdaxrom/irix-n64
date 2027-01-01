@@ -3,7 +3,6 @@
 .DELETE_ON_ERROR:
 # Never let make's built-in .y.c rule generate files in the original tree.
 .SUFFIXES:
-override IDO_HEADERS := 65
 include n64/ido/tools.mk
 
 M := $(N64_INST)/bin/mips64-elf-
@@ -50,8 +49,7 @@ include $(P)/disk/tools.mk
 include $(P)/pmake.mk
 include $(P)/full.mk
 
-# These programs also serve smaller images that have a different libc.
-# Keep both the object tree and the header selection local to this image.
+# All IP64 profiles share the same o32 commands and libraries.
 .PHONY: ip64-tools
 all: ip64-tools
 ip64-tools: $(LIBS) $(LC) $(START)/crt1.o $(START)/crtn.o $(MSG) \

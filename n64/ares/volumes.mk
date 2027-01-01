@@ -72,7 +72,6 @@ usbh-shell: $(VOL)/gpt.img $(VOL)/fsck.fat $(B)/ip64 $(ROM).z64 $(B)/$(ARES_IMAG
 	@set -eu; dir=$(VOL)/$(ARES_IMAGE)-shell; mkdir -p $$dir; \
 	log=$(B)/$(ARES_IMAGE)-$@; \
 	$(LOGIN_ENV) IP64_INITSTATE=2 IP64_USBMODE=host IP64_STICK=shell \
-	    $(if $(filter 1,$(IRIX65)),,IP64_LEGACY_TOOLS=1) \
 	    IP64_VOLUME_IMAGE=$< IP64_VOLUME_OUTPUT=$$dir \
 	    $(B)/ip64 "$(PIF)" $(ROM).z64 $(B)/$(ARES_IMAGE)-host-multi.bin U $(PI_CYCLES) \
 	    >$$log.log 2>$$log.trace || { tail -14 $$log.log; tail -4 $$log.trace; exit 1; }; \

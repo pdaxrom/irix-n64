@@ -7,7 +7,7 @@ images and simulated peers. No cartridge or Indy is required.
 ## Setup
 
 Use a C++20 compiler, Git, the [host toolchain](../../docs/building.md)
-and the [installed files](../efs/README.md#inputs) for the minimal image.
+and the [6.5 sources](../efs/README.md#inputs) for the minimal image.
 Run from the repository root.
 
 ```sh
@@ -51,7 +51,7 @@ Limit a multiuser run with `make ares-multi ARES_VIDEO=320x240 ARES_DEPTH=16`.
 | `ares-usb-full` | Boot and exercise the [full SDK on USB](../../docs/full-sdk.md) |
 
 For disk administration commands in a 6.5 SDK shell use
-`make IRIX65=1 ares-sdk-volumes`.
+`make ares-sdk-volumes`.
 
 ### System, audio and development images
 
@@ -61,7 +61,7 @@ For disk administration commands in a 6.5 SDK shell use
 | `ares-audio` | [Audio playback, mixer and DAC output](../ip64/audio.md#application-notes) |
 | `ares-dev65`, `ares-libm65` | Installed headers, C compiler, math library and object tools |
 | `ares-sdk65` | [SDK ROM builds](../sdk/README.md) on 6.5 |
-| `ares-dev`, `ares-sdk` | 6.2 compiler and SDK images. Add `COMPILER=mipspro73` to select MIPSpro |
+| `ares-dev`, `ares-sdk` | Aliases for `ares-dev65` and `ares-sdk65` |
 
 ## Diagnose a failure
 

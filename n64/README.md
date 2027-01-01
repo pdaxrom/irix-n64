@@ -1,10 +1,10 @@
 # Nintendo 64 (IP64)
 
 Use an Expansion Pak for **8 MiB of RDRAM**, an initialized N64cart
-and a separate UART connection. The default image boots IRIX 6.5.7m
-with a compact IRIX 6.2 userland. The [development images](dev/README.md)
-also offer a source-built 6.5 userland. To [build and run `onetri` on the
-N64](sdk/README.md), start with the IRIX 6.5 SDK kit.
+and a separate UART connection. The standard 16 MiB image contains
+the source-built IRIX 6.5.7m system with disk tools and audio. To
+[build and run `onetri` on the N64](sdk/README.md), choose the
+[SDK kit](dev/README.md#irix-65).
 
 [Choose an image](../docs/images.md#ip64) · [Install](#install-on-n64cart) ·
 [First boot](#first-boot) · [Hardware and storage](#storage-and-devices) ·
@@ -13,18 +13,19 @@ N64](sdk/README.md), start with the IRIX 6.5 SDK kit.
 ## Build
 
 Prepare the [host tools](../docs/building.md) and [EFS inputs](efs/README.md#inputs).
-Run from the repository root.
+Run from the repository root to package the standard kit and
+[check its filesystem](dev/README.md#check-an-image) in one build.
 
 ```sh
-make -j6
-make check-multi
+make -j6 cart-kit check-rootfs65
 kit=out/macos-efs/n64cart
 name=irix
 ```
 
-Use `make board` to link the kernel or `make rom` to package it without EFS.
-When installing a new kernel, rebuild the kit so the ROM and the `/unix`
-inside EFS match.
+The kit pairs `out/irix-dev65.z64` with the matching `/unix` inside EFS.
+After kernel changes, rebuild the kit and install both files together.
+For the smaller [test images](../docs/images.md#test-images), use
+[`make board` or `make rom`](ido/README.md#ip64-build-targets).
 
 ## Install on N64cart
 
@@ -42,10 +43,10 @@ cart="${N64CART:-$HOME/Work/N64/N64cart}/utils/usb-romfs"
 "$cart" list
 ```
 
-Continue only if both checks pass, the files fit (allow 15 MiB for the
-default kit) and neither name is in use. Back up existing files first,
-especially a writable EFS. Upload the pair to the ROMFS root and compare
-the copies read back from the cartridge.
+Allow 18 MiB for the standard kit or 50 MiB for the SDK kit. Continue
+only if both checks pass, the files fit and neither name is in use.
+Back up existing files first, especially a writable EFS. Upload the pair
+to the ROMFS root and compare the copies read back from the cartridge.
 
 ```sh
 (
@@ -80,8 +81,6 @@ efs=out/dev/system-irix65/irix.efs
 "$cart" list
 ```
 
-For a [6.2 development image](dev/README.md#irix-62), set `rom` to
-`out/irix-dev.z64` and `efs` to the matching `irix.efs` from that build.
 Check that both files fit and their names are free. Back up existing
 files, especially a writable `irix.efs`. In the same shell, copy and verify
 each file in the ROMFS root.
@@ -102,7 +101,7 @@ each file in the ROMFS root.
 ```
 
 After both comparisons succeed, close USB ROMFS clients. Launch
-`irix-dev65.z64` (or `irix-dev.z64` for 6.2) with the default root
+`irix-dev65.z64` with the default root
 `romfs://irix.efs` in the following steps.
 
 ## First boot
@@ -155,7 +154,7 @@ machine with a VR5432. Use [ares](ares/README.md) for the N64 boot path.
 | `make test-cart test-varcomp` | Host tests for cartridge I/O, video, input, USB, RAM disk and swap |
 | `make test-efs` | Kernel and probe EFS without installed IRIX files |
 | `make test-user` | PID 1 and the UART shell with the minimal EFS |
-| `make -j6 test` | Host and QEMU suites. Logs are in `out/ido-62/out/test-*.log` |
+| `make -j6 test` | Host and QEMU suites. Logs are in `out/ido-65/out/test-*.log` |
 
 The boot path starts in [entry.s](entry.s) and [early.c](early.c).
 See [IP64.c](ip64/IP64.c) for board setup, [ip64/](ip64/) for drivers

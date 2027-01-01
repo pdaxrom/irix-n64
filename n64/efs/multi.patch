@@ -3,7 +3,7 @@
 @@ -1,9 +1,43 @@
  none
 -8192 256
-+26624 256
++32768 512
  d--755 0 0
 +    root d--700 0 0
 +    $
@@ -92,10 +92,12 @@
          $
          init l--777 0 0 ../sbin/init
          inittab ---644 0 0 inittab
-@@ -32,10 +100,60 @@
+@@ -32,12 +100,60 @@
      $
      lib d--755 0 0
          libc.so.1 ---755 0 0 /lib/libc.so.1
+-        libgen.so ---755 0 0 /lib/libgen.so
+-        libw.so ---755 0 0 /lib/libw.so
 +        libmalloc.so ---644 0 0 cmd/libmalloc.so
 +        libcrypt.so ---644 0 0 cmd/libcrypt.so
 +        libcurses.so ---644 0 0 cmd/libcurses.so
@@ -153,7 +155,7 @@
              ifconfig ---755 0 0 /usr/etc/ifconfig
              ping ---755 0 0 /usr/etc/ping
              route ---755 0 0 route
-@@ -45,6 +163,74 @@
+@@ -47,6 +163,74 @@
          bin l--777 0 0 ../sbin
      $
      sbin d--755 0 0
@@ -228,7 +230,7 @@
          init ---755 0 0 init
          sh ---755 0 0 /sbin/sh
          sulogin ---755 0 0 /sbin/sulogin
-@@ -68,8 +254,7 @@
+@@ -70,8 +254,7 @@
      bin l--777 0 0 sbin
      romfs d--755 0 0
      $

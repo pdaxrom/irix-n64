@@ -1,5 +1,5 @@
 /* Generate independent local logins once per private output directory.
- * The 6.2 o32 libc crypt interface uses the first eight characters. */
+ * The traditional IRIX crypt interface uses the first eight characters. */
 #include <err.h>
 #include <stdio.h>
 #include <stdlib.h>

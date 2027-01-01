@@ -46,17 +46,6 @@ On multiuser images, run `grep ' / ' /etc/mtab` to check the result.
 Mounting `/proc` records the root mode after `bcheckrc` finishes. The entry
 shows `rw` only if the remount succeeded, otherwise `ro`.
 
-### Missing login prompt on a 6.2 SDK root
-
-On a 6.2 SDK root, if a switch back to read-only loses the login prompt,
-boot writable and check `ls -l /dev/console /dev/systty`. Only if both
-links were replaced by character devices numbered 58, 0, restore them
-as root before shutting down.
-
-```sh
-ln -sf ../hw/console /dev/console && ln -sf console /dev/systty && sync
-```
-
 ## RAM disk and swap
 
 Check `df -k /var` for space and `df -i /var` for free inodes on the

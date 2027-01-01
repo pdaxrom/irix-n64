@@ -41,8 +41,8 @@ $(B)/core.cpp: $(B)/ares/ares.cpp.in
 $(B)/core.o: $(B)/core.cpp
 $(B)/n64.o: $(A)/n64/n64.cpp $(B)/n64/accuracy.hpp $(B)/n64/system/system.cpp \
             $(B)/n64/rdp/rdp.cpp $(B)/n64/rdp/render.cpp $(B)/n64/ai/ai.cpp
-$(B)/main.o $(B)/cc-rss.o: CPPFLAGS += -idirafter $(N64_INST)/mips64-elf/include
-$(B)/main.o $(B)/cc-rss.o: n64/ares/main.cpp $(B)/n64/accuracy.hpp
+$(B)/main.o $(B)/cc-rss.o: CPPFLAGS += -idirafter "$(dir $(FONT))"
+$(B)/main.o $(B)/cc-rss.o: n64/ares/main.cpp $(B)/n64/accuracy.hpp $(FONT)
 $(B)/cc-rss.o: CPPFLAGS += -DIP64_RSS_LAYOUT='"$(abspath $(RSS_LAYOUT))"'
 $(B)/cc-rss.o: $(RSS_LAYOUT) n64/ares/rss.hpp
 $(B)/cc-rss: $(OBJ) $(B)/cc-rss.o
@@ -131,10 +131,10 @@ $(POWER_TESTS): $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	echo "PASS $@ $$(grep '^Power:' $$log.trace)"
 
 .PHONY: romfs-test
-romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/irix.efs
+romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/test.efs
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(ROMFS_TEST)/run.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
-	input=$$tmp/base.bin; $(B)/pack $(EFS) "$$input" $(ROMFS_TEST)/irix.efs; \
+	input=$$tmp/base.bin; $(B)/pack $(EFS) "$$input" $(ROMFS_TEST)/test.efs; \
 	unset IP64_ROOTATIME; \
 	for phase in write verify rw ro; do \
 	    log=$(ROMFS_TEST)/$$phase.log; trace=$(ROMFS_TEST)/$$phase.trace; \
@@ -158,11 +158,11 @@ romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/irix.e
 	            cmp "$(EFS)" "$$tmp/default.efs"; \
 	            $(B)/pack --extract "$$input" romfs://dev/sdk.efs > "$$tmp/selected.efs"; \
 	            if test "$$phase" = write; then \
-	                cmp $(ROMFS_TEST)/irix.efs "$$tmp/selected.efs"; \
+	                cmp $(ROMFS_TEST)/test.efs "$$tmp/selected.efs"; \
 	            else \
 	                $(EFSCAT) "$$tmp/selected.efs" /sdk/proof > "$$tmp/proof"; \
 	                grep -qx 'EFS-PERSISTED' "$$tmp/proof"; \
-	                original=$$($(EFSCAT) --atime $(ROMFS_TEST)/irix.efs /sdk/cart-test); \
+	                original=$$($(EFSCAT) --atime $(ROMFS_TEST)/test.efs /sdk/cart-test); \
 	                test "$$original" = "$$($(EFSCAT) --atime "$$tmp/selected.efs" /sdk/cart-test)"; \
 	            fi;; \
 	        *) grep -qx 'NOR erase=0 program=0' $$trace;; \
@@ -180,7 +180,7 @@ romfs-test: $(EFSCAT) $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS) $(ROMFS_TEST)/irix.e
 # Nodepdaindr points to the single IP64 node. Extract the node_freemem
 # displacement from the load in this kernel, independent of the GP offset.
 include n64/dev/profile.mk
-DEV = $(if $(filter 1,$(WITH_N64)),$(SDK_DIR),$(DEV_DIR))
+DEV = $(SDK_DIR)
 DEV_MODE = $(if $(filter 1,$(CART_POLL)),M,$(if $(filter 1,$(CART_USB)),U,I))
 LOGIN_ENV = IP64_MULTI="$(ARES_MULTI)" IP64_VIDEO=320x240 IP64_DEPTH=16 IP64_CART_USB=$(CART_USB)
 
@@ -467,7 +467,7 @@ initstate: $(B)/ip64 $(B)/pack $(ROM).z64 $(EFS)
 	    echo "PASS $(EFS) initstate=$${state:-default}"; \
 	done
 
-RSS_RUNS := rss-ido71 rss-mipspro73
+RSS_RUNS := rss-ido71
 ARES_ROOTRW ?= 0
 .PHONY: development $(RSS_RUNS)
 $(RSS_RUNS): DEV = out/dev/rss/$(CC_SAMPLE)/$(@:rss-%=%)
@@ -477,11 +477,10 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf $(if $(filter 1,$(ARES_
 	@set -eu; umask 077; \
 	tmp=$$(mktemp -d $(DEV)/run.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
 	if test -n "$(RSS_LAYOUT)"; then \
-	    unset IP64_CC_VERSION; \
 	    $(EFSCAT) $(DEV)/test.efs /sdk/$(CC_SAMPLE).c | cmp - orig/eoe/cmd/$(CC_SAMPLE)/$(CC_SAMPLE).c; \
 	    IP64_KPTBL=$$("$(N64_INST)/bin/mips64-elf-nm" $(ROM).elf | awk '$$3 == "kptbl" {print $$1}'); \
 	    export IP64_KPTBL; \
-	elif test "$(COMPILER)" = mipspro73; then export IP64_CC_VERSION=1; fi; \
+	fi; \
 	$(B)/pack $(DEV)/test.efs "$$tmp/flash.bin"; \
 	mem=$$("$(N64_INST)/bin/mips64-elf-objdump" -t --disassemble=global_freemem_calculate $(ROM).elf | \
 	    awk '$$NF == "Nodepdaindr" { node=$$1 } $$NF == "ip64_var_pages" { pages=$$1 } \
@@ -532,22 +531,13 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf $(if $(filter 1,$(ARES_
 	    grep '^CC ' $$log.trace; \
 	    echo "PASS $(DEV) compiler RSS"; exit 0; \
 	fi; \
-	if test "$(COMPILER)" = mipspro73; then \
-	    grep -E '^MIPSpro Compilers: Version 7\.30([[:space:]]|$$)' $$log.log; \
-	    grep -Eq '^SYSINFO-0[[:space:]]*$$' $$log.log; \
-	    if test "$(MIPSPRO_LMUTIL)" = 1; then \
-	        grep -E '^The FLEXlm host ID of this machine is "0"[[:space:]]*$$' $$log.log; \
-	    fi; \
-	fi; \
 	if test "$(ZRAM_TEST)" = 1; then \
 	    grep '^ZRAM-OK' $$log.log; \
 	    grep -Eq '^ZRAM .* writes=[1-9][0-9]* reads=[1-9][0-9]* frees=[1-9][0-9]* failures=0 ' $$log.trace; \
 	    echo 'PASS compressed swap page-out, readback and release'; \
 	elif test "$(WITH_N64)" = 1 && test "$(DEV_CHECK)" != irix; then \
-	    if test "$(IRIX65)" = 1; then \
-	        grep '^IP64 inspect IRIX IP64 pid=1 name=init ' $$log.log; \
-	        grep -E '^I +dev\.sw\.lib +[1-9][0-9]* +Development Libraries' $$log.log; \
-	    fi; \
+	    grep '^IP64 inspect IRIX IP64 pid=1 name=init ' $$log.log; \
+	    grep -E '^I +dev\.sw\.lib +[1-9][0-9]* +Development Libraries' $$log.log; \
 	    grep -E '^I +dev +[^ ]+ +Development System, $(DEV_PRODUCT)([[:space:]]|$$)' $$log.log; \
 	    if grep 'showprods:' $$log.log; then exit 1; fi; \
 	    for demo in bars tiles; do \
@@ -567,7 +557,7 @@ development $(RSS_RUNS): $(B)/pack $(ROM).z64 $(ROM).elf $(if $(filter 1,$(ARES_
 	    test "$$(grep -c '^IRIX processor R4300 ' $$log.log)" = "$$#"; \
 	    test "$$(grep -c '^Hello from IRIX, int 4, pointer 4' $$log.log)" = "$$#"; \
 	    grep '^IRIX ECHO OK' $$log.log; \
-	    echo "PASS IRIX $(if $(filter 1,$(IRIX65)),6.5,6.2) native o32 compilation, linking and execution"; \
+	    echo "PASS IRIX 6.5 native o32 compilation, linking and execution"; \
 	fi
 
 # Archived P0-10/11 images print an uncached checksum for comparison.

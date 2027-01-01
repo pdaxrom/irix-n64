@@ -14,7 +14,7 @@
          init l--777 0 0 ../sbin/init
          inittab ---644 0 0 inittab
          TIMEZONE ---644 0 0 TIMEZONE
-@@ -22,6 +29,12 @@
+@@ -24,6 +31,12 @@
          rld ---755 0 0 /lib/rld
      $
      usr d--755 0 0
