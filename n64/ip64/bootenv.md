@@ -1,7 +1,15 @@
 # N64cart boot settings
 
 The [standard kit](../README.md) boots with empty SRAM. To override defaults,
-select **SRAM 1 Mbit** in ROM Manager and edit the IP64 Boot Env for that ROM.
+highlight the ROM in ROM Manager and open **Start → ROM Options**. Select
+**SRAM 1 Mbit** and highlight **IP64 Boot Env**. Use **Left/Right** to
+select **Override (.env)**. **A** opens the variable editor. In ROM Options,
+press **B** to save and return. **Z** cancels the changes.
+
+Set the mode separately for each ROM, even if its `.env` file is already
+on the cartridge. For example, if the SDK tries to mount `romfs://irix.efs`
+instead of `romfs://irix-sdk.efs`, check the override mode and the
+`bootenv: injected` message on UART.
 
 * **Env** injects `/saves/<rom>.env` at launch. For `irix-sdk.z64` the file
   is `/saves/irix-sdk.env`. Check UART for `bootenv: injected`.

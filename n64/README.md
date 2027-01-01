@@ -117,6 +117,11 @@ After both comparisons succeed, close USB ROMFS clients. Launch
 4. Run `halt` as root. Wait for `IP64 halted` before switching off.
    `reboot` reloads the current ROM. RESET can leave a writable volume dirty.
 
+With empty SRAM the standard kit can print `Kernname environment variable
+not set` and still reach the login prompt. To load runtime symbols, set
+`kernname=/unix` in the [boot variables](ip64/bootenv.md). Check UART for
+`IP64 SRAM kernname=/unix` on the next launch.
+
 If there is no `mlsetup` output, check UART, the Expansion Pak and the ROM.
 For `romfs://irix.efs unavailable`, check the selected path and compare the
 uploaded EFS with the host copy. For login problems check the

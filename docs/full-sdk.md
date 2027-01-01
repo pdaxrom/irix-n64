@@ -8,8 +8,12 @@ For the smaller cartridge SDK, see [image selection](images.md#ip64).
 
 Start with [host setup](building.md), the [6.5 userland prerequisites](../n64/dev/README.md#irix-65)
 and [SDK media](../n64/dev/README.md#inputs). Use a case-sensitive
-build directory. Kit names differ only by case. In the SDK distribution
-include the `ultra` descriptor. In [`IDO71_DIST`](../n64/dev/README.md#inputs) include
+build directory for Kit 5.2. The filesystem serving `BSD_CMD` must also
+distinguish case. The troff font tables `roff-lib/font/ftGI` and
+`roff-lib/font/ftgi` contain different data.
+
+In the SDK distribution include the `ultra` descriptor.
+In [`IDO71_DIST`](../n64/dev/README.md#inputs) include
 the descriptors and `.man` images for `c_dev`, `compiler_dev` and `compiler_eoe`
 plus `c++_eoe.idb` and `c++_eoe.sw`.
 
@@ -20,6 +24,21 @@ plus `c++_eoe.idb` and `c++_eoe.sw`.
 | `EQNCHAR` | `/Volumes/Distr/IRIX/src/ultrix42-src/usr/pub/eqnchar` |
 | `MIPSPRO73` | `$INST_ROOT/IRIX/irix65x/mipspro-7.3/dist` with `c++_fe.idb` and `c++_fe.sw` |
 | `CXX_DEV_DIST` | `$INST_ROOT/IRIX/irix62/devf` with `c++_dev.idb`, `c++_dev.hdr` and `c++_dev.sw` |
+
+If a network share returns the same data for both font names, export
+the files from Git into a fresh directory on the build volume before
+the first build. From the IRIX repository root, run
+
+```sh
+src=/Volumes/Distr/IRIX/src/RISC_os-src
+mkdir -p out
+stage=$(mktemp -d "$PWD/out/bsd-src.XXXXXX")
+git -C "$src" archive HEAD bsd_cmd | tar -xf - -C "$stage"
+export BSD_CMD="$stage/bsd_cmd"
+```
+
+Skip the `export BSD_CMD` line in the Linux example below when using
+this staged copy. Repeat the export from Git after `make clean`.
 
 ## Build
 
