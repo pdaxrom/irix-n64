@@ -18,8 +18,11 @@ name=irix-sdk
 
 Follow [Install on N64cart](../README.md#install-on-n64cart) with these
 variables. Allow 50 MiB for the pair and leave space for the demo.
+
+### Set the boot variables
+
 If using USB peripherals, disconnect the cartridge USB port from the
-computer while the N64 is off. Use a [powered hub with isolated VBUS](../ip64/bootenv.md#usb-mode).
+computer while the N64 is off. Use a [powered hub with isolated VBUS](../ip64/usb.md#connect-peripherals).
 UART is separate.
 
 In ROM Manager highlight `irix-sdk.z64` and press **Start → ROM Options**.
@@ -36,7 +39,10 @@ initstate=2
 
 ## Build onetri in IRIX
 
-Launch `irix-sdk.z64` and log in as `root` on [UART or TV](../ip64/console.md#login).
+Launch `irix-sdk.z64` for the cartridge kit. If you already booted the
+[full SDK from USB](../dev/USB.md#boot-the-installed-image), stay in
+that session. Log in as `root` on [UART or TV](../ip64/console.md#login).
+
 Run the following commands **on the N64**. The [makefile](Makefile) reads
 the sources from `/usr/src/PR/demos/onetri`. Build in RAM under `/var` so
 the SDK can stay read-only.

@@ -1,49 +1,11 @@
-# Build the kernel on Linux and macOS
+# Build the IP64 kernel on Linux and macOS
 
 ## Inputs
 
-**Ubuntu 24.04+** (x86-64). Install the host tools for both ports.
-
-```sh
-sudo apt install build-essential git curl pkg-config libelf-dev libcrypt-dev \
-    flex bison byacc ed m4 perl python3 xz-utils bzip2 binutils-source
-```
-
-For QEMU tests add `qemu-system-mips gdb-multiarch gdb`. For a Kit 5.2 ISO
-add `genisoimage` or supply [KIT_ARCHIVE](../dev/USB.md#inputs).
-
-**macOS** (Apple Silicon). Install Xcode Command Line Tools and run
-`brew install make pkgconf libelf byacc python`. For QEMU tests add
-`qemu` and `coreutils` and install `mips64-elf-gdb` with your cross-toolchain.
-
-**Both hosts**. Place the original sources in `orig/irix/` and `orig/eoe/`.
-Install the big-endian `mips64-elf-gcc` toolchain with matching binutils.
-Override any of these paths with environment variables.
-
-| Variable | Default |
-| --- | --- |
-| `N64_INST` | Linux `~/.local/n64_inst`, macOS `~/Library/n64-toolchain` |
-| `LIBDRAGON` | `~/Work/N64/libdragon` (pdaxrom/libdragon, branch `n64cart_support`) |
-| `N64CART` | `~/Work/N64/N64cart` (pdaxrom/N64cart) |
-| `PMAX` | `../pmax` for [IP63](../../hexy/README.md) |
-
-IP64 includes the [driver and disk utility sources](../vendor/rebsd/).
-For N64cart ROMFS and the ROM tools, clone these dependencies once.
-
-```sh
-git clone --branch n64cart_support https://github.com/pdaxrom/libdragon.git ~/Work/N64/libdragon
-git clone https://github.com/pdaxrom/N64cart.git ~/Work/N64/N64cart
-```
-
-If the installed SDK lacks `font.h` or its ROM rules predate Expansion Pak
-support, the build uses the libdragon checkout and builds the ROM tools under `out/`.
-
-Run `make ido-setup` to fetch and build IDO 7.1 and extract the SGI headers,
-or let the kernel build do it. [tools.mk](tools.mk) pins the revisions and
-checks the header archive. For kernel-only builds, set `IDO_BIN` to reuse
-a complete `build/7.1/out`. The [6.5 userland](../dev/README.md#irix-65)
-also requires the IDO source and object files.
-The kernel defaults to 6.2 SDK headers. `IDO_HEADERS=65` selects the 6.5 set.
+Prepare the [host packages, original sources and toolchain](../../docs/building.md).
+Check the [N64cart dependencies](../../docs/building.md#n64cart-and-rom-tools)
+and [IDO setup](../../docs/building.md#ido-and-headers) before building.
+For the other board, use the [IP63 targets](../../hexy/README.md#kernel-development).
 
 ## IP64 build targets
 

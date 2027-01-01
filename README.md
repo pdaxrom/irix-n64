@@ -8,12 +8,14 @@ Build from the repository root on Linux or macOS. The default target is IP64.
 | IP64 | Nintendo 64, Expansion Pak (8 MiB), N64cart | [Install and boot](n64/README.md) |
 | IP63 | HexyCore on Tang Primer 20K Dock, 128 MiB, microSD | [Build IP63](hexy/README.md) · [Boot from microSD](hexy/TANG.md) |
 
+[Set up Linux or macOS](docs/building.md) · [Choose an image](docs/images.md) ·
+[Build the full SDK](docs/full-sdk.md) · [Manage services](docs/services.md)
+
 ## Build
 
 Put the original IRIX 6.5.7m source tree in `orig/` and prepare the
-[host toolchain](n64/ido/README.md#inputs). Use a separate `out/` per host
-because it contains native executables. Both hosts use the same output paths,
-including `out/macos-efs/`. Keep the SGI files and generated images private.
+[host toolchain](docs/building.md). Keep SGI files and generated images
+private. Run the commands below from the repository root.
 
 ### IP64
 
@@ -25,15 +27,17 @@ make -j6
 make check-multi
 ```
 
-Install `irix.z64` and `irix.efs` together from `out/macos-efs/n64cart/`.
+[Install and verify](n64/README.md#install-on-n64cart) `irix.z64` and
+`irix.efs` together from `out/macos-efs/n64cart/`.
 For a system built from IRIX 6.5 sources without an installed 6.2 tree,
 use [make rootfs65](n64/dev/README.md#irix-65).
 
 ### IP63
 
 Place the HexyCore sources in `../pmax` or set `PMAX` to their directory. Prepare the
-[full SDK inputs](n64/dev/USB.md#inputs). Build the SDK once, then rerun
-`ip63-check-multi` after kernel changes.
+[full SDK inputs](docs/full-sdk.md#inputs). Build the SDK once, then rerun
+`ip63-check-multi` after kernel changes. The USB target supplies the
+SDK files for the [IP63 build](hexy/README.md#build-on-linux-and-macos).
 
 ```sh
 make -j6 usb-rootfs65
@@ -45,14 +49,32 @@ Use [RAM rescue](hexy/rescue/README.md) to update an existing EFS over
 Ethernet. [Boot with `rootrw=1`](hexy/TANG.md#boot) for a writable root.
 `make ip63` alone produces a small test image with a passwordless root account.
 
-### Login
+## Login
 
 The first multiuser build saves the initial `root` and `user` passwords in
 `out/macos-efs/accounts/passwords`. IP63 inherits the SDK accounts.
 Keep this file private and use an isolated network because Telnet and FTP
 send passwords in clear text.
 
-### Clean build
+## Hardware and administration
+
+| Task | IP64 | IP63 |
+| --- | --- | --- |
+| Configure boot | [N64cart boot settings](n64/ip64/bootenv.md) | [BIOS and microSD](hexy/TANG.md#boot) |
+| Use peripherals | [USB modes and devices](n64/ip64/usb.md) · [Input](n64/ip64/input.md) · [Audio](n64/ip64/audio.md) | [Display, PS/2 and sound](hexy/ip63/devices.md) |
+| Access the system | [Consoles](n64/ip64/console.md) · [USB Ethernet](n64/ip64/network.md) | [Login and Ethernet](hexy/TANG.md#log-in-and-check-the-system) |
+| Manage storage | [EFS and swap](n64/ip64/storage.md) · [ROMFS](n64/ip64/romfs.md) · [USB disks](n64/ip64/usb-storage.md) | [SD and EFS](hexy/ip63/storage.md) |
+| Troubleshoot | [First boot](n64/README.md#first-boot) · [USB detection](n64/ip64/usb.md#identify-a-device) | [Dock diagnostics](hexy/tang/README.md) · [EFS recovery](hexy/ip63/recovery.md) |
+
+## Development
+
+* [Build and check the kernel](n64/ido/README.md) or [build on an Indy](n64/native/README.md).
+* Test IP64 in [QEMU](n64/README.md#code-and-tests) or [ares](n64/ares/README.md).
+  Test [IP63 in Verilator](hexy/README.md#test-in-verilator).
+* [Compile a program in IRIX](n64/dev/README.md#compile-in-irix) or
+  [build and run the SDK demo `onetri` on the N64](n64/sdk/README.md).
+
+## Clean build
 
 **`make clean` deletes everything in `out/` and `build-indy/` for both ports.**
 First move any passwords, SD card backups and installation media you need
@@ -65,10 +87,3 @@ and external tools intact.
 The next multiuser build generates new passwords. Make downloads IDO and
 Open64 again as needed. For [ares](n64/ares/README.md), run `make ares-fetch`
 again if you use `out/ares/`.
-
-## Development
-
-* [Build and check the kernel](n64/ido/README.md) or [build on an Indy](n64/native/README.md).
-* Test IP64 in [QEMU](n64/README.md#code-and-tests) or [ares](n64/ares/README.md). Test [IP63 in Verilator](hexy/README.md#test-in-verilator).
-* [Compile a program in IRIX](n64/dev/README.md#compile-in-irix) or [build and run the SDK demo `onetri` on the N64](n64/sdk/README.md).
-* [Configure N64cart](n64/ip64/bootenv.md), [use USB storage](n64/ip64/usb-storage.md) or [diagnose the Dock](hexy/tang/README.md).

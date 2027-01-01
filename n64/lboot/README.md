@@ -7,7 +7,7 @@ tables, tunables and an ordered module list. It supports static builds with
 
 ## IP64
 
-Run these targets from the repository root after [host setup](../ido/README.md#inputs).
+Run these targets from the repository root after [host setup](../../docs/building.md).
 
 | Command | Purpose |
 | --- | --- |

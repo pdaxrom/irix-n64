@@ -1,16 +1,10 @@
-# Cartridge files and EFS
+# N64cart ROMFS on IP64
 
-IP64 mounts a partition image such as `irix.efs` on `/` and exposes the
-cartridge filesystem separately at `/romfs`. Use the [boot settings](bootenv.md)
-to select the root. A cartridge root is a raw EFS image with a superblock at
-byte 512, without an SGI volume header.
-
-| Path | Use | Persistence |
-| --- | --- | --- |
-| `/` | IRIX programs, configuration and home directories | Read-only by default |
-| `/var` | RAM-backed EFS for logs and temporary files | Cleared on reboot |
-| `/tmp`, `/usr/tmp` | Links to `/var/tmp` on multiuser images | Cleared on reboot |
-| `/romfs` | Cartridge files, accessible to root | Writes persist even with `rootrw=0` |
+The cartridge filesystem mounts at `/romfs` and is accessible to root.
+Writes here persist even when the [EFS root](storage.md) is read-only.
+A cartridge root is a raw EFS image such as `irix.efs` with a superblock
+at byte 512, without an SGI volume header. Use [boot settings](bootenv.md)
+to select the image.
 
 ## Using /romfs
 
@@ -37,32 +31,9 @@ a clean restart. Never launch a partial ROM.
 
 ## Checking the root at boot
 
-Back up the image before enabling writes. The kernel first mounts the
-root read-only. On the 6.5 images [bcheckrc](../efs/bcheckrc) runs
-`fsck -t efs -c` on `/hw/rdisk/root` with the selected policy.
-
-* `rootrw=0` uses `-n` to report errors without modifying the disk.
-* `rootrw=1` uses `-g` for gentle repair. On success the kernel rechecks
-  the superblock and reports `EFS root mounted read-write after check`.
-  A failed check or remount leaves the root read-only.
-
-Images without `fsck_efs` rely on the kernel's clean-superblock check.
-If the root cannot mount or needs offline repair, boot a separate image
-and inspect the damaged volume while unmounted. The [block driver](romdisk.c)
-can update an image in place but cannot grow it.
-
-On multiuser images, run `grep ' / ' /etc/mtab` to check the result.
-Mounting `/proc` records the root mode after `bcheckrc` finishes. The entry
-shows `rw` only if the remount succeeded, otherwise `ro`.
-
-On a 6.2 SDK root, if a switch back to read-only loses the login prompt,
-boot writable and check `ls -l /dev/console /dev/systty`. Only if both
-links were replaced by character devices numbered 58, 0, restore them
-as root before shutting down.
-
-```sh
-ln -sf ../hw/console /dev/console && ln -sf console /dev/systty && sync
-```
+The kernel initially mounts the selected EFS read-only. Follow
+[the EFS check and remount procedure](storage.md#checking-the-root-at-boot)
+before enabling writes or repairing an image.
 
 ## Shutdown and RESET
 

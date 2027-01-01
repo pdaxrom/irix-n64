@@ -5,6 +5,9 @@ shared by the UART and display. It runs no network login services.
 Only `hxupdate` accesses the SD card. The bootloader, FAT filesystem
 and partition table stay intact.
 
+If the BIOS cannot read the existing EFS after a reset, start with
+[the read-only recovery check](../ip63/recovery.md#check-the-root-without-writing).
+
 ## Boot rescue over HG
 
 1. Run `make -j6 ip63-rescue` from the repository root. Rescue builds

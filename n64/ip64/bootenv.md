@@ -16,14 +16,14 @@ After editing a file through `/romfs/saves`, run `sync && halt`, wait for
 
 | Key | Default | Values and effect |
 | --- | --- | --- |
-| `root` | `romfs://irix.efs` | File under ROMFS, e.g. `romfs://dev/sdk.efs`, or [USB block partition](usb-storage.md#booting-from-usb) in host mode |
-| `rootrw` | `0` | `1` requests a writable remount after the [EFS check](romfs.md#checking-the-root-at-boot) |
+| `root` | `romfs://irix.efs` | File under ROMFS, e.g. `romfs://dev/sdk.efs`, or [USB block partition](usb-storage.md#select-the-usb-root) in host mode |
+| `rootrw` | `0` | `1` requests a writable remount after the [EFS check](storage.md#checking-the-root-at-boot) |
 | `rootatime` | `0` | `1` enables automatic access-time updates on writable EFS |
 | `rootdelay` | `0` | Seconds to pause before selecting either root |
 | `rootwait` | `15` | Seconds to wait for USB discovery after the delay. `0` checks once, `forever` waits indefinitely |
 | `kernname` | Image dependent | `/unix` for a matching ELF inside EFS. Omit for 4 MiB test images |
 | `initstate` | Image default | `2` for [multiuser](console.md), `s` for a maintenance shell on UART |
-| `usbmode` | `device` | `device` for CDC ECM, `host` for peripherals, `off` to disable USB |
+| `usbmode` | `device` | [USB roles](usb.md#choose-a-role) include `device` for CDC ECM, `host` for peripherals and `off` to disable USB |
 | `videotiming` | `320x240` | `320x240` progressive or `640x480` interlaced |
 | `videodepth` | `16` | `16` for RGBA5551 or `32` for RGBA8888 |
 
@@ -42,14 +42,11 @@ Unknown keys are ignored.
 
 ## USB mode
 
-For `device` connect the cartridge to the computer before launch.
-For `host` power down, disconnect the computer from the cartridge USB port
-and use a powered adapter or hub with isolated VBUS. The cartridge supplies
-no switched 5 V. Prevent backfeeding from external power. UART is separate.
-
-USB requires cartridge passthrough and the default build with `CART_USB=1`.
-`CART_POLL=1` selects a polling UART and disables USB because they share
-the cartridge interrupt.
+The default role connects to a computer for Ethernet. Before selecting
+`usbmode=host`, power down and disconnect the computer. Follow the
+[power and wiring instructions](usb.md#connect-peripherals) to avoid
+backfeeding. Check the [supported devices](usb.md#supported-devices-in-host-mode)
+and [USB inventory](usb.md#identify-a-device) after boot.
 
 ## SRAM layout
 

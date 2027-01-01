@@ -3,17 +3,24 @@
 The Tang Primer 20K Dock runs a 96 MHz MIPS II core with 128 MiB of DDR3.
 IRIX uses the big-endian o32 ABI. For the board, use the **multiuser image**
 with IDO 7.1, SDK 2.0L and two terminals. If your card is ready,
-[boot from microSD](TANG.md).
+[boot from microSD](TANG.md#boot).
+
+| Task | Guide |
+| --- | --- |
+| Choose and prepare an image | [IP63 images](../docs/images.md#ip63) · [Build](#build-on-linux-and-macos) · [Prepare microSD](TANG.md#microsd-and-bios) |
+| Use the Dock | [Login and network](TANG.md#log-in-and-check-the-system) · [Devices](ip63/devices.md) · [SD and EFS](ip63/storage.md) |
+| Maintain a card | [Update EFS over Ethernet](rescue/README.md) · [Recover after a reset](ip63/recovery.md) |
+| Diagnose and develop | [Dock diagnostics](tang/README.md) · [Kernel targets](#kernel-development) · [Verilator](#test-in-verilator) |
 
 ## Build on Linux and macOS
 
-Set up the tools to build the [kernel](../n64/ido/README.md#inputs) and
+Prepare the [host tools](../docs/building.md) and the prerequisites for
 [IRIX 6.5 user programs](../n64/dev/README.md#irix-65). Install Python 3.11
 or later. Place the HexyCore sources in `../pmax` or run
 `export PMAX=/path/to/HexyCore`. Run the following commands from the
 repository root.
 
-1. Build the [full SDK](../n64/dev/USB.md#inputs) with `make -j6 usb-rootfs65`.
+1. Build the [full SDK](../docs/full-sdk.md#inputs) with `make -j6 usb-rootfs65`.
    Skip this step if you built `irix.efs` and `root.proto` together in
    `out/dev/usb-irix65/` from the current sources. Set `IP63_FULL_SDK`
    if the files are in another directory.
@@ -32,7 +39,8 @@ also verifies permissions, links, `/unix` and the
 
 To disable Telnet and FTP in a new image, run
 `make -j6 usb-rootfs65 CHKCONFIG_OFF=inetd` in step 1, then rebuild IP63.
-The build runs entirely on the host. To update an existing partition
+The build runs entirely on the host. For a new installation,
+[prepare microSD and boot](TANG.md). To update an existing partition
 on the board, use [RAM rescue](rescue/README.md).
 
 ## Kernel development
@@ -51,14 +59,6 @@ It uses `out/ip63/out/unix.sd` as `/unix`. The root password is empty.
 Use this image only on an isolated test system. You can run `ip63-check`
 without the full SDK.
 
-For SDHC and SDXC cards, the kernel enables DMA automatically if the
-controller supports it. Each command reads or writes 2 to 32 sectors
-using a physically contiguous buffer aligned to 512 bytes. The driver
-falls back to programmed I/O over SPI for single sectors, unsuitable
-buffers and older bitstreams. During boot the kernel polls the controller.
-It then waits for interrupts on IP2, which the controller shares with
-the UART. Rescue uses the same driver.
-
 ## Source code
 
 The [build rules](ido/board.mk) adapt the shared IP64 patches in the
@@ -67,17 +67,8 @@ starts at `0x80020000` in [entry.s](entry.s) and parses BIOS parameters
 in [early.c](early.c). [slots.sh](ido/slots.sh) sets the offset of the
 low word in each eight-byte register slot to +4.
 
-| Interface | Implementation |
-| --- | --- |
-| SD and the EFS root, writable with `rootrw=1` | [sd.c](ip63/sd.c), [spi.c](ip63/spi.c), [DMA](ip63/sd-dma.h), [queue](ip63/sd-queue.h) |
-| UART and display terminal | [STREAMS](../n64/common/ipcu.h), [uart.c](ip63/uart.c) |
-| `/dev/fb0`, cursor and blitter | [hxfb.c](ip63/hxfb.c) |
-| `/dev/kbd0` and `/dev/mouse0`, PS/2 events | [hxinput.c](ip63/hxinput.c) |
-| Direct PCM on `/dev/audio` or KDSP on `/dev/hdsp` | [hxpcm.c](ip63/hxpcm.c), [hxkdsp.h](ip63/hxkdsp.h) |
-| Ethernet `te0` and RX DMA | [hxnet.c](ip63/hxnet.c) |
-
-[hx.h](ip63/hx.h) defines the structures and ioctl requests. For examples,
-see [hxcheck.c](user/hxcheck.c) and the [Dock diagnostics](tang/README.md).
+See the [device and driver reference](ip63/devices.md) and
+[SD transfer path](ip63/storage.md#sd-transfers) for the board interfaces.
 
 ## Test in Verilator
 

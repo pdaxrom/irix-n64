@@ -5,7 +5,7 @@ ROM on the Mac. The [local build](../ido/README.md) works without an Indy.
 
 ## Requirements
 
-* Mac with the [N64 tools and board sources](../ido/README.md#inputs),
+* Mac with the [N64 tools and board sources](../../docs/building.md),
   original IRIX 6.5.7m sources in `orig/` and SSH access to the Indy.
 * Indy with IRIX 6.2, MIPSpro 7.30 with o32 support, Git, bash, smake,
   lex, yacc, libelf, gzip and the standard IRIX binary tools.

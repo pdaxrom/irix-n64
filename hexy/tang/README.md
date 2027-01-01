@@ -1,7 +1,10 @@
 # Tang Primer 20K Dock diagnostics
 
 For normal startup, see [Boot from microSD](../TANG.md).
-Run the Mac commands from the repository root.
+See the [device reference](../ip63/devices.md) for the interfaces,
+[SD and EFS counters](../ip63/storage.md#sd-and-efs-counters) for storage
+and [EFS recovery](../ip63/recovery.md) for a card that fails to boot
+after a reset. Run the Mac commands from the repository root.
 
 ## UART
 

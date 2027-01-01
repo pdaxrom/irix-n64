@@ -29,7 +29,7 @@ For offline use, cache the verified archive at `out/ntp-4.1.1b.tar.bz2`.
 
 ## Build and inspect
 
-Run from the repository root with the [host toolchain](../ido/README.md#inputs).
+Run from the repository root with the [host toolchain](../../docs/building.md).
 All paths in the table are relative to `out/macos-efs/`.
 
 | Command | Output |
@@ -59,14 +59,6 @@ filesystem layout, edit [multi.patch](multi.patch) and the corresponding
 
 ## Service defaults
 
-Multiuser images enable all four [`chkconfig` flags](../ip64/console.md#service-startup)
-by default. For a read-only cartridge, pass a space-separated list of
-flags to disable when building the image. For example, keep DHCP and
-omit Telnet and FTP at boot.
-
-```sh
-make -j6 sdk-cart-kit65 CHKCONFIG_OFF=inetd
-```
-
-The same option works with `make`, `rootfs65` and `usb-rootfs65`.
-HexyCore inherits the flags from the [full SDK image](../../hexy/README.md#build-on-linux-and-macos).
+Multiuser builds enable all four [`chkconfig` flags](../../docs/services.md).
+Use [`CHKCONFIG_OFF`](../../docs/services.md#set-defaults-at-build-time)
+for a read-only image. IP63 inherits the settings from the full SDK.

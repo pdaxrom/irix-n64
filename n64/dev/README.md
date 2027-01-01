@@ -1,12 +1,13 @@
 # IRIX development images
 
-Run the build on Linux or macOS from the repository root. Each target produces
+Choose an [image for your board](../../docs/images.md) and run the build
+on Linux or macOS from the repository root. Each target produces
 a development ROM and its matching EFS. Use `irix.efs` for hardware.
 `test.efs` contains separate emulator accounts.
 
 ## IRIX 6.5
 
-Start with the [host tools](../ido/README.md#inputs). Use the standard IDO checkout in
+Start with the [host tools](../../docs/building.md). Use the standard IDO checkout in
 `out/ido-static-recomp/`. The [old_ld build](irix65/startup.mk) needs
 its source and object files. The first build fetches
 [Open64 math sources](irix65/libm.mk) using Git sparse checkout.
@@ -24,12 +25,12 @@ The standalone image needs neither `irix-root/` nor installation media.
 | --- | --- | --- |
 | `make rootfs65` | `system-irix65/irix.efs`, 16 MiB | System, [disk utilities](../ip64/usb-storage.md) and [audio](../ip64/audio.md), no compiler |
 | `make sdk-rootfs65` | `sdk20l-irix65/irix.efs`, 48 MiB | Adds IDO 7.1, headers and N64 SDK 2.0L |
-| `make usb-rootfs65` | `usb-irix65/irix.efs`, 1 GiB | [Full USB system](USB.md) with C++, manuals, SDK demos and Kit 5.2 |
+| `make usb-rootfs65` | `usb-irix65/irix.efs`, 1 GiB | [Full SDK](../../docs/full-sdk.md) with C++, manuals, SDK demos and Kit 5.2 |
 
 Use `make sdk-cart-kit65` for a [ready-to-upload pair](../sdk/README.md).
-For the standalone image, put `irix-dev65.z64` and `irix.efs` in the N64cart
-ROMFS root and launch `irix-dev65.z64` with the default settings.
-Check existing files and back them up before [installation](../README.md#install-on-n64cart).
+For a standalone system, [copy the ROM and EFS](../README.md#standalone-images).
+For the full SDK, [install the IP64 ROM and USB root](USB.md) or
+[build the IP63 microSD image](../../hexy/README.md#build-on-linux-and-macos).
 
 ## Inputs
 
@@ -47,7 +48,7 @@ cache selected files in `out/dev/media/`. Use these paths below `INST_ROOT`.
 
 SDK builds also read `$LIBDRAGON/boot/bin/ipl3_compat.z64`.
 `LIBDRAGON` defaults to `$HOME/Work/N64/libdragon`. Set `IPL3_COMPAT`
-to supply that file directly. The [full USB profile](USB.md#inputs) has
+to supply that file directly. The [full SDK](../../docs/full-sdk.md#inputs) has
 additional inputs.
 
 ## IRIX 6.2
@@ -57,7 +58,8 @@ additional inputs.
 (32 MiB). Both accept `COMPILER=mipspro73`. The corresponding directories
 are `out/dev/mipspro73/` and `out/dev/sdk20l-mipspro73/`. Add
 `MIPSPRO_LMUTIL=1` for the FLEXlm utilities from `license_eoe`.
-The 6.5 profiles require IDO 7.1.
+The 6.5 profiles require IDO 7.1. For either 6.2 profile, follow the
+[standalone installation instructions](../README.md#standalone-images).
 
 ## Compile in IRIX
 
@@ -82,7 +84,9 @@ before shutdown.
 ## Space and memory
 
 * `SDK_ROOTFS_KB` changes the cartridge SDK image size. Use multiples of
-  4 KiB from 40960 for 6.5 or 32768 for 6.2, up to 130932. For example,
+  4 KiB from 40960 for 6.5 or 32768 for 6.2, up to 130932. With
+  `MIPSPRO_LMUTIL=1` on 6.2, the minimum is 33024 and the default is
+  33792. For example,
   `make sdk-rootfs SDK_ROOTFS_KB=49152` builds a 48 MiB 6.2 image.
 * `DEV_VAR_KB` limits the compressed RAM disk, 1024 KiB by default.
   Check both `df -k /var` and `df -i /var`. Enlarging EFS does not
